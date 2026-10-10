@@ -135,4 +135,6 @@ Domain code performs no filesystem/display/clock reads. Time and randomness are 
 
 - A010: [atomic semantic note editing and reversible snapshots](core-t004.md): explicit checked head/tail targets, local sequential staging, whole before/after values, semantic stale/wrong-identity checks and shell-owned history/effects. Worker tests executed in both ABIs; independent acceptance pending.
 
+- A011: [owned forward virtual-time clip-instance scheduling](core-t005.md): checked 64-bit activation origin/cursor, half-open transactional windows, distinct finite-event ownership, sustained-loop state, deterministic releases before onsets, explicit stop/deactivate/restart and timeline horizon/overflow policies. Always-only host performance; publication/reconciliation and probability remain deferred. Worker tests executed in both ABIs; supervisor acceptance pending.
+
 Future decisions should state context, decision, alternatives, consequences and validating experiment. Revising an ADR is allowed; silently contradicting it is not.
