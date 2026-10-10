@@ -21,7 +21,7 @@ from research import prepare_inputs
 
 ROOT = Path(__file__).resolve().parents[2]
 PROTECTED = ("AGENTS.md", ".gitattributes", ".pi/", "scripts/rethink/", "docs/rethink/tasks.json")
-PROFILES = {"T009": "commission", "T001": "baseline", "T002": "research", "T003": "core-model", "T004": "core-edit", "T005": "core-play", "T006": "core-conditions"}
+PROFILES = {"T009": "commission", "T001": "baseline", "T002": "research", "T003": "core-model", "T004": "core-edit", "T005": "core-play", "T006": "core-conditions", "T007": "core-cross-screen"}
 
 
 def atomic_json(path, value):
@@ -316,6 +316,38 @@ def execute(args):
                                "Avoid broad git status/diff scans on Windows bind mounts; the supervisor owns Git checks. "
                                "Finish implementation promptly and reserve budget for the independent reviewer. "
                                "Do not claim ARM/firmware success where toolchains are unavailable.")
+                if task["id"] == "T007":
+                    prompt += (" Implement captured cross-screen editing scope and atomic repeated edit planning under P006. "
+                               "Read P006/P012 in sequencing-research.md/contract JSON and relevant composition/editing APIs "
+                               "and tests; do not restart research. Only change src/core/, tests/core/, docs/rethink/. "
+                               "Preserve all existing value/edit/performance/condition tests and CoreEditPlay. "
+                               "Scope is clip-keyed editor metadata, NOT authored Clip or runtime player state. Represent "
+                               "Disabled versus Enabled(positive captured tick interval) explicitly. Capture visible span "
+                               "supplied at activation, enable only if it is smaller than clip length; later zoom/scroll "
+                               "inputs must not silently rewrite it. Deactivation discards capture, reactivation recaptures. "
+                               "Wrong-clip input must reject; resize normalization disables when interval>=new loop length. "
+                               "Project persistence/wiring is future work; supply an owned metadata value, no global registry. "
+                               "For a valid target t in the loop and captured I, plan t%I+k*I in [0,loopLength) in ascending "
+                               "order. Disabled means selected position only. No off-loop trailing copy. This pitched slice "
+                               "has no independent row loops; document that limitation, do not fake row discovery. "
+                               "Implement repeated creation/deletion and property length/velocity/condition edits through "
+                               "a narrow checked API. No automation or transport repetition. Missing corresponding notes "
+                               "are unchanged for property/deletion edits; creation validates every intended location. "
+                               "Shell supplies explicit creation identities; no hidden ID generation/callback/RNG. "
+                               "Planner must not bind stale targets and silently overwrite later changes: checked snapshot "
+                               "preconditions must reject wrong/stale clip input before applying the whole plan. "
+                               "Reuse T004 staging/change sets so one repeated gesture yields one semantic undo/redo. "
+                               "Invalid identity/collision/overflow/generated member rejects the whole plan, not partial "
+                               "hidden edits. Retain finite/sustain distinction and original condition alternatives. "
+                               "Explicitly reject unsupported repeated sustain/articulation combinations instead of "
+                               "inventing multiple nonzero-onset drones; never infer sustain from length equality. "
+                               "Keep audition/display/zoom discovery/publication/history stacks/devices out of editing. "
+                               "Test capture versus later zoom, two clip scopes/isolation, disable/reactivate/resize, "
+                               "hidden/offscreen positions/nonmultiple lengths, nonzero target modulo, explicit IDs, "
+                               "missing correspondents, velocity/condition/length retention, atomic rejection after a "
+                               "valid generated member, one undo restoring every member and stale redo/replan. "
+                               "Read core_gate.py; run both ABIs and CoreEditPlay. Record exact results/invariants/limits "
+                               "in core-t007.md and update scenario coverage honestly; finish promptly/reserve review budget.")
                 if task["id"] == "T006":
                     prompt += (" Implement original authored condition evaluation and integrate it with the forward player. "
                                "Read P007/P008/P009/P014 in sequencing-research.md and sequencing-contracts.json, "
@@ -524,6 +556,11 @@ def execute(args):
                           "ticket consumption/shortage atomicity and stochastic partition invariance. Confirm prior Always "
                           "traces/model/edit tests remain and unsupported tests were migrated honestly. Physical devices, "
                           "independent row loops, publication/seek and multiplication may remain explicitly deferred. "
+                          "For T007 compare actual scope/planning against P006: captured interval versus zoom, clip "
+                          "binding/resize normalization, modulo/loop bounds, explicit IDs, missing correspondents, all "
+                          "property edits, stale plan/precondition handling, whole-plan failure and one undo/redo group. "
+                          "Challenge sustain/articulation ambiguity and retention of prior tests. Persistence, physical "
+                          "UI, independent row loops and publication may remain explicitly deferred. "
                           "Return exactly one JSON object with task_id, decision (accept/revise/blocked), "
                           "findings (list of severity high/medium/low, path, reason), unverified (string list), summary. "
                           "Do not accept significant unresolved defects or claim evidence you did not inspect.")

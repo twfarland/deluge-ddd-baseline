@@ -381,6 +381,12 @@ class StateTests(unittest.TestCase):
             with patch("supervisor.process_alive", return_value=True), self.assertRaises(RunError):
                 recover(root)
 
+    def test_cross_screen_profile_waits_for_integrated_edits(self):
+        queue = {"tasks": [{"id": "T007", "depends_on": ["T004"], "status": "pending"}]}
+        with self.assertRaises(RunError):
+            select_task(queue, {"tasks": {"T004": {"status": "accepted"}}})
+        self.assertEqual(select_task(queue, {"tasks": {"T004": {"status": "integrated"}}})["id"], "T007")
+
     def test_condition_profile_requires_research_and_playback(self):
         queue = {"tasks": [{"id": "T006", "depends_on": ["T002", "T005"], "status": "pending"}]}
         state = {"tasks": {"T002": {"status": "integrated"}, "T005": {"status": "accepted"}}}
@@ -397,7 +403,7 @@ class StateTests(unittest.TestCase):
 
     def test_only_ready_profile_and_integrated_dependencies(self):
         queue = {"tasks": [{"id": "T009", "depends_on": ["T008"], "status": "pending"},
-                            {"id": "T007", "depends_on": [], "status": "pending"}]}
+                            {"id": "T010", "depends_on": [], "status": "pending"}]}
         with self.assertRaises(RunError):
             select_task(queue, {"tasks": {}})
         state = {"tasks": {"T008": {"status": "integrated"}}}
