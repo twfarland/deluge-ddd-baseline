@@ -6,7 +6,6 @@ from pathlib import Path
 import re
 import sys
 
-ROOT = Path(__file__).resolve().parents[2]
 STATUSES = {"pending", "ready", "running", "validating", "reviewing", "accepted", "integrated", "retry", "blocked"}
 
 
@@ -102,20 +101,21 @@ def validate_links(root, paths):
 
 
 def main():
-    plan = ROOT / "docs/rethink"
+    root = Path(__file__).resolve().parents[2]
+    plan = root / "docs/rethink"
     try:
         data = json.loads((plan / "tasks.json").read_text(encoding="utf-8"))
         behavior = (plan / "behavior.md").read_text(encoding="utf-8")
         scenarios = set(re.findall(r"\| (CORE-\d{3}) \|", behavior))
         errors = validate_queue(data, scenarios)
-        errors += validate_links(ROOT, sorted(plan.glob("*.md")))
+        errors += validate_links(root, sorted(plan.glob("*.md")))
         for name in ("core-implement", "core-review", "core-research"):
-            path = ROOT / f".pi/prompts/{name}.md"
+            path = root / f".pi/prompts/{name}.md"
             if not path.is_file():
                 errors.append(f"missing prompt: {name}")
             elif not path.read_text(encoding="utf-8").startswith("---\n"):
                 errors.append(f"prompt lacks frontmatter: {name}")
-        if not (ROOT / "AGENTS.md").is_file():
+        if not (root / "AGENTS.md").is_file():
             errors.append("missing AGENTS.md")
     except (OSError, ValueError) as exc:
         print(f"Plan validation failed: {exc}", file=sys.stderr)

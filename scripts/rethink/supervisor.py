@@ -178,14 +178,16 @@ def prepare_credentials(destination, provider):
     })
 
 
-def select_task(queue, state, requested=None):
+def select_task(queue, state, requested=None, retry_blocked=False):
     integrated = {key for key, value in state.get("tasks", {}).items() if value.get("status") == "integrated"}
     integrated |= {x["id"] for x in queue["tasks"] if x["status"] == "integrated"}
     for task in queue["tasks"]:
         runtime = state.get("tasks", {}).get(task["id"], {})
         if requested and task["id"] != requested:
             continue
-        if runtime.get("status") in {"blocked", "integrated", "running", "validating", "reviewing", "accepted", "interrupted", "integrating"}:
+        if runtime.get("status") in {"integrated", "running", "validating", "reviewing", "accepted", "interrupted", "integrating"}:
+            continue
+        if runtime.get("status") == "blocked" and not (retry_blocked and requested == task["id"]):
             continue
         if task["status"] not in {"pending", "ready", "retry"}:
             continue
@@ -222,7 +224,7 @@ def execute(args):
     runs = root / ".agent-runs"
     state_path = runs / "state.json"
     state = json.loads(state_path.read_text(encoding="utf-8")) if state_path.exists() else {"tasks": {}}
-    task = select_task(queue, state, args.task)
+    task = select_task(queue, state, args.task, getattr(args, "retry_blocked", False))
     run_id = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ") + "-" + uuid.uuid4().hex[:8]
     run_dir = runs / run_id
     base = git(root, "rev-parse", "HEAD")
@@ -262,6 +264,27 @@ def execute(args):
             shutil.copytree(Path(__file__).parent, trusted, ignore=shutil.ignore_patterns("__pycache__"))
             record["gate_hash"] = hashlib.sha256((trusted / "gates.py").read_bytes()).hexdigest()
             record["task_hash"] = hashlib.sha256(json.dumps(task, sort_keys=True).encode()).hexdigest()
+            name = f"deluge-{run_id}-preflight"
+            preflight = run_container(container_args(image, workspace, name, trusted=trusted, readonly=True) +
+                                      ["python3", "/trusted/gates.py", "preflight", "--root", "/workspace"],
+                                      workspace, run_dir / "preflight", args.gate_timeout, name)
+            record["stages"].append({"role": "preflight", "returncode": preflight.returncode, "error": preflight.error})
+            if preflight.error or preflight.returncode:
+                raise RunError("supervisor/image preflight failed before model invocation; inspect preflight logs")
+            seed_run = getattr(args, "seed_run", None)
+            if seed_run:
+                if not re.fullmatch(r"[0-9]{8}T[0-9]{6}Z-[0-9a-f]{8}", seed_run):
+                    raise RunError("invalid seed run ID")
+                seed_dir = runs / seed_run
+                seed = json.loads((seed_dir / "result.json").read_text(encoding="utf-8"))
+                if seed.get("task_id") != task["id"] or seed.get("status") != "blocked" or not seed.get("head"):
+                    raise RunError("seed must be a blocked same-task candidate with a recorded head")
+                if git(seed_dir / "workspace", "rev-parse", "HEAD") != seed["head"] or not clean(seed_dir / "workspace"):
+                    raise RunError("seed workspace does not match recorded candidate")
+                patch_path = run_dir / "seed.patch"
+                patch_path.write_text(git(seed_dir / "workspace", "diff", "--binary", seed["base"], seed["head"]) + "\n", encoding="utf-8")
+                git(workspace, "apply", str(patch_path))
+                record["seed_run"] = seed_run
             prepare_credentials(credentials, args.provider)
             context = workspace / ".agent-context"
             context.mkdir()
@@ -280,7 +303,11 @@ def execute(args):
                                "Inventory this container and run a C++23 <print> probe plus planning checks. "
                                "No need to build the whole firmware or install extra tools for this commissioning task. "
                                "JSON ledger fields: platform, compiler, cmake, ninja, pi, checks (list of command/status/evidence objects), "
-                               "limitations. Mark full host/32-bit/QEMU/firmware/hardware baseline unverified/not-run.")
+                               "limitations. Each check status must be exactly passed, failed, not-run or blocked. "
+                               "Mark full host/32-bit/QEMU/firmware/hardware baseline unverified/not-run. "
+                               "If deliverables already exist, verify/update them rather than repeat all research. "
+                               "A previously recorded /trusted import failure was a supervisor defect now fixed; "
+                               "describe it as historical, not the current candidate's gate result.")
                 name = f"deluge-{run_id}-{attempt}-implement"
                 stream = PiStream(args.max_tokens - tokens, args.max_requests - requests,
                                   None if args.max_cost is None else args.max_cost - cost)
@@ -386,6 +413,7 @@ def recover(root):
         for attempt in range(record.get("attempt", 0) + 1):
             for role in ("implement", "review", "gates"):
                 remove_container(f"deluge-{value['run_id']}-{attempt}-{role}")
+        remove_container(f"deluge-{value['run_id']}-preflight")
         shutil.rmtree(run / "credentials", ignore_errors=True)
         state_path = runs / "state.json"
         state = json.loads(state_path.read_text(encoding="utf-8"))
@@ -407,6 +435,8 @@ def main():
     parser.add_argument("command", choices=["dry-run", "run", "recover", "status"])
     parser.add_argument("--root", type=Path, default=ROOT)
     parser.add_argument("--task")
+    parser.add_argument("--retry-blocked", action="store_true", help="Explicitly retry the requested blocked task")
+    parser.add_argument("--seed-run", help="Reuse a recorded blocked candidate's patch on current integration HEAD")
     parser.add_argument("--image", default="deluge-agent:bootstrap")
     parser.add_argument("--provider")
     parser.add_argument("--model")
@@ -423,6 +453,10 @@ def main():
         parser.error("limits must be positive")
     if args.max_cost is not None and (not __import__("math").isfinite(args.max_cost) or args.max_cost <= 0):
         parser.error("max-cost must be finite and positive")
+    if (args.retry_blocked or args.seed_run) and not args.task:
+        parser.error("retry/seed requires an explicit --task")
+    if args.seed_run and not args.retry_blocked:
+        parser.error("seed-run requires --retry-blocked")
     if args.command == "run" and not (args.provider and args.model):
         parser.error("live run requires explicit --provider and --model")
     try:

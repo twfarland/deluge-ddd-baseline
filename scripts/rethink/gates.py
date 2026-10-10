@@ -17,7 +17,7 @@ def command(argv, root):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("profile", choices=["commission", "baseline"])
+    parser.add_argument("profile", choices=["preflight", "commission", "baseline"])
     parser.add_argument("--root", type=Path, required=True)
     args = parser.parse_args()
     root = args.root.resolve()
@@ -45,11 +45,11 @@ def main():
         if not isinstance(ledger["checks"], list) or not ledger["checks"]:
             raise ValueError("environment checks cannot be empty")
         for check in ledger["checks"]:
-            if not isinstance(check, dict) or check.get("status") not in {"passed", "failed", "not-run"}:
+            if not isinstance(check, dict) or check.get("status") not in {"passed", "failed", "not-run", "blocked"}:
                 raise ValueError("invalid check status")
             if not check.get("command") or not check.get("evidence"):
                 raise ValueError("check needs command and evidence")
-    else:
+    elif args.profile == "baseline":
         for path in (root / "tests/spec/CMakeLists.txt", root / "tests/qemu/spec/CMakeLists.txt"):
             text = path.read_text(encoding="utf-8")
             if "refs/heads/main" in text or not re.search(r"URL_HASH\s+SHA256=[0-9a-f]{64}|GIT_TAG\s+[0-9a-f]{40}", text):

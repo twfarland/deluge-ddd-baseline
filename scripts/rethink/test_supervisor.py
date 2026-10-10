@@ -339,7 +339,7 @@ class StateTests(unittest.TestCase):
             (run / "credentials/auth.json").write_text("secret", encoding="utf-8")
             with patch("supervisor.process_alive", return_value=False), patch("supervisor.remove_container") as remove, patch("supervisor.git", return_value="candidate-sha"):
                 recover(root)
-            self.assertEqual(remove.call_count, 3)
+            self.assertEqual(remove.call_count, 4)
             self.assertFalse((run / "credentials").exists())
             self.assertFalse((runs / "supervisor.lock").exists())
             self.assertEqual(json.loads((run / "result.json").read_text())["status"], "interrupted")

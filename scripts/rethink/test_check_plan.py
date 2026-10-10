@@ -4,6 +4,8 @@ from copy import deepcopy
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
+import runpy
 
 from check_plan import validate_links, validate_queue
 
@@ -24,6 +26,12 @@ def queue():
 class QueueTests(unittest.TestCase):
     def validate(self, data):
         return validate_queue(data, {"CORE-001"})
+
+    def test_import_at_shallow_trusted_mount_does_not_resolve_repo_root(self):
+        module = Path(__file__).with_name("check_plan.py")
+        with patch("pathlib.Path.resolve", return_value=Path("/trusted/check_plan.py")):
+            exported = runpy.run_path(str(module))
+        self.assertIn("validate_queue", exported)
 
     def test_valid_queue(self):
         self.assertEqual(self.validate(queue()), [])

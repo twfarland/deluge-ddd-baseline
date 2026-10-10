@@ -52,6 +52,8 @@ python scripts/rethink/supervisor.py recover
 
 Evidence lives under `.agent-runs/<run-id>/`: result.json, candidate workspace, per-attempt Pi stdout/stderr, implementation report, gate logs and review JSON. Queue task statuses express the tracked plan; runtime state.json records actual agent-run integration.
 
+To retry a blocked task after fixing its cause, explicitly use `--task T009 --retry-blocked`. Add `--seed-run <recorded-run-id>` to reuse that blocked candidate's patch on the current integration HEAD. Seed identity, revision, clean state and patch application are checked; conflicting patches fail rather than overwriting new work.
+
 A live PID prevents recovery. An abandoned lease is recovered by removing named Docker containers, deleting copied credentials and marking the task interrupted. Candidate work is retained. Recovery never guesses that a partially completed integration is accepted: it records the actual HEAD for inspection.
 
 A dirty/stale integration HEAD is blocked rather than auto-rebased. No destructive reset of the user's checkout. An accepted but unintegrated/interrupted task needs explicit operator reconciliation before rerun; automated promotion/reconciliation remains future work.
@@ -69,6 +71,8 @@ A dirty/stale integration HEAD is blocked rather than auto-rebased. No destructi
 
 ## Bootstrap evidence
 
-Offline tests exercise real fake-process pipes and real temporary Git repositories, including full synthetic implement → gates → review → fast-forward flow. Both Windows and Linux runs passed 43 tests at the bootstrap check, including descendant termination, stale/dirty integration, policy tampering, usage accounting, malformed framing, zero-exit agent failures and interrupted-run recovery. Later additions should update actual counts, not preserve this number as an assumption.
+Offline tests exercise real fake-process pipes and real temporary Git repositories, including full synthetic implement → gates → review → fast-forward flow. Both Windows and Linux runs passed 43 tests at the first bootstrap check; the trusted-mount import regression brings the suite to 44 tests, including descendant termination, stale/dirty integration, policy tampering, usage accounting, malformed framing, zero-exit agent failures and interrupted-run recovery. Later additions should update actual counts, not preserve this number as an assumption.
+
+The first live run (`20261010T012705Z-b51111b0`) was correctly blocked before review/integration by a trusted-checker import bug at the shallow `/trusted` mount. Its candidate is retained. Root resolution is now deferred to the standalone checker command, a regression test covers shallow imports, and the supervisor executes an actual mounted preflight before any model call. The failed run used 21 requests and 211,485 provider-reported tokens, with reported cost $0.1685188; this is provider telemetry, not a billing guarantee.
 
 Hardware flashing remains disabled. A successfully commissioned supervisor is not evidence that the firmware itself has passed any tests.
