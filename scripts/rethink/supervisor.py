@@ -298,6 +298,15 @@ def execute(args):
                           "Do not modify AGENTS.md, .gitattributes, .pi/, scripts/rethink/, docs/rethink/tasks.json or .agent-context/. "
                           "Do not commit, publish, flash, install global services or ask routine questions. "
                           "Record limitations honestly; do not claim tests passed unless executed. " + repair)
+                if task["id"] == "T001":
+                    prompt += (" The required ledger path is docs/rethink/baseline-t001.md. "
+                               "Read scripts/rethink/gates.py for the exact trusted baseline profile. "
+                               "The container now includes linux-libc-dev:i386; preflight checks BOTH 32/64-bit <cerrno>/<print>. "
+                               "Do not patch test source/CMake to compensate for missing container headers. "
+                               "If a prior ledger/pins exist, reuse them and update only evidence that needs rerunning. "
+                               "Avoid broad git status/diff scans on Windows bind mounts; the supervisor owns Git checks. "
+                               "Finish implementation promptly and reserve budget for the independent reviewer. "
+                               "Do not claim ARM/firmware success where toolchains are unavailable.")
                 if task["id"] == "T009":
                     prompt += (" Write docs/rethink/baseline_environment.json and a concise baseline-commission.md. "
                                "Inventory this container and run a C++23 <print> probe plus planning checks. "

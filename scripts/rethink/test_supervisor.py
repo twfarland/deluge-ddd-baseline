@@ -11,6 +11,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
+from gates import EXPECTED_BASELINE_TESTS, validate_test_registration
 from process import PiStream, RunError, run_process
 from supervisor import atomic_json, clean, container_args, execute, git, inspect_changes, integrate, lease, recover, select_task, validate_review
 
@@ -29,6 +30,16 @@ def complete(stream, text="ok", reason="stop", tokens=10, cost=0.1):
     stream.feed({"type": "message_end", "message": message(text, reason, tokens, cost)})
     stream.feed({"type": "agent_end"})
     stream.feed({"type": "agent_settled"})
+
+
+class GateRegistrationTests(unittest.TestCase):
+    def test_complete_legacy_suite_registration(self):
+        validate_test_registration({"tests": [{"name": x} for x in sorted(EXPECTED_BASELINE_TESTS)]})
+
+    def test_missing_or_duplicate_tests_do_not_pass(self):
+        for tests in ([], [{"name": "UnitTests"}], [{"name": x} for x in EXPECTED_BASELINE_TESTS] + [{"name": "UnitTests"}]):
+            with self.subTest(tests=tests), self.assertRaises(ValueError):
+                validate_test_registration({"tests": tests})
 
 
 class StreamTests(unittest.TestCase):

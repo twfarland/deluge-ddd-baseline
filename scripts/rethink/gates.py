@@ -10,6 +10,22 @@ import sys
 import tempfile
 
 
+EXPECTED_BASELINE_TESTS = {
+    "MemoryManagerTests", "SmallPointerTests", "object_pool_spec", "rainfall_spec",
+    "semver_spec", "starfield_spec", "string_spec", "tracking_allocator_spec", "UnitTests",
+}
+
+
+def validate_test_registration(data):
+    tests = data.get("tests") if isinstance(data, dict) else None
+    if not isinstance(tests, list) or not all(isinstance(x, dict) and isinstance(x.get("name"), str) for x in tests):
+        raise ValueError("invalid CTest registration evidence")
+    names = [x["name"] for x in tests]
+    missing = EXPECTED_BASELINE_TESTS - set(names)
+    if missing or len(names) != len(set(names)):
+        raise ValueError(f"missing/duplicate legacy CTest entries: {sorted(missing)}")
+
+
 def command(argv, root):
     print("GATE:", json.dumps(argv), flush=True)
     subprocess.run(argv, cwd=root, check=True)
@@ -31,12 +47,15 @@ def main():
         raise ValueError("; ".join(errors))
     with tempfile.TemporaryDirectory() as directory:
         source = Path(directory) / "probe.cpp"
-        source.write_text('#include <print>\nint main(){std::println("cpp23-ok");}\n', encoding="utf-8")
         binary = Path(directory) / "probe"
-        command(["g++-14", "-std=c++23", str(source), "-o", str(binary)], root)
-        output = subprocess.check_output([str(binary)], text=True).strip()
-        if output != "cpp23-ok":
-            raise ValueError("C++23 probe output mismatch")
+        for bits in (64, 32):
+            source.write_text('#include <print>\n#include <cerrno>\n'
+                              f'static_assert(sizeof(void*) * 8 == {bits});\n'
+                              f'int main(){{std::println("cpp23-{bits}-ok"); return EINVAL == 0;}}\n', encoding="utf-8")
+            command(["g++-14", f"-m{bits}", "-std=c++23", str(source), "-o", str(binary)], root)
+            output = subprocess.check_output([str(binary)], text=True).strip()
+            if output != f"cpp23-{bits}-ok":
+                raise ValueError(f"{bits}-bit C++23 probe output mismatch")
     if args.profile == "commission":
         ledger = json.loads((plan / "baseline_environment.json").read_text(encoding="utf-8"))
         for name in ("platform", "compiler", "cmake", "ninja", "pi", "checks", "limitations"):
@@ -57,8 +76,11 @@ def main():
         command(["cmake", "-S", "tests", "-B", "build-rethink-host", "-G", "Ninja",
                  "-DCMAKE_C_COMPILER=gcc-14", "-DCMAKE_CXX_COMPILER=g++-14"], root)
         command(["cmake", "--build", "build-rethink-host", "-j", "2"], root)
-        command(["ctest", "--test-dir", "build-rethink-host", "--output-on-failure"], root)
-        if not (plan / "baseline.md").is_file():
+        registration = subprocess.check_output(
+            ["ctest", "--test-dir", "build-rethink-host", "--show-only=json-v1"], cwd=root, text=True)
+        validate_test_registration(json.loads(registration))
+        command(["ctest", "--test-dir", "build-rethink-host", "--no-tests=error", "--output-on-failure"], root)
+        if not (plan / "baseline-t001.md").is_file():
             raise ValueError("missing broader baseline result ledger")
     print("GATES PASSED; hardware not validated", flush=True)
     return 0

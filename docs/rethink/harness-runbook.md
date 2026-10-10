@@ -5,7 +5,7 @@ Implemented entry point: `scripts/rethink/supervisor.py`. This version executes 
 ## What exists
 
 - Python standard-library supervisor, process/event parser, trusted gate profiles and offline tests.
-- Docker image with Pi 1.0.0, Node 24.21.0, Ubuntu 24.04, GCC/libstdc++ 14, multilib, Python, CMake and Ninja.
+- Docker image with Pi 1.0.0, Node 24.21.0, Ubuntu 24.04, GCC/libstdc++ 14, multilib including i386 Linux UAPI headers, Python, CMake and Ninja. Preflight compiles and runs both 32- and 64-bit `<cerrno>`/`<print>` probes before model calls.
 - Independent candidate clone, with no remote; avoids exposing a Git worktree's shared host metadata.
 - Only candidate source and a scoped copy of the selected provider credential are mounted into the agent container. `.git` and supervisor context are mounted read-only, preventing worker-installed hooks/config from executing during host Git operations. The Docker socket, home directory and USB devices are not mounted.
 - Separate read-only reviewer session, supervisor-owned gate copy, exact-revision fast-forward integration, persistent evidence and restart recovery.
@@ -78,5 +78,7 @@ The first live run (`20261010T012705Z-b51111b0`) was correctly blocked before re
 Live commissioning succeeded on retry (`20261010T013759Z-09de8af7`): implementation, mounted trusted gates and an independent read-only review accepted exact candidate `4841a207475a93294b774e8bd3a220a7f3331551`, which was fast-forwarded into `rethink/core-first`. It added baseline_environment.json and baseline-commission.md. The retry used 16 requests / 156,834 reported tokens / reported cost $0.1672936. Reviewer limitations and complete gate/process evidence remain in the ignored run directory.
 
 The baseline workload T001 is now eligible. It must prove the actual legacy host suite and dependency pinning; commissioning only proved the environment probe and supervisor workflow.
+
+The first T001 run (`20261010T014503Z-ba41f12c`) produced a pinned dependency and a worker-local 9/9 host result using an explicit asm-header shim. The independent gate correctly failed without that ephemeral shim; a subsequent repair exhausted the local 700,000-token cap (cache-read tokens count toward that cap). This was not an account-quota failure. The image now provisions `linux-libc-dev:i386`, the preflight checks actual 32-bit headers, and the baseline gate requires all nine legacy CTest entries rather than accepting an empty/reduced registration. An incomplete, untracked CMake workaround was preserved under that run's `partial-repair/` directory, not applied to the project. The recorded committed candidate is reused on retry with an explicit larger token allowance; no claim of accepted T001 behavior is made until independent gates and review finish.
 
 Hardware flashing remains disabled. A successfully commissioned supervisor is not evidence that the firmware itself has passed any tests.
