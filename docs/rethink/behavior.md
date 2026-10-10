@@ -38,6 +38,14 @@ Entries below describe full behavioral scenarios, not blanket acceptance claims.
 | CORE-013 | View navigation alone preserves active mode; stopped start uses view plus clip-entry context; explicit launches/scheduled transitions can override mode | Both manuals PDF 171 / printed 165, synchronising playback; historical PlaybackHandler corroborates; P013 retains original override semantics beyond community restart summary |
 | CORE-014 | Original authored condition is one of always/fresh percent/latched percent/N-of-M, not combined probability+iteration+fill | Both manuals PDF 70–71 / printed 64–65 and historical single-byte branches; community register identifies fill c1.0, not-fill c1.1 and combined/custom iteration c1.3; P014 defers them |
 
+## T004 editing coverage (worker evidence; acceptance pending)
+
+`tests/core/editing_test.cpp` implements semantic CORE-001 enter/head-toggle/delete and undo/redo restoration; partial CORE-003/CORE-012 head/tail targeting, one-onset tail shortening, head extension and next-authored-onset clamp. It also tests stale/wrong-identity rejection, collision/overflow failures, whole-transaction rejection, immutable input and owned snapshots, and conditional sustain shortening/undo without duration-equality inference. All 21 T003 tests and compile-time invariants remain unchanged.
+
+The CORE-012 recording-effects test uses an explicitly **fixture-only shell mapping**: held selection delegates audition only while stopped; ordinary running step edits do not audition; dedicated audition delegates in either state. This is not production interaction or physical UI. P004 sustain playback/release, timing/quick-tap interpretation, wrapped gestures, cross-screen repetition, publication/late-start and full UI remain not implemented.
+
+Fresh worker GCC 14.2.0 C++23 Debug builds in both `-m64` and `-m32` passed CoreTests: **33 tests / 554 checks each**, 0 ignored/filtered, 1/1 CTest entry (configure/build/test exit 0 each). Base revision `574532c14c5158e9b73d04e415ca62085a5ea470` plus uncommitted T004 files. See [exact commands, contracts, sources and limitations](core-t004.md). Supervisor gates/review/integration remain pending; no firmware/hardware or measured code-coverage claim.
+
 ## Test case record
 
 Each implemented case should contain:

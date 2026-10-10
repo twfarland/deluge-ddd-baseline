@@ -133,4 +133,6 @@ Domain code performs no filesystem/display/clock reads. Time and randomness are 
 - A008: source-linked behavior over blindly matching current community code.
 - A009: [initial portable pitched-clip invariants](core-t003.md): checked values, owned read-only authored notes, explicit finite/sustained articulation, half-open nonzero loops and documented collision rules. T003 is value-model coverage only, not performance/device acceptance.
 
+- A010: [atomic semantic note editing and reversible snapshots](core-t004.md): explicit checked head/tail targets, local sequential staging, whole before/after values, semantic stale/wrong-identity checks and shell-owned history/effects. Worker tests executed in both ABIs; independent acceptance pending.
+
 Future decisions should state context, decision, alternatives, consequences and validating experiment. Revising an ADR is allowed; silently contradicting it is not.
