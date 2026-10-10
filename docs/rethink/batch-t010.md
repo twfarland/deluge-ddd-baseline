@@ -35,7 +35,7 @@ The reviewer found (high) cleanup exceptions could bypass model-stage accounting
 
 The repair records model-stage intent before execution and captures all observed stream counters in `finally`, including exceptional cleanup. Stages record whether the wrapper actually returned; incomplete/omitted activity cannot pass a vacuous completeness check. Docker removal now verifies explicit absence, distinguishes already absent containers from daemon/permission/removal uncertainty, and retains the exclusive lease on uncertainty. Credential deletion is checked too, while the lease is still owned. Failed recovery cannot announce success or release ownership. A cleanup-required batch retains its active child identity for explicit verified recovery.
 
-New injected timeout/daemon/present-container/deletion fixtures and a model-activity → failed-removal pipeline check observed accounting, no second dispatch, retained lease and failed-recovery preservation. Updated validation and independent re-review are pending; the original 85-test evidence is not acceptance of this repair.
+New injected timeout/daemon/present-container/deletion fixtures and a model-activity → failed-removal pipeline check observed accounting, no second dispatch, retained lease and failed-recovery preservation. At exact repair checkpoint `6a50b933c7f9ec586e91c4072190251d33c40aa0`, **90 tests passed on Windows (29.958 seconds) and isolated Linux (11.086 seconds)** using the same commands/image/isolation above. Logs: `.agent-runs/bootstrap/batch-repair-{windows,linux}-tests.log`. A real Docker already-absent check also verified the new inspection classification. Independent live re-review remains pending; the original 85-test evidence was not acceptance of this repair.
 
 ## Limits
 
