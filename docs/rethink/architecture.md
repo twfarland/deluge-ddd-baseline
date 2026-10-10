@@ -139,4 +139,6 @@ Domain code performs no filesystem/display/clock reads. Time and randomness are 
 
 - A012: [functional authored-condition batches and transactional explicit-ticket playback](core-t006.md): per-instance absolute-tick grouping in pitched-lane/NoteId order, strictly-before-tick history snapshots, simultaneous direct/complement priority, zero-based clip iteration and exact caller-owned script consumption. Conditional sustains retry until sounding, then stop evaluating. Refines A011's NoteId-only ordering; supersedes its Always-only limitation, without adding publication, seek or independent rows. Worker two-ABI tests executed; supervisor acceptance pending.
 
+- A013: [captured cross-screen metadata and owned repeated plans](core-t007.md): clip-keyed owned Disabled/Enabled editor scope, explicit activation span and resize normalization, checked full-snapshot planning/application, shell-supplied creation identities, ordinary T004 staging and one semantic undo. This pitched slice uses only clip loops and explicitly rejects enabled sustained-note repetition; persistence, independent row loops, UI/history and publication remain deferred. Worker two-ABI tests executed; supervisor acceptance pending.
+
 Future decisions should state context, decision, alternatives, consequences and validating experiment. Revising an ADR is allowed; silently contradicting it is not.

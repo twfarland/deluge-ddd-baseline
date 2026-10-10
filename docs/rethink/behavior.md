@@ -62,6 +62,12 @@ Partial CORE-004 now includes conditional fresh/latched/iteration drone retries,
 
 Worker-local GCC 14.2.0 C++23 Debug `-m64` and `-m32` builds each passed **60 tests / 5168 checks**, 0 ignored/filtered, plus unchanged self-checking CoreEditPlay: **2/2 CTest entries**, configure/build/test exit 0 each. Base `27100e3bb67e093682744412019c9972f008f7a0` plus uncommitted T006 files. Exact commands, earlier build failure/repair, invariants and remaining publication/seek/row/device/RT limits: [core-t006.md](core-t006.md). These are accepted fork policies, not proof of exact historical-release equivalence. Supervisor gates/review/integration are pending; firmware/hardware/audio not run and hardware-unverified.
 
+## T007 cross-screen editing coverage (worker evidence; supervisor acceptance pending)
+
+`tests/core/cross_screen_test.cpp` adds host CORE-006 coverage for owned clip-keyed Disabled/Enabled metadata, activation-span capture versus later zoom input, two-clip scope/edit isolation, deactivate/reactivate/resize, ascending nonzero modulo positions including hidden positions and partial final screens, explicit creation identities, missing correspondents, deletion and length/velocity/original-condition edits. Plans reuse T004 change sets: one undo restores all members; wrong/stale snapshot apply and replan reject. Collision/identity/count/overflow failures and unsupported enabled sustain edits yield no partial change set. All previous value/edit/performance/condition tests and CoreEditPlay remain unchanged.
+
+Worker GCC 14.2.0 C++23 Debug `-m64` and `-m32` builds each passed **70 tests / 5409 checks**, 0 ignored/filtered, plus unchanged CoreEditPlay six-event trace: **2/2 CTest entries**, configure/build/test exit 0 each. Base `60c564e18eb37c874d09a5b4f391fb16505ed02d` plus uncommitted T007 changes. Exact commands/invariants/results: [core-t007.md](core-t007.md). CORE-006 remains **partial**: no persistence/save-load, independent row loops, production physical UI or live publication. Scope is editing metadata, not authored Clip or runtime player state. Enabled sustain repetition is explicitly unsupported; disabled ordinary sustain behavior remains. Firmware/device/audio not run; hardware-unverified. Supervisor owns independent gates/review/integration.
+
 ## Test case record
 
 Each implemented case should contain:

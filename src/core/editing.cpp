@@ -44,12 +44,22 @@ std::expected<Clip, EditError> editOne(const Clip& clip, const NoteEdit& edit) {
         auto index = resolve(clip, target);
         if (!index) return std::unexpected(index.error());
         const auto* length = std::get_if<SetLength>(&edit);
+        const auto* velocity = std::get_if<SetVelocity>(&edit);
+        const auto* condition = std::get_if<SetCondition>(&edit);
         if (!length && target.part != NotePart::Head) {
             return std::unexpected(failure(EditFailure::InvalidTarget));
         }
         for (std::size_t i = 0; i < clip.notes().size(); ++i) {
             const auto& note = clip.notes()[i];
             if (i != *index) { notes.push_back(note); continue; }
+            if (velocity || condition) {
+                auto replacement = Note::create(note.id(), note.onset(), note.pitch(),
+                    velocity ? velocity->velocity : note.velocity(), note.articulation(),
+                    condition ? condition->condition : note.condition());
+                if (!replacement) return std::unexpected(invalid(replacement.error()));
+                notes.push_back(*replacement);
+                continue;
+            }
             if (!length) continue;
             // Check overflow before clamping: bad arithmetic is not silently repaired.
             auto end = advance(note.onset(), length->duration);
@@ -102,5 +112,79 @@ std::expected<Clip, EditError> NoteChangeSet::undo(const Clip& current) const {
 }
 std::expected<Clip, EditError> NoteChangeSet::redo(const Clip& current) const {
     return restore(current, before_, after_);
+}
+std::expected<CrossScreenScope, EditError> CrossScreenScope::activate(
+    const Clip& clip, TickDuration visibleSpan) const {
+    if (clip.id() != clip_) return std::unexpected(failure(EditFailure::WrongClip));
+    if (std::holds_alternative<Enabled>(capture_)) return normalize(clip);
+    if (visibleSpan.value() >= clip.loopLength().value()) return disabled(clip_);
+    return CrossScreenScope(clip_, Enabled{visibleSpan});
+}
+std::expected<CrossScreenScope, EditError> CrossScreenScope::normalize(const Clip& clip) const {
+    if (clip.id() != clip_) return std::unexpected(failure(EditFailure::WrongClip));
+    if (const auto* enabled = std::get_if<Enabled>(&capture_)) {
+        if (enabled->interval.value() >= clip.loopLength().value()) return disabled(clip_);
+    }
+    return *this;
+}
+std::expected<std::vector<TickPosition>, EditError> correspondingPositions(
+    const Clip& clip, const CrossScreenScope& scope, TickPosition selected) {
+    if (clip.id() != scope.clipId()) return std::unexpected(failure(EditFailure::WrongClip));
+    if (selected.value() >= clip.loopLength().value())
+        return std::unexpected(failure(EditFailure::InvalidTarget));
+    auto capture = scope.capture();
+    std::vector<TickPosition> positions;
+    if (const auto* enabled = std::get_if<Enabled>(&capture)) {
+        // Require explicit resize normalization, rather than silently changing
+        // the meaning of a gesture passed an obsolete enabled scope.
+        if (enabled->interval.value() >= clip.loopLength().value())
+            return std::unexpected(failure(EditFailure::InvalidValue));
+        const std::uint64_t interval = enabled->interval.value();
+        for (std::uint64_t at = selected.value() % interval; at < clip.loopLength().value(); at += interval)
+            positions.push_back(*TickPosition::create(at));
+    } else positions.push_back(selected);
+    return positions;
+}
+std::expected<NoteChangeSet, EditError> planRepeatedEdit(
+    const Clip& current, const Clip& expected, const CrossScreenScope& scope,
+    TickPosition selected, Pitch pitch, const RepeatedEdit& edit) {
+    if (current.id() != expected.id() || current.id() != scope.clipId())
+        return std::unexpected(failure(EditFailure::WrongClip));
+    if (current != expected) return std::unexpected(failure(EditFailure::StaleClip));
+    auto positions = correspondingPositions(expected, scope, selected);
+    if (!positions) return std::unexpected(positions.error());
+    const bool repeating = std::holds_alternative<Enabled>(scope.capture());
+    std::vector<NoteEdit> commands;
+    if (const auto* create = std::get_if<RepeatCreate>(&edit)) {
+        if (create->identities.size() != positions->size())
+            return std::unexpected(failure(EditFailure::InvalidValue));
+        if (repeating && std::holds_alternative<SustainedLoop>(create->articulation))
+            return std::unexpected(failure(EditFailure::UnsupportedRepetition));
+        for (std::size_t i = 0; i < positions->size(); ++i) {
+            auto note = Note::create(create->identities[i], (*positions)[i], pitch,
+                                    create->velocity, create->articulation, create->condition);
+            if (!note) return std::unexpected(invalid(note.error()));
+            commands.push_back(EnterNote{*note});
+        }
+    } else {
+        for (auto position : *positions) {
+            for (const auto& note : expected.notes()) {
+                if (note.pitch() != pitch || note.onset() != position) continue;
+                // Enabled property/deletion gestures on drones are explicitly
+                // unsupported; disabled ordinary edits retain T004 semantics.
+                if (repeating && std::holds_alternative<SustainedLoop>(note.articulation()))
+                    return std::unexpected(failure(EditFailure::UnsupportedRepetition));
+                const NoteTarget target{note, NotePart::Head, position};
+                std::visit([&](const auto& command) {
+                    using T = std::decay_t<decltype(command)>;
+                    if constexpr (std::is_same_v<T, RepeatDelete>) commands.push_back(DeleteNote{target});
+                    else if constexpr (std::is_same_v<T, RepeatLength>) commands.push_back(SetLength{target, command.duration});
+                    else if constexpr (std::is_same_v<T, RepeatVelocity>) commands.push_back(SetVelocity{target, command.velocity});
+                    else if constexpr (std::is_same_v<T, RepeatCondition>) commands.push_back(SetCondition{target, command.condition});
+                }, edit);
+            }
+        }
+    }
+    return editNotes(expected, expected.id(), commands);
 }
 } // namespace deluge::core
