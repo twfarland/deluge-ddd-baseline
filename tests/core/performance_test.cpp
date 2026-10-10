@@ -126,13 +126,16 @@ TEST(Performance, HorizonNoWrapAndRestartOverflowIsAtomic) {
     CHECK(q.schedule(tick(UINT64_MAX - 4), tick(UINT64_MAX)).has_value()); const auto before = q.state();
     fails(q.restart(tick(UINT64_MAX), activation(2)), PlaybackError::TimeOverflow); CHECK(q.state() == before);
 }
-TEST(Performance, AllUnsupportedConditionsRejectBeforeActivationEvenForDronesOrFutureNotes) {
+TEST(Performance, FormerlyUnsupportedConditionsActivateForDronesAndFutureNotes) {
     const std::array<Condition, 3> conditions{FreshPercent{*Percent::create(50)}, LatchedPercent{*Percent::create(50)}, *Iteration::create(1, 2)};
     for (const auto& condition : conditions) {
         const std::array finite{drone(), note(1, 7, 1, 60, condition)}; const auto c = clip(finite); const auto copy = c;
-        fails(ClipPlayer::activate(c, activation(), tick(0)), PlaybackError::UnsupportedCondition); CHECK(c == copy);
+        auto p = ClipPlayer::activate(c, activation(), tick(0)); CHECK(p.has_value()); CHECK(c == copy);
+        CHECK(p->schedule(tick(0), tick(7)).has_value());
         const std::array sustain{drone(1, condition)};
-        fails(ClipPlayer::activate(clip(sustain), activation(), tick(0)), PlaybackError::UnsupportedCondition);
+        auto q = ClipPlayer::activate(clip(sustain), activation(), tick(0)); CHECK(q.has_value());
+        const std::array tickets{0};
+        CHECK(q->schedule(tick(0), tick(1), tickets).has_value());
     }
 }
 TEST(Performance, DeterministicSameTickAllReleasesBeforeAllOnsetsRegardlessOfAuthoredOrder) {

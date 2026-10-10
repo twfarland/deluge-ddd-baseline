@@ -137,4 +137,6 @@ Domain code performs no filesystem/display/clock reads. Time and randomness are 
 
 - A011: [owned forward virtual-time clip-instance scheduling](core-t005.md): checked 64-bit activation origin/cursor, half-open transactional windows, distinct finite-event ownership, sustained-loop state, deterministic releases before onsets, explicit stop/deactivate/restart and timeline horizon/overflow policies. Always-only host performance; publication/reconciliation and probability remain deferred. Worker tests executed in both ABIs; supervisor acceptance pending.
 
+- A012: [functional authored-condition batches and transactional explicit-ticket playback](core-t006.md): per-instance absolute-tick grouping in pitched-lane/NoteId order, strictly-before-tick history snapshots, simultaneous direct/complement priority, zero-based clip iteration and exact caller-owned script consumption. Conditional sustains retry until sounding, then stop evaluating. Refines A011's NoteId-only ordering; supersedes its Always-only limitation, without adding publication, seek or independent rows. Worker two-ABI tests executed; supervisor acceptance pending.
+
 Future decisions should state context, decision, alternatives, consequences and validating experiment. Revising an ADR is allowed; silently contradicting it is not.

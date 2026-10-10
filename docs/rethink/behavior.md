@@ -54,6 +54,14 @@ Fresh worker GCC 14.2.0 C++23 Debug builds in both `-m64` and `-m32` passed Core
 
 Worker GCC 14.2.0 C++23 Debug builds in both `-m64` and `-m32` passed **CoreTests: 46 tests / 1044 checks** (all 33 preexisting runtime tests and compile-time guards retained), plus CoreEditPlay: **2/2 CTest entries**, configure/build/test exit 0 each. Base `37258db152fd70e1fe73ed5f8ec7d53c3018f803` plus uncommitted T005 files. See [contracts, exact commands/results and limitations](core-t005.md). Supervisor gates/review/integration remain pending. Host vectors/state staging allocate; no real-time/event-capacity claim, quantitative coverage, firmware or hardware verification.
 
+## T006 authored-condition coverage (worker evidence; supervisor acceptance pending)
+
+`tests/core/condition_test.cpp` now executes P007/P008/P009/P014 in the real forward player and a functional evaluator with explicit ticket scripts and iteration/history inputs. CORE-007 has host coverage for all 20 exclusive tickets in duplicate/mixed weighted groups, shared outcomes, stable pitched-lane/identity ordering and nonmember precedence. CORE-008 has cold/known/complement/p50 latch coverage, same-tick snapshot, direct conflicts, fresh-over-fallback, exact draw order/consumption, loop persistence, independent instances and stop/restart reset. Seek/publication/project-shell reset and view/patch nonreset commands remain unimplemented. CORE-009 has all 35 N-of-M alternatives using zero-based clip repeats, but **no independent row loops, multiplication or codec**. CORE-014 retains only mutually exclusive original authored alternatives, not community combined/fill semantics; import diagnostics remain future adapter work.
+
+Partial CORE-004 now includes conditional fresh/latched/iteration drone retries, then no draws/evaluation/retrigger while sounding. Every two-way split and unit-window replay matches unsplit trace, final runtime/history and ticket consumption. Invalid tickets, shortage, invalid batch history/identity and time overflow reject atomically. The formerly unsupported-condition test was intentionally updated to capability coverage; Always/model/edit tests and CoreEditPlay's six-event self-check remain.
+
+Worker-local GCC 14.2.0 C++23 Debug `-m64` and `-m32` builds each passed **60 tests / 5168 checks**, 0 ignored/filtered, plus unchanged self-checking CoreEditPlay: **2/2 CTest entries**, configure/build/test exit 0 each. Base `27100e3bb67e093682744412019c9972f008f7a0` plus uncommitted T006 files. Exact commands, earlier build failure/repair, invariants and remaining publication/seek/row/device/RT limits: [core-t006.md](core-t006.md). These are accepted fork policies, not proof of exact historical-release equivalence. Supervisor gates/review/integration are pending; firmware/hardware/audio not run and hardware-unverified.
+
 ## Test case record
 
 Each implemented case should contain:

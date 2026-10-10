@@ -2,13 +2,34 @@
 #pragma once
 #include "composition.hpp"
 #include <optional>
+#include <array>
 
 namespace deluge::core {
 struct AbsoluteTickTag;
 struct ActivationIdTag;
 using AbsoluteTick = CheckedValue<AbsoluteTickTag, std::uint64_t, 0, UINT64_MAX>;
 using ActivationId = CheckedValue<ActivationIdTag, std::uint64_t, 1, UINT64_MAX>;
-enum class PlaybackError { UnsupportedCondition, TimeOverflow, InvalidWindow, Stopped, ActivationNotIncreasing };
+enum class PlaybackError { TimeOverflow, InvalidWindow, Stopped, ActivationNotIncreasing,
+    InsufficientTickets, InvalidTicket, InvalidConditionBatch };
+struct HistoryOutcome final {
+    bool passed;
+    AbsoluteTick tick;
+    bool operator==(const HistoryOutcome&) const = default;
+};
+using ConditionHistory = std::array<std::optional<HistoryOutcome>, 19>; // p/5 - 1
+struct ConditionOnset final { Pitch lane; NoteId note; Condition condition; };
+struct ConditionEvaluation final {
+    std::vector<bool> passed; // input order; selection order is lane then note
+    ConditionHistory history;
+    std::size_t ticketsConsumed;
+};
+// Functional simultaneous batch. Known history must be strictly before tick;
+// same-tick keys use fallback, future-dated history is an error. All supplied
+// tickets, including unused suffix, are checked to be in [0,20). Errors expose
+// neither partial decisions/history nor partial consumption.
+std::expected<ConditionEvaluation, PlaybackError> evaluateConditions(
+    std::span<const ConditionOnset>, AbsoluteTick, std::uint64_t repeatIndex,
+    const ConditionHistory&, std::span<const int> tickets);
 enum class EventKind { Off, On };
 // Shell assigns ActivationId uniquely across players sharing a sink. Restart
 // requires an increasing ID within this player; no global identity discovery.
@@ -33,6 +54,7 @@ struct SoundingEvent final {
     std::optional<AbsoluteTick> release; // null = sustained until explicit stop
     bool operator==(const SoundingEvent&) const = default;
 };
+struct ScheduledBatch final { std::vector<TimedEvent> events; std::size_t ticketsConsumed; };
 // Owned inspection value: no borrowed spans or references into the player.
 struct PlaybackState final {
     ActivationId activation;
@@ -40,7 +62,8 @@ struct PlaybackState final {
     AbsoluteTick cursor;
     bool active;
     std::vector<std::optional<AbsoluteTick>> nextOnsets; // authored note order
-    std::vector<SoundingEvent> sounding; // sorted event identity order
+    std::vector<SoundingEvent> sounding; // sorted pitched lane / identity order
+    ConditionHistory history{};
     bool operator==(const PlaybackState&) const = default;
 };
 
@@ -49,7 +72,11 @@ public:
     static std::expected<ClipPlayer, PlaybackError> activate(const Clip&, ActivationId, AbsoluteTick origin);
     // Success commits runtime state and returns an owned batch. Failure (including
     // allocation exceptions) leaves runtime unchanged. No external output is called.
+    // Convenience with no tickets: fails explicitly if a random draw is needed.
     std::expected<std::vector<TimedEvent>, PlaybackError> schedule(AbsoluteTick begin, AbsoluteTick end);
+    // Caller advances script offset by ticketsConsumed only on success.
+    std::expected<ScheduledBatch, PlaybackError> schedule(AbsoluteTick begin, AbsoluteTick end,
+                                                         std::span<const int> tickets);
     // Commands occur at cursor only. Repeated stop there succeeds with an empty batch.
     std::expected<std::vector<TimedEvent>, PlaybackError> stop(AbsoluteTick at);
     // Clip deactivation uses exactly the same ownership/release policy as stop.
