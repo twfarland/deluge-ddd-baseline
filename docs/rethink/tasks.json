@@ -33,7 +33,7 @@
     {
       "id": "T004",
       "title": "Implement note edit transactions and reversible changes",
-      "status": "pending",
+      "status": "integrated",
       "depends_on": ["T003"],
       "deliverables": ["Semantic edit commands", "Change sets and undo/redo", "Recording event sink fixtures"],
       "acceptance": ["Step enter/delete and undo/redo restore semantic state", "Invalid edits cannot partially mutate a clip", "Core does not trigger audition/display directly", "Head/tail distinctions represented in test fixtures"],

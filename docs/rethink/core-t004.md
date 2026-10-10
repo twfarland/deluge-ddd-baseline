@@ -1,6 +1,6 @@
 # T004 — atomic semantic note edits and reversible changes
 
-Status: worker implementation and host tests complete; supervisor gates, independent review and integration pending. Scope `official-core-4x`. Base revision `574532c14c5158e9b73d04e415ca62085a5ea470` plus the uncommitted T004 working-tree files below; no candidate commit was created. These results are not supervisor acceptance or firmware evidence.
+Status: accepted by independent read-only review and integrated at `755238e607a8d899dcba3a772e53192308e39891` in run `20261010T073013Z-731bd164`. Trusted GCC14 C++23 Debug builds independently passed 33 tests / 554 checks in each 64-bit and 32-bit ABI, with no ignored/filtered tests, plus boundary/compile-source checks. Review found no unresolved findings. Worker evidence below remains separate from supervisor acceptance. Scope `official-core-4x`. Base revision `574532c14c5158e9b73d04e415ca62085a5ea470` plus the uncommitted T004 working-tree files below; no candidate commit was created. These results are not supervisor acceptance or firmware evidence.
 
 ## A010 — small checked commands over immutable snapshots
 
