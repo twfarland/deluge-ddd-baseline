@@ -75,4 +75,8 @@ Offline tests exercise real fake-process pipes and real temporary Git repositori
 
 The first live run (`20261010T012705Z-b51111b0`) was correctly blocked before review/integration by a trusted-checker import bug at the shallow `/trusted` mount. Its candidate is retained. Root resolution is now deferred to the standalone checker command, a regression test covers shallow imports, and the supervisor executes an actual mounted preflight before any model call. The failed run used 21 requests and 211,485 provider-reported tokens, with reported cost $0.1685188; this is provider telemetry, not a billing guarantee.
 
+Live commissioning succeeded on retry (`20261010T013759Z-09de8af7`): implementation, mounted trusted gates and an independent read-only review accepted exact candidate `4841a207475a93294b774e8bd3a220a7f3331551`, which was fast-forwarded into `rethink/core-first`. It added baseline_environment.json and baseline-commission.md. The retry used 16 requests / 156,834 reported tokens / reported cost $0.1672936. Reviewer limitations and complete gate/process evidence remain in the ignored run directory.
+
+The baseline workload T001 is now eligible. It must prove the actual legacy host suite and dependency pinning; commissioning only proved the environment probe and supervisor workflow.
+
 Hardware flashing remains disabled. A successfully commissioned supervisor is not evidence that the firmware itself has passed any tests.

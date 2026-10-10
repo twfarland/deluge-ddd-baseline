@@ -78,7 +78,7 @@
     {
       "id": "T009",
       "title": "Commission one live isolated Pi task with independent review",
-      "status": "pending",
+      "status": "integrated",
       "depends_on": ["T008"],
       "deliverables": ["baseline_environment.json", "baseline-commission.md", "Supervisor implementation/gate/review evidence"],
       "acceptance": ["Container environment inventoried with actual commands", "C++23 print probe and planning checks executed", "No claim of full firmware/hardware baseline", "Trusted supervisor gates and independent read-only review accept the exact candidate"],

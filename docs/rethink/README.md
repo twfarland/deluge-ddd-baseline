@@ -51,4 +51,4 @@ python scripts/rethink/check_plan.py
 python -m unittest discover -s scripts/rethink -p 'test_*.py'
 ```
 
-The first command checks planning consistency; the test command now also tests the bounded supervisor with fake processes and temporary Git repos. Neither validates firmware correctness. The supervisor is implemented for one task per invocation; live commissioning and full unattended batches are separate milestones. See the runbook for actual usage and limitations. Project prompts remain usable after Pi reload/trust.
+The first command checks planning consistency; the test command now also tests the bounded supervisor with fake processes and temporary Git repos. Neither validates firmware correctness. The supervisor is implemented for one task per invocation. Live commissioning T009 has passed independent review and integrated; full unattended batches remain a separate milestone. See the runbook for actual usage and limitations. Project prompts remain usable after Pi reload/trust.
