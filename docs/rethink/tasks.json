@@ -92,6 +92,24 @@
       "deliverables": ["Bounded batch scheduling", "Additional task gate profiles", "Batch/restart tests"],
       "acceptance": ["Whole-batch usage cap shared across tasks", "Blocked tasks do not spin or stall unrelated ready work", "Only serial validated integration advances HEAD", "New profiles commissioned with held-out fixtures"],
       "scenarios": []
+    },
+    {
+      "id": "T011",
+      "title": "Commission first bounded-batch task and independently inspect scheduler",
+      "status": "pending",
+      "depends_on": ["T009", "T001"],
+      "deliverables": ["batch-t011.json", "batch-t011.md", "Independent scheduler and lifecycle review"],
+      "acceptance": ["Ledger matches readonly batch dispatch context", "Offline batch tests executed without nested live agents", "Budget lease recovery and integration claims reviewed from source", "No hard billing daemon or security-proof guarantee"],
+      "scenarios": []
+    },
+    {
+      "id": "T012",
+      "title": "Commission successor dispatch from exact accepted predecessor",
+      "status": "pending",
+      "depends_on": ["T011"],
+      "deliverables": ["batch-t012.json", "batch-t012.md", "Successor context and baseline reconciliation"],
+      "acceptance": ["Current base matches last integrated batch child", "Committed predecessor ledger available in independent clone", "Shared remaining-budget context recorded honestly", "Independent read-only review accepts exact successor"],
+      "scenarios": []
     }
   ]
 }

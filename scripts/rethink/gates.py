@@ -33,7 +33,7 @@ def command(argv, root):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("profile", choices=["preflight", "commission", "baseline", "research", "core-model", "core-edit", "core-play", "core-conditions", "core-cross-screen"])
+    parser.add_argument("profile", choices=["preflight", "commission", "baseline", "research", "core-model", "core-edit", "core-play", "core-conditions", "core-cross-screen", "batch-commission"])
     parser.add_argument("--root", type=Path, required=True)
     args = parser.parse_args()
     root = args.root.resolve()
@@ -86,6 +86,9 @@ def main():
         from core_gate import gate
         ledgers = {"core-model": "core-t003.md", "core-edit": "core-t004.md", "core-play": "core-t005.md", "core-conditions": "core-t006.md", "core-cross-screen": "core-t007.md"}
         gate(root, ledgers[args.profile], demo=args.profile in {"core-play", "core-conditions", "core-cross-screen"})
+    elif args.profile == "batch-commission":
+        from batch_gate import gate
+        gate(root)
     elif args.profile == "research":
         from research import digest, validate_contracts, validate_inputs
         inputs = root / ".agent-context/research"

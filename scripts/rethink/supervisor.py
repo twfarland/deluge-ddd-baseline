@@ -2,7 +2,8 @@
 """Serial, bounded Pi/Docker task supervisor. No third-party Python dependencies."""
 
 import argparse
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
+from contextvars import ContextVar
 from dataclasses import asdict
 from datetime import datetime, timezone
 import hashlib
@@ -13,6 +14,7 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 import uuid
 
 from check_plan import validate_queue
@@ -21,7 +23,22 @@ from research import prepare_inputs
 
 ROOT = Path(__file__).resolve().parents[2]
 PROTECTED = ("AGENTS.md", ".gitattributes", ".pi/", "scripts/rethink/", "docs/rethink/tasks.json")
-PROFILES = {"T009": "commission", "T001": "baseline", "T002": "research", "T003": "core-model", "T004": "core-edit", "T005": "core-play", "T006": "core-conditions", "T007": "core-cross-screen"}
+PROFILES = {"T009": "commission", "T001": "baseline", "T002": "research", "T003": "core-model", "T004": "core-edit", "T005": "core-play", "T006": "core-conditions", "T007": "core-cross-screen", "T011": "batch-commission", "T012": "batch-commission"}
+HOST_DEADLINE = ContextVar("host_deadline", default=None)
+
+
+class NoReadyTask(RunError):
+    pass
+
+
+def bounded_timeout(cap):
+    deadline = HOST_DEADLINE.get()
+    if deadline is None:
+        return cap
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        raise RunError("batch wall-time budget exhausted")
+    return min(cap, remaining)
 
 
 def atomic_json(path, value):
@@ -37,7 +54,7 @@ def atomic_json(path, value):
 
 
 def git(root, *args):
-    return subprocess.check_output(["git", "-C", str(root), *args], text=True, encoding="utf-8").strip()
+    return subprocess.check_output(["git", "-C", str(root), *args], text=True, encoding="utf-8", timeout=bounded_timeout(120)).strip()
 
 
 def clean(root):
@@ -67,7 +84,7 @@ def process_alive(pid):
 
 
 @contextmanager
-def lease(path, run_id):
+def lease(path, run_id, kind="task"):
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     try:
@@ -75,7 +92,7 @@ def lease(path, run_id):
     except FileExistsError:
         raise RunError(f"supervisor lease exists: {path}; inspect/recover explicitly")
     with os.fdopen(fd, "w", encoding="utf-8") as stream:
-        json.dump({"pid": os.getpid(), "run_id": run_id}, stream)
+        json.dump({"pid": os.getpid(), "run_id": run_id, "kind": kind}, stream)
     try:
         yield
     finally:
@@ -157,7 +174,7 @@ def remove_container(name):
 
 def run_container(argv, workspace, log, timeout, name, on_event=None):
     try:
-        return run_process(argv, workspace, log, timeout, on_event)
+        return run_process(argv, workspace, log, bounded_timeout(timeout), on_event)
     finally:
         remove_container(name)  # Kill container descendants even if docker client timed out.
 
@@ -195,7 +212,7 @@ def select_task(queue, state, requested=None, retry_blocked=False):
         if task["id"] not in PROFILES or not set(task["depends_on"]).issubset(integrated):
             continue
         return task
-    raise RunError("no ready task with a trusted gate profile; inspect queue/state")
+    raise NoReadyTask("no ready task with a trusted gate profile; inspect queue/state")
 
 
 def load_queue(root):
@@ -210,7 +227,7 @@ def load_queue(root):
 
 def apply_seed_patch(source, workspace, base, head, patch_path):
     # Patch bytes are a wire format: strip()/Windows newline conversion can corrupt hunks.
-    patch = subprocess.check_output(["git", "-C", str(source), "diff", "--binary", base, head])
+    patch = subprocess.check_output(["git", "-C", str(source), "diff", "--binary", base, head], timeout=bounded_timeout(120))
     Path(patch_path).write_bytes(patch)
     git(workspace, "apply", str(patch_path))
 
@@ -240,7 +257,9 @@ def execute(args):
         print(json.dumps({"task": task, "base": base, "profile": PROFILES[task["id"]],
                           "workspace": str(run_dir / "workspace"), "model_calls": 0}, indent=2))
         return 0
-    image = subprocess.check_output(["docker", "image", "inspect", args.image, "--format", "{{.Id}}"], text=True).strip()
+    if task["id"] in {"T011", "T012"} and not getattr(args, "_batch_id", None):
+        raise RunError("commissioning successors run only inside a bounded batch")
+    image = subprocess.check_output(["docker", "image", "inspect", args.image, "--format", "{{.Id}}"], text=True, timeout=bounded_timeout(30)).strip()
     record = {"task_id": task["id"], "run_id": run_id, "base": base, "image": image,
               "provider": args.provider, "model": args.model, "status": "running", "stages": [],
               "limits": {"tokens": args.max_tokens, "requests": args.max_requests,
@@ -248,7 +267,7 @@ def execute(args):
               "profile": PROFILES[task["id"]], "supervisor_pid": os.getpid()}
     workspace = run_dir / "workspace"
     trusted = run_dir / "trusted"
-    credentials = run_dir / "credentials"
+    credentials = getattr(args, "_batch_credentials", run_dir / "credentials")
     tokens, requests, cost = 0, 0, 0.0
 
     def save(status):
@@ -258,7 +277,17 @@ def execute(args):
         atomic_json(state_path, state)
         print(f"[{run_id}] {task['id']}: {status}", flush=True)
 
-    with lease(runs / "supervisor.lock", run_id):
+    batch_id = getattr(args, "_batch_id", None)
+    if batch_id:
+        owner = json.loads((runs / "supervisor.lock").read_text(encoding="utf-8"))
+        if owner.get("pid") != os.getpid() or owner.get("run_id") != batch_id or owner.get("kind") != "batch":
+            raise RunError("batch does not own supervisor lease")
+        record["batch_id"] = batch_id
+    guard = nullcontext() if batch_id else lease(runs / "supervisor.lock", run_id)
+    with guard:
+        callback = getattr(args, "_on_run_created", None)
+        if callback:
+            callback(run_id)
         save("running")
         try:
             # Independent clone avoids mounting a worktree's shared host .git directory.
@@ -277,6 +306,8 @@ def execute(args):
                                       ["python3", "/trusted/gates.py", "preflight", "--root", "/workspace"],
                                       workspace, run_dir / "preflight", args.gate_timeout, name)
             record["stages"].append({"role": "preflight", "returncode": preflight.returncode, "error": preflight.error})
+            if preflight.error == "KeyboardInterrupt":
+                raise KeyboardInterrupt
             if preflight.error or preflight.returncode:
                 raise RunError("supervisor/image preflight failed before model invocation; inspect preflight logs")
             seed_run = getattr(args, "seed_run", None)
@@ -292,10 +323,13 @@ def execute(args):
                 patch_path = run_dir / "seed.patch"
                 apply_seed_patch(seed_dir / "workspace", workspace, seed["base"], seed["head"], patch_path)
                 record["seed_run"] = seed_run
-            prepare_credentials(credentials, args.provider)
+            if not batch_id or not credentials.exists():
+                prepare_credentials(credentials, args.provider)
             context = workspace / ".agent-context"
             context.mkdir()
             atomic_json(context / "task.json", task)
+            if batch_id:
+                atomic_json(context / "batch.json", {**args._batch_context, "base": base})
             if task["id"] == "T002":
                 record["research_input_hash"] = prepare_inputs(root, context, getattr(args, "research_dir", None))
             repair = ""
@@ -316,6 +350,18 @@ def execute(args):
                                "Avoid broad git status/diff scans on Windows bind mounts; the supervisor owns Git checks. "
                                "Finish implementation promptly and reserve budget for the independent reviewer. "
                                "Do not claim ARM/firmware success where toolchains are unavailable.")
+                if task["id"] in {"T011", "T012"}:
+                    prompt += (" This is live batch commissioning, documentation-only. Read .agent-context/batch.json, "
+                               "scripts/rethink/batch.py, supervisor.py and test_batch.py. Write only "
+                               f"docs/rethink/batch-{task['id'].lower()}.json and matching .md. "
+                               "JSON must copy task_id, batch_id, ordinal, base, previous_runs from the context, with "
+                               "checks (nonempty command/status/evidence list) and limitations (nonempty string list). "
+                               "Execute only planning/offline batch tests needed to inventory the environment; mark "
+                               "supervisor integration/budget/lease/recovery claims as supervisor-owned, not worker passes. "
+                               "Explain remaining reported-usage/in-flight, container/network and launch durability limits. "
+                               "For T012 inspect the prior commissioning ledger now in this clone and reconcile it with "
+                               "previous_runs and the new base; do not invent runtime visibility. Do not run live nested "
+                               "supervisors or modify harness/policy/core. Finish promptly for independent review.")
                 if task["id"] == "T007":
                     prompt += (" Implement captured cross-screen editing scope and atomic repeated edit planning under P006. "
                                "Read P006/P012 in sequencing-research.md/contract JSON and relevant composition/editing APIs "
@@ -494,13 +540,15 @@ def execute(args):
                     "pi", "--offline", "--no-approve", "--no-extensions", "--no-skills", "--no-themes",
                     "--no-prompt-templates", "--tools", "read,bash,edit,write", "--mode", "json",
                     "--provider", args.provider, "--model", args.model, "--thinking", args.thinking,
-                    "--session-dir", "/home/agent/.pi/agent/sessions", "--", prompt]
+                    "--session-dir", "/tmp/pi-sessions", "--", prompt]
                 result = run_container(argv, workspace, run_dir / f"attempt-{attempt}/implement", args.timeout, name, stream.feed)
                 tokens += stream.tokens + stream.partial_tokens
                 requests += stream.requests
                 cost += stream.cost + stream.partial_cost
                 record["stages"].append({"role": "implement", "attempt": attempt, **stream.summary(),
                                          "process": {**asdict(result), "stdout": str(result.stdout), "stderr": str(result.stderr)}})
+                if result.error == "KeyboardInterrupt":
+                    raise KeyboardInterrupt
                 if result.error:
                     raise RunError(result.error)
                 text = stream.finish(result.returncode)
@@ -518,6 +566,8 @@ def execute(args):
                 gate = run_container(argv, workspace, run_dir / f"attempt-{attempt}/gates", args.gate_timeout, name)
                 record["stages"].append({"role": "gates", "attempt": attempt, "head": head,
                                          "returncode": gate.returncode, "error": gate.error, "seconds": gate.seconds})
+                if gate.error == "KeyboardInterrupt":
+                    raise KeyboardInterrupt
                 if gate.error or gate.returncode:
                     repair = "\nRepair failed trusted gates. Diagnostics: " + gate.stdout.read_text(encoding="utf-8", errors="replace")[-16000:] + gate.stderr.read_text(encoding="utf-8", errors="replace")[-8000:]
                     if attempt < args.repairs:
@@ -561,6 +611,11 @@ def execute(args):
                           "property edits, stale plan/precondition handling, whole-plan failure and one undo/redo group. "
                           "Challenge sustain/articulation ambiguity and retention of prior tests. Persistence, physical "
                           "UI, independent row loops and publication may remain explicitly deferred. "
+                          "For T011/T012 independently inspect batch.py, changed supervisor lifecycle/budget/recovery, "
+                          "test_batch.py and commissioning context/ledgers. Challenge shared caps, blocked/dependency "
+                          "scheduling, exclusive lease, exact-parent integration, missing-usage failure and crash recovery. "
+                          "The harness itself is trusted and worker-protected; report defects there for operator repair, "
+                          "not worker policy weakening. Do not infer hard billing/security/daemon durability guarantees. "
                           "Return exactly one JSON object with task_id, decision (accept/revise/blocked), "
                           "findings (list of severity high/medium/low, path, reason), unverified (string list), summary. "
                           "Do not accept significant unresolved defects or claim evidence you did not inspect.")
@@ -571,12 +626,14 @@ def execute(args):
                     "pi", "--offline", "--no-approve", "--no-extensions", "--no-skills", "--no-themes",
                     "--no-prompt-templates", "--tools", "read,grep,find,ls", "--mode", "json",
                     "--provider", args.provider, "--model", args.model, "--thinking", args.thinking,
-                    "--session-dir", "/home/agent/.pi/agent/sessions", "--", prompt]
+                    "--session-dir", "/tmp/pi-sessions", "--", prompt]
                 result = run_container(argv, workspace, run_dir / f"attempt-{attempt}/review", args.timeout, name, stream.feed)
                 tokens += stream.tokens + stream.partial_tokens
                 requests += stream.requests
                 cost += stream.cost + stream.partial_cost
                 record["stages"].append({"role": "review", "attempt": attempt, **stream.summary(), "error": result.error})
+                if result.error == "KeyboardInterrupt":
+                    raise KeyboardInterrupt
                 if result.error:
                     raise RunError(result.error)
                 review = validate_review(stream.finish(result.returncode), task["id"])
@@ -597,12 +654,14 @@ def execute(args):
                 break
         except (Exception, KeyboardInterrupt) as exc:
             record["error"] = str(exc) or type(exc).__name__
+            record["interrupted"] = isinstance(exc, KeyboardInterrupt)
             save("blocked")
             print(record["error"], file=sys.stderr)
             return 1
         finally:
             # Auth copies/refresh tokens are not retained with transcripts after the run.
-            shutil.rmtree(credentials, ignore_errors=True)
+            if not batch_id:
+                shutil.rmtree(credentials, ignore_errors=True)
             record["total_usage"] = {"tokens": tokens, "requests": requests, "reported_cost": cost}
             atomic_json(run_dir / "result.json", record)
     return 0
@@ -615,6 +674,9 @@ def recover(root):
         value = json.loads(lock.read_text(encoding="utf-8"))
         if process_alive(value["pid"]):
             raise RunError("supervisor PID is still alive; refusing recovery")
+        if value.get("kind") == "batch":
+            from batch import recover_batch
+            return recover_batch(root, value)
         run = runs / value["run_id"]
         record = json.loads((run / "result.json").read_text(encoding="utf-8"))
         for attempt in range(record.get("attempt", 0) + 1):
@@ -639,9 +701,11 @@ def recover(root):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=["dry-run", "run", "recover", "status"])
+    parser.add_argument("command", choices=["dry-run", "run", "batch", "recover", "status"])
     parser.add_argument("--root", type=Path, default=ROOT)
     parser.add_argument("--task")
+    parser.add_argument("--max-tasks", type=int, default=4, help="Maximum attempted tasks in one batch")
+    parser.add_argument("--max-seconds", type=int, default=7200, help="Whole-batch wall-time budget (cleanup may overrun)")
     parser.add_argument("--retry-blocked", action="store_true", help="Explicitly retry the requested blocked task")
     parser.add_argument("--seed-run", help="Reuse a recorded blocked candidate's patch on current integration HEAD")
     parser.add_argument("--image", default="deluge-agent:bootstrap")
@@ -657,7 +721,7 @@ def main():
     parser.add_argument("--repairs", type=int, choices=[0, 1, 2], default=1)
     parser.add_argument("--integrate", action="store_true", help="Fast-forward an independently accepted exact candidate")
     args = parser.parse_args()
-    if min(args.timeout, args.gate_timeout, args.max_tokens, args.max_requests) <= 0:
+    if min(args.timeout, args.gate_timeout, args.max_tokens, args.max_requests, args.max_tasks, args.max_seconds) <= 0:
         parser.error("limits must be positive")
     if args.max_cost is not None and (not __import__("math").isfinite(args.max_cost) or args.max_cost <= 0):
         parser.error("max-cost must be finite and positive")
@@ -665,7 +729,9 @@ def main():
         parser.error("retry/seed requires an explicit --task")
     if args.seed_run and not args.retry_blocked:
         parser.error("seed-run requires --retry-blocked")
-    if args.command == "run" and not (args.provider and args.model):
+    if args.command == "batch" and (args.task or args.retry_blocked or args.seed_run or not args.integrate):
+        parser.error("batch requires --integrate and forbids task/retry/seed overrides")
+    if args.command in {"run", "batch"} and not (args.provider and args.model):
         parser.error("live run requires explicit --provider and --model")
     try:
         if args.command == "recover":
@@ -674,6 +740,9 @@ def main():
             path = args.root / ".agent-runs/state.json"
             print(path.read_text(encoding="utf-8") if path.exists() else '{"tasks": {}}')
             return 0
+        if args.command == "batch":
+            from batch import run_batch
+            return run_batch(args)
         return execute(args)
     except (RunError, OSError, ValueError, subprocess.SubprocessError) as exc:
         print(str(exc), file=sys.stderr)

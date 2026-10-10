@@ -1,6 +1,6 @@
-# Supervisor bootstrap runbook
+# Bounded Pi supervisor runbook
 
-Implemented entry point: `scripts/rethink/supervisor.py`. This version executes **one bounded task per invocation**. It is not yet an overnight batch scheduler; T010 owns that extension.
+Implemented entry point: `scripts/rethink/supervisor.py`. `run` executes one bounded task; `batch` adds bounded serial scheduling under one shared lease and budget. T010 implementation is undergoing offline validation and T011/T012 live commissioning; this is not a durable daemon or proven overnight service.
 
 ## What exists
 
@@ -39,9 +39,27 @@ python scripts/rethink/supervisor.py run --task T009 \
 
 This is an authorization to integrate an independently accepted exact candidate; omit `--integrate` to retain it for inspection. A reported USD cost cap can be added with `--max-cost`. When provider pricing is absent/zero, explicit token/request caps are the fallback; **this is not a guaranteed dollar spending limit**. Accounting is observable only when the provider emits it, so an in-flight response can exceed a threshold before termination.
 
-Stored Pi auth is read from `PI_CODING_AGENT_DIR` or `~/.pi/agent/auth.json`. Only the selected provider entry is copied to a run-local credential directory. The copy and refreshed credentials are deleted after the run, including recovery. Do not commit transcripts; model/tool logs may themselves contain sensitive data.
+Stored Pi auth is read from `PI_CODING_AGENT_DIR` or `~/.pi/agent/auth.json`. Only the selected provider entry is copied to a run-local credential directory. In batch mode the scoped directory is shared across its serial tasks for provider-refresh continuity. Pi sessions live separately in each disposable role container's `/tmp/pi-sessions`, not the credential mount. Copies and refreshed credentials are deleted after the invocation, including recovery; they are not written back into host auth. Refresh behavior across separate long-running batches remains uncommissioned. Do not commit transcripts; model/tool logs may themselves contain sensitive data.
 
 On Linux, the container UID must have access to candidate/credential bind mounts. The bootstrap image uses UID 1001. This workstation's Windows Docker mounts were tested; arbitrary Linux ownership mapping is not automatically handled. Use an appropriately owned isolated workspace/user before live use there.
+
+## Bounded serial batches
+
+```sh
+python scripts/rethink/supervisor.py batch \
+  --provider YOUR_PROVIDER --model YOUR_MODEL --thinking medium \
+  --max-tasks 4 --max-seconds 7200 \
+  --max-tokens 4000000 --max-requests 80 --max-cost 10 \
+  --timeout 1200 --gate-timeout 900 --repairs 1 --integrate
+```
+
+Batch mode requires `--integrate`; task/retry/seed overrides are forbidden. It revalidates the queue and selects the first supported ready task after each result. Dependencies require integrated evidence, and runtime blocked/interrupted/accepted tasks are not automatically retried. A safely blocked task with complete usage does not prevent unrelated ready tasks. Unsettled/missing telemetry, interruption, stale/dirty integration or inconsistent results stops the batch rather than pretending that work was free or accepted.
+
+Token, request and reported-cost caps cover **all tasks, implementation, independent reviews and repairs** in one invocation. Each child receives the remaining caps. `--max-tasks` bounds attempts (including blocked ones). `--max-seconds` is a monotonic work deadline that clamps host Git/image inspection and container stages. Cleanup, bounded Git metadata reconciliation and uninterruptible host filesystem operations may outlast it; this is not a hard real-time termination guarantee. Pricing can remain unknown with token/request fallback; in-flight responses can exceed observable caps. There is no daily/global cap across invocations.
+
+One lease spans the entire batch. Only the existing trusted executor can integrate; the parent then verifies the exact candidate HEAD and its original parent before dispatching another task. It never promotes `accepted` results or merges/rebases stale work. T011/T012 use a documentation-only `batch-commission` profile to exercise predecessor/successor context and independently review scheduler source; neither is a musical feature or permission to modify protected harness code.
+
+A batch's `result.json` records ordered child runs, active child identity, shared observed usage, telemetry completeness, stop reason and limits. `state.json` records `latest_batch`; child result files and logs remain authoritative evidence. Ctrl-C stops without another repair/dispatch. On controller death, `recover` removes named child containers and batch credentials, marks unfinished work interrupted, and preserves finalized child evidence. It records any unaccounted child receipt separately; it never guesses missing charges or resumes with the old budget. Start a **new explicitly bounded invocation** only after reconciling interrupted acceptance/integration. Do not equate a fresh invocation with a continuation of the old spending cap.
 
 ## Source-research invocation
 
@@ -97,10 +115,10 @@ A dirty/stale integration HEAD is blocked rather than auto-rebased. No destructi
 
 ## Current limitations
 
-- T009 commissioning, T001 baseline, T002 source research and T003 portable value-model, T004 reversible-edit, T005 forward-playback, T006 condition-evaluation and T007 captured-scope edit-planning have trusted profiles. Unsupported tasks are not launched.
+- T009 commissioning, T001 baseline, T002 source research and T003 portable value-model, T004 reversible-edit, T005 forward-playback, T006 condition-evaluation and T007 captured-scope edit-planning have trusted profiles. T011/T012 additionally use the documentation-only `batch-commission` profile and may launch only inside a batch. Unsupported tasks are not launched.
 - T003 requires standalone `src/core/` and `tests/core/` CMake targets and the existing pinned CppUTest framework. Trusted gates check core-only/approved-standard includes, ambient/legacy globals, change boundaries, and the actual compile-source graph; they rebuild and run registered `CoreTests` for both `-m64` and `-m32`. These checks catch architectural mistakes, not adversarial CMake obfuscation. Independent review must judge invariant coverage, immutable access/lifetimes and finite-versus-sustain semantics. Firmware integration and playback remain later tasks.
 - T002 accepts `--research-dir` with the two known official PDFs and page-separated text files. The supervisor checks PDF identities, copies only named inputs and historical Git blobs into read-only `.agent-context/research/`, and hashes a manifest. Manuals remain untracked. The gate checks the manifest, eight scenario records, report/link structure and a documentation-only change boundary. These checks do **not** establish semantic truth; independent review must challenge the actual sources and chosen policies.
-- One task per invocation; no daily/global multi-run budget yet. Per-invocation caps cover implementation + reviewer + repairs.
+- `run` is single-task; `batch` is serial and whole-invocation bounded. No daily/global multi-invocation budget or durable service manager yet. Use an outer launcher deadline longer than the batch work deadline plus cleanup; detached launch reliability remains environment-dependent.
 - Baseline gate requires host suite success and pinned CppSpec; QEMU/firmware/hardware claims remain separately evidenced, not automatically certified by that gate.
 - Test deletion/skip and policy checks catch mistakes, not all adversarial test weakening.
 - A read-only tool list is reinforced by a read-only reviewer source mount; reviewer still has provider network/auth access.

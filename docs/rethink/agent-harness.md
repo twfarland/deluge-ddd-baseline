@@ -1,6 +1,6 @@
 # Mostly hands-off Pi harness
 
-Status: target design with the first bounded supervisor implemented. See [harness-runbook.md](harness-runbook.md) for the executable subset, actual validation, limits and live commissioning. Full unattended batch scheduling remains T010; hardware flashing is disabled.
+Status: bounded single-task supervisor plus T010 serial batch implementation undergoing validation/commissioning. See [harness-runbook.md](harness-runbook.md) for actual commands, limits and evidence. T011/T012 commission serial successor dispatch and independent scheduler review, not durable overnight operation. Hardware flashing is disabled.
 
 ## Choose the smallest mechanism
 
@@ -46,8 +46,8 @@ Task lifecycle: `pending → ready → running → validating → reviewing → 
 5. Inspect actual Git diff, execute checks independently, record exit codes and artifacts against exact HEAD. A passing old build directory is not evidence for the new revision.
 6. Run reviewer with source/diff and acceptance evidence. Require a structured review with findings and `accept`, `revise` or `blocked`; parse/validate it, do not grep for “looks good”.
 7. Allow at most two repair attempts with diagnostics. Reject attempts that remove/skip tests or weaken acceptance without a recorded scope decision and independent review.
-8. Integrate serially using a commit/cherry-pick onto current integration HEAD. If base moved, rebase/revalidate. Rerun affected integration gates on the integrated revision.
-9. Update task state and summary. Continue with next ready task. On irrecoverable tooling/source uncertainty, block the task, continue independent tasks, and include it in the batch report rather than asking routinely.
+8. Integrate only the exact independently validated single-parent candidate by fast-forward from its original base. If integration moved or became dirty, stop rather than auto-rebase, merge or reset. A changed/reconciled candidate must be explicitly revalidated.
+9. Update task state and summary. In batch mode re-read dependencies and dispatch the next supported ready task with remaining shared caps. Safely blocked tasks with complete usage do not spin or stall unrelated work. Missing/unsettled usage, interruption or integration inconsistency stops the batch. Recovery preserves evidence; a fresh budget/reconciliation is explicit, not automatic.
 
 Disputed design decisions should favor simplicity and the selected original behavior, record an ADR and validating experiment, then proceed. Do not stall on speculative architecture perfection.
 

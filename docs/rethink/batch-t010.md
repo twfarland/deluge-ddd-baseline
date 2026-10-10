@@ -1,0 +1,36 @@
+# T010 — bounded serial batch scheduling
+
+Status: implementation checkpoint; live commissioning and independent source review are pending. T010 is not yet marked integrated in the queue. T011/T012 are small documentation-only commissioning tasks, not harness-code authors or musical features.
+
+## Design and reversible defaults
+
+- `supervisor.py batch` serially reuses the existing exact-candidate implementation → trusted gates → independent read-only review → fast-forward executor. No second agent framework, daemon, command bus or automatic publishing/flashing.
+- One exclusive supervisor lease spans every task. The parent checks each child's identity/base, clean integration HEAD and single original parent before another dispatch. Accepted-but-unintegrated work is not promoted.
+- The queue is revalidated between tasks. Only supported ready profiles dispatch; dependencies require integration. Runtime blocked/interrupted/accepted work is not implicitly retried, and the attempted-ID set prevents same-batch spinning. A safely blocked task with complete usage permits unrelated work.
+- Whole-invocation token/request/reported-cost budgets include implementations, reviews and repairs. Each child gets the remaining caps; attempts and monotonic work time have separate bounds. Missing/invalid or unsettled usage stops scheduling rather than becoming free work.
+- The work deadline clamps container stages and host Git/image inspection. Bounded reconciliation/cleanup and filesystem operations can outlast it. Ctrl-C stops without another repair/task, including interruption during deterministic gates.
+- Provider-scoped credentials persist only within one batch for refresh continuity. Sessions are container-local `/tmp/pi-sessions`, separate from the shared credential mount; review never automatically continues implementation context. Normal exit and explicit crash recovery delete batch credentials. Host auth is not overwritten.
+- Recovery records observed HEAD, preserves finalized child evidence and marks unfinished work interrupted. It never infers acceptance, missing usage or an old budget's remaining capacity. A fresh bounded invocation and operator reconciliation are explicit.
+
+## Commissioning contract
+
+T011 writes `batch-t011.json` / `.md`; T012 depends on integrated T011 and writes its successor ledger. Read-only dispatch context contains batch ID, ordinal, base, ordered previous results and remaining caps. The trusted `batch-commission` profile checks exact copied context, predecessor/current-base consistency, check/limitation structure and a two-file documentation-only boundary. It does not certify scheduler semantics; a separate source reviewer must inspect the protected harness and challenge those claims.
+
+Protected policy/scripts/queue remain worker-inaccessible for modification. Significant harness findings require an explicit operator patch and rerun, not a worker weakening its own gate.
+
+## Evidence at preparation
+
+- Planning checker: 12 tasks / 14 scenario specifications; not executable behavior coverage.
+- Initial offline Windows/Linux suite: 84 tests passed before the final held-out documentation-boundary fixture was added. Exact-checkpoint reruns are pending.
+- Real temporary Git and fake Pi pipelines exercise two-task dependency integration, exact parent/base chaining, remaining budgets, block/independent progress, caps, dirty integration, accepted-only rejection, expiry reconciliation, scoped credential continuity, ephemeral sessions and Ctrl-C during gates without repair/dispatch.
+- Recovery fixtures distinguish incomplete integration from an already finalized integrated receipt, remove copied credentials, retain actual observed HEAD and never promote/resume.
+- Held-out commissioning fixtures mutate IDs/base/ordinal/previous runs, remove predecessor evidence, alter check/limitation structure and attempt out-of-boundary changes.
+- Existing musical sources/tests are unchanged by this harness checkpoint. Latest previously recorded core result remains 71 tests / 5450 checks per ABI plus CoreEditPlay; this checkpoint does not claim a fresh core/device run.
+
+## Limits
+
+Reported usage is not a hard billing guarantee. Unknown prices use explicit token/request fallback, and in-flight/unreported responses can exceed observable caps. No daily/global cap spans separate invocations. Crashed budget accounting may be incomplete even when an exact finalized child receipt is retained separately.
+
+Docker/network/host Git remain trusted-boundary assumptions, not a security proof. There is no network allowlist, durable service manager, automatic overnight restart, host OAuth writeback, general launcher-durability guarantee or automatic interrupted-integration reconciliation. Long-term credential-refresh behavior across separate batches is uncommissioned.
+
+ARM/QEMU, DBT firmware compilation and physical hardware/audio/UI remain blocked/not-run/unverified as previously recorded. This scheduler does not change musical feature coverage, real-time allocation/event-volume guarantees or hardware readiness.
