@@ -23,6 +23,12 @@ def digest(path):
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 
 
+def page_separated(path):
+    text = Path(path).read_bytes()
+    markers = re.findall(rb"(?m)^=== PDF PAGE (\d+) ===\r?$", text)
+    return len(text) >= 10000 and (markers == [str(i).encode() for i in range(1, 339)] or text.count(b"\x0c") in (337, 338))
+
+
 def prepare_inputs(root, context, manual_dir):
     if manual_dir is None:
         raise ValueError("T002 requires --research-dir containing the two official PDFs and extracted .txt files")
@@ -33,7 +39,7 @@ def prepare_inputs(root, context, manual_dir):
         pdf, text = (Path(manual_dir) / (stem + suffix) for suffix in (".pdf", ".txt"))
         if pdf.is_symlink() or text.is_symlink() or digest(pdf) != expected:
             raise ValueError(f"official PDF identity mismatch: {source_id}")
-        if text.stat().st_size < 10000 or b"\x0c" not in text.read_bytes():
+        if not page_separated(text):
             raise ValueError(f"missing/page-unaware manual extraction: {source_id}")
         for path in (pdf, text):
             shutil.copyfile(path, destination / path.name)
@@ -65,6 +71,8 @@ def validate_inputs(directory):
     for source_id, (stem, expected) in MANUALS.items():
         if digest(directory / (stem + ".pdf")) != expected:
             raise ValueError(f"official PDF identity mismatch: {source_id}")
+        if not page_separated(directory / (stem + ".txt")):
+            raise ValueError(f"missing/page-unaware manual extraction: {source_id}")
     return manifest
 
 

@@ -1,14 +1,12 @@
 """Held-out malformed research fixtures and local input preparation tests."""
 
-import copy
 import hashlib
-import json
 from pathlib import Path
 import tempfile
 import unittest
 from unittest.mock import patch
 
-from research import HISTORICAL_FILES, RESEARCH_SCENARIOS, prepare_inputs, validate_contracts, validate_inputs
+from research import HISTORICAL_FILES, RESEARCH_SCENARIOS, page_separated, prepare_inputs, validate_contracts, validate_inputs
 
 
 def contracts():
@@ -60,7 +58,7 @@ class ResearchTests(unittest.TestCase):
             manuals.mkdir()
             pdf = b"fixture PDF"
             (manuals / "guide.pdf").write_bytes(pdf)
-            (manuals / "guide.txt").write_bytes(b"page\x0c" * 3000)
+            (manuals / "guide.txt").write_bytes((b"page body " * 10 + b"\x0c") * 338)
             identities = {"OFFICIAL-NUMERIC-4.0": ("guide", hashlib.sha256(pdf).hexdigest())}
             def git_output(argv, **kwargs):
                 return "a" * 40 + "\n" if "rev-parse" in argv else b"// historical source\n"
@@ -74,6 +72,18 @@ class ResearchTests(unittest.TestCase):
                 (context / "research/NoteRow.cpp").write_text("tampered")
                 with self.assertRaisesRegex(ValueError, "digest mismatch"):
                     validate_inputs(context / "research")
+
+    def test_numbered_host_extraction_and_formfeeds(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            text = Path(temporary) / "guide.txt"
+            text.write_text("".join(f"=== PDF PAGE {i} ===\n" + "body " * 20 + "\n" for i in range(1, 339)))
+            self.assertTrue(page_separated(text))
+            text.write_text(text.read_text().replace("=== PDF PAGE 200 ===", "=== PDF PAGE 199 ==="))
+            self.assertFalse(page_separated(text))
+            text.write_bytes((b"body " * 20 + b"\x0c") * 338)
+            self.assertTrue(page_separated(text))
+            text.write_bytes(b"unseparated " * 3000)
+            self.assertFalse(page_separated(text))
 
     def test_wrong_pdf_fails_before_git_extraction(self):
         with tempfile.TemporaryDirectory() as temporary:
