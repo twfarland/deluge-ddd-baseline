@@ -329,7 +329,10 @@ def execute(args):
                                "policies for unspecified reset/release/precedence rules; do not leave core-blocking ambiguity. "
                                "Keep changes documentation-only; do not implement the core or rewrite the harness. "
                                "Do not copy full manual text into tracked documents. No firmware/hardware or musical-test claims. "
-                               "Reserve budget for independent review and finish once the contracts are actionable.")
+                               "If contracts/report already exist, verify them selectively and preserve the completed investigation; "
+                               "do not restart or re-read every source. Refresh manifest identity/provenance as needed. "
+                               "The pack now includes historical functions.cpp so the independent reviewer can inspect the codec. "
+                               "Finish promptly, reserve budget for independent review, and do not expand task scope.")
                 if task["id"] == "T009":
                     prompt += (" Write docs/rethink/baseline_environment.json and a concise baseline-commission.md. "
                                "Inventory this container and run a C++23 <print> probe plus planning checks. "

@@ -68,6 +68,8 @@ Evidence lives under `.agent-runs/<run-id>/`: result.json, candidate workspace, 
 
 To retry a blocked task after fixing its cause, explicitly use `--task T009 --retry-blocked`. Add `--seed-run <recorded-run-id>` to reuse that blocked candidate's patch on the current integration HEAD. Seed identity, revision, clean state and patch application are checked; conflicting patches fail rather than overwriting new work.
 
+For long tasks, launch the supervisor as a detached host process with stdout/stderr redirected into `.agent-runs/bootstrap/`, then poll status/logs. Its own per-stage deadlines still apply. An outer terminal/tool deadline can otherwise kill the supervisor before its configured stage deadline; Docker daemon containers can survive that client loss until explicit recovery. Do not mistake an orphaned container or dirty candidate for continuing supervised acceptance. Preserve partial patches and record explicit operator reconciliation before converting an interrupted candidate to a blocked retry seed; never promote it as accepted.
+
 A live PID prevents recovery. An abandoned lease is recovered by removing named Docker containers, deleting copied credentials and marking the task interrupted. Candidate work is retained. Recovery never guesses that a partially completed integration is accepted: it records the actual HEAD for inspection.
 
 A dirty/stale integration HEAD is blocked rather than auto-rebased. No destructive reset of the user's checkout. An accepted but unintegrated/interrupted task needs explicit operator reconciliation before rerun; automated promotion/reconciliation remains future work.

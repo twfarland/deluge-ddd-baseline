@@ -14,7 +14,7 @@ MANUALS = {
 HISTORICAL_FILES = (
     "InstrumentClip.cpp", "InstrumentClip.h", "NoteRow.cpp", "NoteRow.h",
     "InstrumentClipView.cpp", "InstrumentClipView.h", "playbackhandler.cpp",
-    "playbackhandler.h", "definitions.h",
+    "playbackhandler.h", "definitions.h", "functions.cpp",
 )
 RESEARCH_SCENARIOS = {"CORE-004", "CORE-006", "CORE-007", "CORE-008", "CORE-009", "CORE-012", "CORE-013", "CORE-014"}
 
