@@ -1,6 +1,6 @@
 # Mostly hands-off Pi harness
 
-Status: bounded single-task supervisor plus T010 serial batch implementation undergoing validation/commissioning. See [harness-runbook.md](harness-runbook.md) for actual commands, limits and evidence. T011/T012 commission serial successor dispatch and independent scheduler review, not durable overnight operation. Hardware flashing is disabled.
+Status: bounded single-task and serial-batch supervision accepted after offline fixtures, independent source review and T011/T012 live successor commissioning. See [harness-runbook.md](harness-runbook.md) and [batch-t010.md](batch-t010.md) for actual commands, exact revisions, failures/repairs and limits. This establishes bounded serial operation, not durable overnight availability. Hardware flashing is disabled.
 
 ## Choose the smallest mechanism
 
