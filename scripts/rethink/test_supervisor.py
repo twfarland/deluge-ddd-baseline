@@ -13,7 +13,7 @@ from unittest.mock import patch
 
 from gates import EXPECTED_BASELINE_TESTS, validate_test_registration
 from process import PiStream, RunError, run_process
-from supervisor import atomic_json, clean, container_args, execute, git, inspect_changes, integrate, lease, recover, select_task, validate_review
+from supervisor import apply_seed_patch, atomic_json, clean, container_args, execute, git, inspect_changes, integrate, lease, recover, select_task, validate_review
 
 
 def usage(tokens=10, cost=0.1):
@@ -224,6 +224,24 @@ class GitTests(unittest.TestCase):
         git(candidate, "add", "--all")
         git(candidate, "commit", "--quiet", "-m", "candidate")
         return candidate, git(candidate, "rev-parse", "HEAD")
+
+    def test_seed_patch_preserves_trailing_blank_context_and_binary_bytes(self):
+        (self.root / "base.txt").write_bytes(b"one\ntwo\nthree\nfour\nfive\n\n")
+        (self.root / "blob.bin").write_bytes(b"\x00old\xff")
+        git(self.root, "add", "--all")
+        git(self.root, "commit", "--quiet", "-m", "seed base")
+        base = git(self.root, "rev-parse", "HEAD")
+        candidate, _ = self.candidate()
+        (candidate / "base.txt").write_bytes(b"one\nchanged\nthree\nfour\nfive\n\n")
+        (candidate / "blob.bin").write_bytes(b"\x00new\xfe")
+        git(candidate, "add", "--all")
+        git(candidate, "commit", "--quiet", "-m", "seed change")
+        head = git(candidate, "rev-parse", "HEAD")
+        patch_path = self.root.parent / "seed.patch"
+        apply_seed_patch(candidate, self.root, base, head, patch_path)
+        self.assertEqual((self.root / "base.txt").read_text(), "one\nchanged\nthree\nfour\nfive\n\n")
+        self.assertEqual((self.root / "blob.bin").read_bytes(), b"\x00new\xfe")
+        self.assertEqual(patch_path.read_bytes(), subprocess.check_output(["git", "-C", str(candidate), "diff", "--binary", base, head]))
 
     def test_exact_fast_forward(self):
         candidate, head = self.candidate()

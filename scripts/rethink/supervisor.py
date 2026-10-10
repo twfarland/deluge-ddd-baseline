@@ -207,6 +207,13 @@ def load_queue(root):
     return queue
 
 
+def apply_seed_patch(source, workspace, base, head, patch_path):
+    # Patch bytes are a wire format: strip()/Windows newline conversion can corrupt hunks.
+    patch = subprocess.check_output(["git", "-C", str(source), "diff", "--binary", base, head])
+    Path(patch_path).write_bytes(patch)
+    git(workspace, "apply", str(patch_path))
+
+
 def integrate(root, workspace, base, head):
     if not clean(root) or git(root, "rev-parse", "HEAD") != base:
         raise RunError("integration branch changed or is dirty; candidate retained, no overwrite/rebase")
@@ -282,8 +289,7 @@ def execute(args):
                 if git(seed_dir / "workspace", "rev-parse", "HEAD") != seed["head"] or not clean(seed_dir / "workspace"):
                     raise RunError("seed workspace does not match recorded candidate")
                 patch_path = run_dir / "seed.patch"
-                patch_path.write_text(git(seed_dir / "workspace", "diff", "--binary", seed["base"], seed["head"]) + "\n", encoding="utf-8")
-                git(workspace, "apply", str(patch_path))
+                apply_seed_patch(seed_dir / "workspace", workspace, seed["base"], seed["head"], patch_path)
                 record["seed_run"] = seed_run
             prepare_credentials(credentials, args.provider)
             context = workspace / ".agent-context"
