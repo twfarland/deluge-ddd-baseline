@@ -4,7 +4,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from core_gate import check_boundary, validate_compile_sources
+from core_gate import check_boundary, validate_compile_sources, validate_registration
 
 
 class CoreGateTests(unittest.TestCase):
@@ -21,6 +21,17 @@ class CoreGateTests(unittest.TestCase):
         self.source = self.core / "note.hpp"
         self.source.write_text("#include <cstdint>\nclass Note {};\n")
         self.build = self.root / "build-core"
+
+    def test_play_profile_requires_demo_as_well_as_tests(self):
+        validate_registration({"tests": [{"name": "CoreTests"}]})
+        validate_registration({"tests": [{"name": "CoreTests"}, {"name": "CoreEditPlay"}]}, demo=True)
+        with self.assertRaises(ValueError):
+            validate_registration({"tests": [{"name": "CoreTests"}]}, demo=True)
+
+    def test_malformed_empty_or_duplicate_registration_rejected(self):
+        for tests in (None, [], [{"name": 1}], [{"name": "CoreTests"}] * 2):
+            with self.subTest(tests=tests), self.assertRaises(ValueError):
+                validate_registration({"tests": tests})
 
     def test_standard_and_internal_includes_pass(self):
         (self.core / "types.hpp").write_text("#include <optional>\n")

@@ -21,7 +21,7 @@ from research import prepare_inputs
 
 ROOT = Path(__file__).resolve().parents[2]
 PROTECTED = ("AGENTS.md", ".gitattributes", ".pi/", "scripts/rethink/", "docs/rethink/tasks.json")
-PROFILES = {"T009": "commission", "T001": "baseline", "T002": "research", "T003": "core-model", "T004": "core-edit"}
+PROFILES = {"T009": "commission", "T001": "baseline", "T002": "research", "T003": "core-model", "T004": "core-edit", "T005": "core-play"}
 
 
 def atomic_json(path, value):
@@ -316,6 +316,37 @@ def execute(args):
                                "Avoid broad git status/diff scans on Windows bind mounts; the supervisor owns Git checks. "
                                "Finish implementation promptly and reserve budget for the independent reviewer. "
                                "Do not claim ARM/firmware success where toolchains are unavailable.")
+                if task["id"] == "T005":
+                    prompt += (" Implement a REAL forward virtual-time performance slice over the accepted authored/edit values. "
+                               "Read relevant src/core/, tests/core/, core-t003/004 ledgers and P004/P007/P008/P009 policies "
+                               "selectively; do not restart research. Read core_gate.py for the trusted two-ABI gate. "
+                               "Only change src/core/, tests/core/, docs/rethink/. Preserve all 33 existing runtime tests "
+                               "and compile-time guards. Add explicit runtime clip-instance state, activation origin/cursor, "
+                               "sounding-event identities and timed on/off traces; no global time, RNG, devices or UI. "
+                               "Use checked wide absolute time and documented overflow/error behavior. Author data stays immutable. "
+                               "Schedule half-open contiguous windows [begin,end); adjacent partitions must exactly equal "
+                               "an unsplit trace including deterministic same-tick order and final runtime state. "
+                               "Reject stale/backward/skipped windows without partial mutation; empty windows must be explicit. "
+                               "Handle initial onsets, finite gates crossing loop/window boundaries, overlapping/multi-loop gates "
+                               "with distinct runtime event ownership, and sustained loops that start once and never retrigger "
+                               "while active. At equal ticks release before replacement onset. Define stop/deactivate/restart "
+                               "release exactly once; stopped/repeated-stop behavior and activation identity must be explicit. "
+                               "State and results should be owned/immutable or caller-owned with rigorous lifetime/capacity "
+                               "contracts. Avoid per-tick traversal; scheduling cost should follow due events, not raw tick count. "
+                               "Playback may initially support Always only; reject other authored conditions explicitly before "
+                               "state/output changes rather than silently ignore them. Probability evaluation is T006. "
+                               "No real-time allocation/timing claims: document host allocation/event-volume limitations. "
+                               "Snapshot publication during running playback may be explicitly deferred; do not falsely claim "
+                               "active-edit reconciliation or full release parity. Stop/play ownership must still be tested. "
+                               "Add tests/core host executable target AND CTest entry named CoreEditPlay, demonstrating "
+                               "enter/edit, undo/redo, two forward loops of finite+sustained events to a recording sink, then stop; "
+                               "it must assert a meaningful expected trace and return nonzero on mismatch. Shell print/output "
+                               "belongs in tests/core/, not the core. CoreTests and existing CppUTest remain. "
+                               "Test partition invariance across multiple boundaries, finite overlap/event pairing, drones, "
+                               "same-tick order, empty/invalid windows, stop/restart, time overflow and unsupported conditions. "
+                               "Execute both 64/32-bit builds and record commands/results/coverage/limits in core-t005.md, "
+                               "updating behavior coverage honestly. Do not implement device/audio/clock/probability/UI. "
+                               "Finish promptly and reserve independent-review budget; use ignored build directories.")
                 if task["id"] == "T004":
                     prompt += (" Implement atomic semantic note edits and reversible changes over the accepted immutable "
                                "composition model. Read src/core/, tests/core/, core-t003.md and the relevant P012/P004 "
@@ -446,6 +477,11 @@ def execute(args):
                           "ownership/lifetimes and failures without partial mutation; verify existing value tests remain. "
                           "Audition/display must stay outside editing. Fixture-only interaction is not physical UI coverage. "
                           "Do not require playback or firmware wiring for this task. "
+                          "For T005 challenge window partition invariance and final state, same-tick order, long/overlapping "
+                          "finite event ownership, sustained lifetime, exact stop/restart releases, cursor/identity/time overflow "
+                          "guards and atomic rejection. Inspect CoreEditPlay's actual expected trace, retained tests and "
+                          "unsupported-condition behavior. Do not require probability evaluation, active-edit publication "
+                          "or device integration where explicitly deferred; do not accept false RT/coverage claims. "
                           "Return exactly one JSON object with task_id, decision (accept/revise/blocked), "
                           "findings (list of severity high/medium/low, path, reason), unverified (string list), summary. "
                           "Do not accept significant unresolved defects or claim evidence you did not inspect.")

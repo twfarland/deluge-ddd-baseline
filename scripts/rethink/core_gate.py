@@ -57,12 +57,22 @@ def validate_compile_sources(root, build, commands, bits):
         raise ValueError("no independent core test source compiled")
 
 
+def validate_registration(data, demo=False):
+    tests = data.get("tests") if isinstance(data, dict) else None
+    if not isinstance(tests, list) or not all(isinstance(item, dict) and isinstance(item.get("name"), str) for item in tests):
+        raise ValueError("invalid core test registration")
+    names = [item["name"] for item in tests]
+    required = {"CoreTests", "CoreEditPlay"} if demo else {"CoreTests"}
+    if not required.issubset(names) or len(names) != len(set(names)):
+        raise ValueError("missing/duplicate core test/demo registration")
+
+
 def run(argv, root):
     print("CORE GATE:", json.dumps(argv), flush=True)
     subprocess.run(argv, cwd=root, check=True)
 
 
-def gate(root, ledger="core-t003.md"):
+def gate(root, ledger="core-t003.md", demo=False):
     check_boundary(root)
     cmake = (root / "tests/core/CMakeLists.txt").read_text(encoding="utf-8")
     if "https://github.com/cpputest/cpputest.git" not in cmake or not re.search(r"GIT_TAG\s+" + CPPUTEST_REVISION + r"\b", cmake):
@@ -83,9 +93,7 @@ def gate(root, ledger="core-t003.md"):
         run(["cmake", "--build", str(build), "-j", "2"], root)
         validate_compile_sources(root, build, json.loads((build / "compile_commands.json").read_text()), bits)
         data = json.loads(subprocess.check_output(["ctest", "--test-dir", str(build), "--show-only=json-v1"], cwd=root, text=True))
-        names = [item["name"] for item in data["tests"]]
-        if "CoreTests" not in names or len(names) != len(set(names)):
-            raise ValueError("missing/duplicate CoreTests registration")
+        validate_registration(data, demo)
         run(["ctest", "--test-dir", str(build), "--no-tests=error", "--verbose"], root)
     if not (root / "docs/rethink" / ledger).is_file():
         raise ValueError("missing core model/invariants/result ledger")

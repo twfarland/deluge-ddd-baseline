@@ -72,6 +72,8 @@ The first slice creates authored composition values and a real host test executa
 
 T004 uses the same independent native/32-bit core gate under profile `core-edit`, requiring `docs/rethink/core-t004.md`. Use the T003 command above with `--task T004`. Existing value-model tests must remain; review additionally challenges atomic multi-edit rejection, stale/wrong-clip undo/redo, head/tail semantics and effect isolation. Interaction recording fixtures are not hardware/UI integration.
 
+T005 uses profile `core-play`, the same two-ABI boundary/build gate, and requires both `CoreTests` and a self-checking `CoreEditPlay` CTest entry. Its ledger is `docs/rethink/core-t005.md`; use the command above with `--task T005`. Reviewer checks partition-invariant traces/final state, finite gate ownership, sustain, stop/restart, time/cursor guards and rejection of unsupported conditions. Device timing, probability evaluation and active-edit publication are not silently included in this initial slice.
+
 ## Observe/recover
 
 ```sh
@@ -91,7 +93,7 @@ A dirty/stale integration HEAD is blocked rather than auto-rebased. No destructi
 
 ## Current limitations
 
-- T009 commissioning, T001 baseline, T002 source research and T003 portable value-model and T004 reversible-edit have trusted profiles. Unsupported tasks are not launched.
+- T009 commissioning, T001 baseline, T002 source research and T003 portable value-model, T004 reversible-edit and T005 forward-playback have trusted profiles. Unsupported tasks are not launched.
 - T003 requires standalone `src/core/` and `tests/core/` CMake targets and the existing pinned CppUTest framework. Trusted gates check core-only/approved-standard includes, ambient/legacy globals, change boundaries, and the actual compile-source graph; they rebuild and run registered `CoreTests` for both `-m64` and `-m32`. These checks catch architectural mistakes, not adversarial CMake obfuscation. Independent review must judge invariant coverage, immutable access/lifetimes and finite-versus-sustain semantics. Firmware integration and playback remain later tasks.
 - T002 accepts `--research-dir` with the two known official PDFs and page-separated text files. The supervisor checks PDF identities, copies only named inputs and historical Git blobs into read-only `.agent-context/research/`, and hashes a manifest. Manuals remain untracked. The gate checks the manifest, eight scenario records, report/link structure and a documentation-only change boundary. These checks do **not** establish semantic truth; independent review must challenge the actual sources and chosen policies.
 - One task per invocation; no daily/global multi-run budget yet. Per-invocation caps cover implementation + reviewer + repairs.
