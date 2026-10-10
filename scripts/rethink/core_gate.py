@@ -62,7 +62,7 @@ def run(argv, root):
     subprocess.run(argv, cwd=root, check=True)
 
 
-def gate(root):
+def gate(root, ledger="core-t003.md"):
     check_boundary(root)
     cmake = (root / "tests/core/CMakeLists.txt").read_text(encoding="utf-8")
     if "https://github.com/cpputest/cpputest.git" not in cmake or not re.search(r"GIT_TAG\s+" + CPPUTEST_REVISION + r"\b", cmake):
@@ -87,6 +87,6 @@ def gate(root):
         if "CoreTests" not in names or len(names) != len(set(names)):
             raise ValueError("missing/duplicate CoreTests registration")
         run(["ctest", "--test-dir", str(build), "--no-tests=error", "--verbose"], root)
-    if not (root / "docs/rethink/core-t003.md").is_file():
+    if not (root / "docs/rethink" / ledger).is_file():
         raise ValueError("missing core model/invariants/result ledger")
     print("Portable boundary and native/32-bit test builds passed; review judges invariants and test adequacy.", flush=True)

@@ -70,6 +70,8 @@ python scripts/rethink/supervisor.py run --task T003 \
 
 The first slice creates authored composition values and a real host test executable. It must not introduce UI, performance history, scheduling, devices, another test framework or legacy wiring merely to demonstrate a portable target. Its result ledger is `docs/rethink/core-t003.md`. Legacy regression, core model tests and future musical event traces remain separate evidence groups.
 
+T004 uses the same independent native/32-bit core gate under profile `core-edit`, requiring `docs/rethink/core-t004.md`. Use the T003 command above with `--task T004`. Existing value-model tests must remain; review additionally challenges atomic multi-edit rejection, stale/wrong-clip undo/redo, head/tail semantics and effect isolation. Interaction recording fixtures are not hardware/UI integration.
+
 ## Observe/recover
 
 ```sh
@@ -89,7 +91,7 @@ A dirty/stale integration HEAD is blocked rather than auto-rebased. No destructi
 
 ## Current limitations
 
-- T009 commissioning, T001 baseline, T002 source research and T003 portable value-model have trusted profiles. Unsupported tasks are not launched.
+- T009 commissioning, T001 baseline, T002 source research and T003 portable value-model and T004 reversible-edit have trusted profiles. Unsupported tasks are not launched.
 - T003 requires standalone `src/core/` and `tests/core/` CMake targets and the existing pinned CppUTest framework. Trusted gates check core-only/approved-standard includes, ambient/legacy globals, change boundaries, and the actual compile-source graph; they rebuild and run registered `CoreTests` for both `-m64` and `-m32`. These checks catch architectural mistakes, not adversarial CMake obfuscation. Independent review must judge invariant coverage, immutable access/lifetimes and finite-versus-sustain semantics. Firmware integration and playback remain later tasks.
 - T002 accepts `--research-dir` with the two known official PDFs and page-separated text files. The supervisor checks PDF identities, copies only named inputs and historical Git blobs into read-only `.agent-context/research/`, and hashes a manifest. Manuals remain untracked. The gate checks the manifest, eight scenario records, report/link structure and a documentation-only change boundary. These checks do **not** establish semantic truth; independent review must challenge the actual sources and chosen policies.
 - One task per invocation; no daily/global multi-run budget yet. Per-invocation caps cover implementation + reviewer + repairs.

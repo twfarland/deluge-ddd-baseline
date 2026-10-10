@@ -21,7 +21,7 @@ from research import prepare_inputs
 
 ROOT = Path(__file__).resolve().parents[2]
 PROTECTED = ("AGENTS.md", ".gitattributes", ".pi/", "scripts/rethink/", "docs/rethink/tasks.json")
-PROFILES = {"T009": "commission", "T001": "baseline", "T002": "research", "T003": "core-model"}
+PROFILES = {"T009": "commission", "T001": "baseline", "T002": "research", "T003": "core-model", "T004": "core-edit"}
 
 
 def atomic_json(path, value):
@@ -316,6 +316,27 @@ def execute(args):
                                "Avoid broad git status/diff scans on Windows bind mounts; the supervisor owns Git checks. "
                                "Finish implementation promptly and reserve budget for the independent reviewer. "
                                "Do not claim ARM/firmware success where toolchains are unavailable.")
+                if task["id"] == "T004":
+                    prompt += (" Implement atomic semantic note edits and reversible changes over the accepted immutable "
+                               "composition model. Read src/core/, tests/core/, core-t003.md and the relevant P012/P004 "
+                               "handoff policies selectively; do not restart behavioral research. Read core_gate.py. "
+                               "Only change src/core/, tests/core/, docs/rethink/. Preserve existing value tests and invariants. "
+                               "Use small intent-level commands for creation/head toggle/deletion and length changes, with "
+                               "explicit head/tail targets rather than treating tails as extra onsets. Define checked preconditions "
+                               "and a reversible change-set API; undo and redo must reject stale/wrong-clip inputs atomically. "
+                               "Whole validated before/after values are an acceptable simple first change set; avoid event sourcing, "
+                               "universal command buses or mutation via borrowed spans. IDs and input mapping are supplied by shell. "
+                               "Rejected multi-edit transactions must leave the supplied clip and undo state unchanged. "
+                               "Keep conditional sustain representable; do not infer sustain from duration equality. "
+                               "Editing must not invoke audition, display, transport, devices, globals, clocks or RNG. "
+                               "Use recording-effect fixtures in tests for stopped-versus-running audition delegation, clearly "
+                               "labeling any fixture-only interaction mapping; do not pretend physical UI is implemented. "
+                               "Cover enter/remove, head versus tail, length changes, undo/redo cycles, stale/wrong identity, "
+                               "collision/overflow failures, whole-transaction rejection, immutability, and retained T003 tests. "
+                               "Do not implement playback, cross-screen repetition or full UI yet. Reuse CoreTests/CppUTest. "
+                               "Execute tests for both ABIs, document exact commands/results/coverage/limits in core-t004.md "
+                               "and update behavior coverage. Trusted gates rebuild 64/32-bit and independently review invariants. "
+                               "Use ignored build-rethink-core-* or /tmp directories; finish promptly and reserve review budget.")
                 if task["id"] == "T003":
                     prompt += (" Build the first REAL portable composition slice, not more research/scaffolding. "
                                "Read docs/rethink/sequencing-research.md and sequencing-contracts.json selectively. "
@@ -421,6 +442,10 @@ def execute(args):
                           "access/lifetime; challenge finite-versus-sustain semantics, loop-crossing/collision policies, "
                           "pitch scope, dependency graph and negative tests. Model tests do not establish playback/RT/hardware. "
                           "Do not require legacy firmware integration, editing or playback for this initial value-model task. "
+                          "For T004 challenge atomicity, stale undo/redo and identity preconditions, head/tail edits, "
+                          "ownership/lifetimes and failures without partial mutation; verify existing value tests remain. "
+                          "Audition/display must stay outside editing. Fixture-only interaction is not physical UI coverage. "
+                          "Do not require playback or firmware wiring for this task. "
                           "Return exactly one JSON object with task_id, decision (accept/revise/blocked), "
                           "findings (list of severity high/medium/low, path, reason), unverified (string list), summary. "
                           "Do not accept significant unresolved defects or claim evidence you did not inspect.")
