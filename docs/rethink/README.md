@@ -9,7 +9,7 @@ This private fork prioritizes an elegant musical core and the original Deluge fe
 1. [Scope and community feature disposition](scope.md)
 2. [Domain architecture and vocabulary](architecture.md)
 3. [Manual-derived behavioral specification](behavior.md)
-4. [Autonomous Pi development harness](agent-harness.md)
+4. [Autonomous Pi development harness](agent-harness.md), [implemented supervisor runbook](harness-runbook.md)
 5. [Roadmap and executable task queue](roadmap.md), [tasks.json](tasks.json)
 6. [Source register](sources.md)
 7. Earlier [codebase review](../dev/codebase_review.md)
@@ -51,4 +51,4 @@ python scripts/rethink/check_plan.py
 python -m unittest discover -s scripts/rethink -p 'test_*.py'
 ```
 
-These check planning consistency, not firmware correctness. The unattended supervisor described below is **planned, not implemented or running**. Project prompts are usable now after Pi reload/trust.
+The first command checks planning consistency; the test command now also tests the bounded supervisor with fake processes and temporary Git repos. Neither validates firmware correctness. The supervisor is implemented for one task per invocation; live commissioning and full unattended batches are separate milestones. See the runbook for actual usage and limitations. Project prompts remain usable after Pi reload/trust.

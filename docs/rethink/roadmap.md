@@ -1,6 +1,6 @@
 # Roadmap and task policy
 
-Machine-readable queue: [tasks.json](tasks.json). This is the initial backlog, not a claim that work has started. All tasks are pending.
+Machine-readable queue: [tasks.json](tasks.json). This is the initial backlog. T008 is bootstrapped by the current development session; T009 commissions one live task, T001 establishes the real baseline, and T010 extends the loop to bounded batches. Runtime agent completion is recorded separately under `.agent-runs/state.json`.
 
 ## Milestones
 
@@ -40,4 +40,4 @@ Each queue item has dependencies, deliverables and verifiable acceptance. Aim fo
 
 Done means accepted at an exact revision after deterministic validation and independent review. It never means only “agent says implemented”. A task can complete host behavior with `hardware-unverified`; it cannot claim device correctness.
 
-The initial supervisor task is an implementation project in its own right, with fake-process tests before spending model budget. Prompts/checker added in this planning pass are prerequisites, not that supervisor.
+The initial supervisor task is an implementation project in its own right, with fake-process tests before spending model budget. Its bounded implementation now exists; see the runbook. Do not confuse passing synthetic workflow tests with live commissioning, full firmware validation, or an overnight scheduler.

@@ -124,7 +124,7 @@ def main():
         print("\n".join(errors), file=sys.stderr)
         return 1
     print(f"Plan consistent: {len(data['tasks'])} tasks, {len(scenarios)} scenario specifications.")
-    print("No firmware, executable behavior coverage, or autonomous supervisor validated.")
+    print("This planning check does not validate firmware, executable behavior coverage, or the supervisor.")
     return 0
 
 

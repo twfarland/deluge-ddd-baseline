@@ -1,6 +1,6 @@
 # Mostly hands-off Pi harness
 
-Status: design + prompt/task scaffold. No supervisor implementation, autonomous worktree creation, model spending, or hardware flashing has been started.
+Status: target design with the first bounded supervisor implemented. See [harness-runbook.md](harness-runbook.md) for the executable subset, actual validation, limits and live commissioning. Full unattended batch scheduling remains T010; hardware flashing is disabled.
 
 ## Choose the smallest mechanism
 
@@ -40,7 +40,7 @@ Task lifecycle: `pending → ready → running → validating → reviewing → 
 ## Loop
 
 1. Verify clean integration branch and pinned environment. Validate queue and budgets.
-2. Select ready task with dependencies integrated and acquire lease. Create task branch/worktree from integration HEAD.
+2. Select ready task with dependencies integrated and acquire lease. Create task branch/workspace from integration HEAD. The bootstrap uses an independent clone rather than a worktree so shared host Git metadata need not be mounted into the container.
 3. Build a bounded prompt containing task, scope/architecture references, relevant scenarios and exact gate contract. Fresh session per task/attempt unless there is a specific benefit to continuing.
 4. Run implementation Pi process with deadline and streaming event capture.
 5. Inspect actual Git diff, execute checks independently, record exit codes and artifacts against exact HEAD. A passing old build directory is not evidence for the new revision.
@@ -84,7 +84,7 @@ Fast task gates: compile portable target, relevant behavior/property tests, boun
 
 Physical timing/SD/DMA gates are `not-run` until measured, never simulated by a successful host build. Hardware absence should not block all host milestones.
 
-The supervisor owns gate execution and trusted gate definitions outside the worker's writable checkout. Workers can propose changes to gate files; those changes need review and cannot disable the supervisor's existing checks in that same attempt. Test results include target selection so “six specs passed” cannot masquerade as “all firmware tests passed”.
+The supervisor owns gate execution and trusted gate definitions outside the worker's writable checkout. Bootstrap also mounts candidate `.git` and supervisor context read-only so worker code cannot install host-executed Git hooks or alter reviewer evidence. Workers can propose changes to gate files; those changes need review and cannot disable the supervisor's existing checks in that same attempt. Test results include target selection so “six specs passed” cannot masquerade as “all firmware tests passed”.
 
 For probabilistic behavior use supplied RNG decisions; use real source citations in expectations. Reserve a held-out fixture set to reduce an agent satisfying only the examples it wrote itself.
 

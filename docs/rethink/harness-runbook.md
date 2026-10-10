@@ -1,0 +1,74 @@
+# Supervisor bootstrap runbook
+
+Implemented entry point: `scripts/rethink/supervisor.py`. This version executes **one bounded task per invocation**. It is not yet an overnight batch scheduler; T010 owns that extension.
+
+## What exists
+
+- Python standard-library supervisor, process/event parser, trusted gate profiles and offline tests.
+- Docker image with Pi 1.0.0, Node 24.21.0, Ubuntu 24.04, GCC/libstdc++ 14, multilib, Python, CMake and Ninja.
+- Independent candidate clone, with no remote; avoids exposing a Git worktree's shared host metadata.
+- Only candidate source and a scoped copy of the selected provider credential are mounted into the agent container. `.git` and supervisor context are mounted read-only, preventing worker-installed hooks/config from executing during host Git operations. The Docker socket, home directory and USB devices are not mounted.
+- Separate read-only reviewer session, supervisor-owned gate copy, exact-revision fast-forward integration, persistent evidence and restart recovery.
+- Token/request caps, optional reported-cost cap, deadlines, capped output and at most two repair attempts.
+
+The image is a bootstrap environment, not an exact reproducible firmware toolchain. Pi and Node versions and Ubuntu digest are selected; apt/npm transitive resolutions are not fully locked. Every run records the resolved image ID. T001 owns the stronger baseline.
+
+## Local checks (no model calls)
+
+```sh
+python scripts/rethink/check_plan.py
+python -m unittest discover -s scripts/rethink -p 'test_*.py' -v
+docker build -t deluge-agent:bootstrap -f scripts/rethink/Dockerfile scripts/rethink
+python scripts/rethink/supervisor.py dry-run --task T009
+```
+
+Commit current changes before `dry-run` or `run`; the supervisor rejects dirty integration checkouts.
+
+## Live commissioning
+
+The user authorized kicking off the harness build. The first live workload is T009, a deliberately small environment/command-evidence task. T001 follows: full legacy tests, pinned dependencies and broader firmware-build evidence.
+
+Use an explicitly selected configured provider/model, not placeholders:
+
+```sh
+python scripts/rethink/supervisor.py run --task T009 \
+  --provider YOUR_PROVIDER --model YOUR_MODEL \
+  --timeout 600 --gate-timeout 300 --max-requests 24 --max-tokens 350000 \
+  --repairs 1 --integrate
+```
+
+This is an authorization to integrate an independently accepted exact candidate; omit `--integrate` to retain it for inspection. A reported USD cost cap can be added with `--max-cost`. When provider pricing is absent/zero, explicit token/request caps are the fallback; **this is not a guaranteed dollar spending limit**. Accounting is observable only when the provider emits it, so an in-flight response can exceed a threshold before termination.
+
+Stored Pi auth is read from `PI_CODING_AGENT_DIR` or `~/.pi/agent/auth.json`. Only the selected provider entry is copied to a run-local credential directory. The copy and refreshed credentials are deleted after the run, including recovery. Do not commit transcripts; model/tool logs may themselves contain sensitive data.
+
+On Linux, the container UID must have access to candidate/credential bind mounts. The bootstrap image uses UID 1001. This workstation's Windows Docker mounts were tested; arbitrary Linux ownership mapping is not automatically handled. Use an appropriately owned isolated workspace/user before live use there.
+
+## Observe/recover
+
+```sh
+python scripts/rethink/supervisor.py status
+python scripts/rethink/supervisor.py recover
+```
+
+Evidence lives under `.agent-runs/<run-id>/`: result.json, candidate workspace, per-attempt Pi stdout/stderr, implementation report, gate logs and review JSON. Queue task statuses express the tracked plan; runtime state.json records actual agent-run integration.
+
+A live PID prevents recovery. An abandoned lease is recovered by removing named Docker containers, deleting copied credentials and marking the task interrupted. Candidate work is retained. Recovery never guesses that a partially completed integration is accepted: it records the actual HEAD for inspection.
+
+A dirty/stale integration HEAD is blocked rather than auto-rebased. No destructive reset of the user's checkout. An accepted but unintegrated/interrupted task needs explicit operator reconciliation before rerun; automated promotion/reconciliation remains future work.
+
+## Current limitations
+
+- Only T009 commissioning and T001 baseline have trusted profiles. Unsupported tasks are not launched.
+- One task per invocation; no daily/global multi-run budget yet. Per-invocation caps cover implementation + reviewer + repairs.
+- Baseline gate requires host suite success and pinned CppSpec; QEMU/firmware/hardware claims remain separately evidenced, not automatically certified by that gate.
+- Test deletion/skip and policy checks catch mistakes, not all adversarial test weakening.
+- A read-only tool list is reinforced by a read-only reviewer source mount; reviewer still has provider network/auth access.
+- Worker containers have network access for model/build dependency requests; no network allowlist/proxy credential substitution implemented.
+- Host Git/supervisor and Docker daemon are trusted. No claim of a security-proof sandbox.
+- Failures are retained/blocked; automatic retry of failed model/parse/timeout stages is intentionally not implemented. Repairs apply to gates/reviewer findings only.
+
+## Bootstrap evidence
+
+Offline tests exercise real fake-process pipes and real temporary Git repositories, including full synthetic implement → gates → review → fast-forward flow. Both Windows and Linux runs passed 43 tests at the bootstrap check, including descendant termination, stale/dirty integration, policy tampering, usage accounting, malformed framing, zero-exit agent failures and interrupted-run recovery. Later additions should update actual counts, not preserve this number as an assumption.
+
+Hardware flashing remains disabled. A successfully commissioned supervisor is not evidence that the firmware itself has passed any tests.

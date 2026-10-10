@@ -1,0 +1,442 @@
+#!/usr/bin/env python3
+"""Serial, bounded Pi/Docker task supervisor. No third-party Python dependencies."""
+
+import argparse
+from contextlib import contextmanager
+from dataclasses import asdict
+from datetime import datetime, timezone
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+import uuid
+
+from check_plan import validate_queue
+from process import PiStream, RunError, run_process
+
+ROOT = Path(__file__).resolve().parents[2]
+PROTECTED = ("AGENTS.md", ".gitattributes", ".pi/", "scripts/rethink/", "docs/rethink/tasks.json")
+PROFILES = {"T009": "commission", "T001": "baseline"}
+
+
+def atomic_json(path, value):
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_name(path.name + ".tmp")
+    with temporary.open("w", encoding="utf-8") as stream:
+        json.dump(value, stream, indent=2, ensure_ascii=False)
+        stream.write("\n")
+        stream.flush()
+        os.fsync(stream.fileno())
+    os.replace(temporary, path)
+
+
+def git(root, *args):
+    return subprocess.check_output(["git", "-C", str(root), *args], text=True, encoding="utf-8").strip()
+
+
+def clean(root):
+    return not git(root, "status", "--porcelain", "--untracked-files=all")
+
+
+def process_alive(pid):
+    if os.name == "nt":
+        import ctypes
+        kernel = ctypes.windll.kernel32
+        kernel.OpenProcess.restype = ctypes.c_void_p
+        handle = kernel.OpenProcess(0x1000, False, pid)
+        if not handle:
+            return False
+        try:
+            code = ctypes.c_ulong()
+            return bool(kernel.GetExitCodeProcess(ctypes.c_void_p(handle), ctypes.byref(code))) and code.value == 259
+        finally:
+            kernel.CloseHandle(ctypes.c_void_p(handle))
+    try:
+        os.kill(pid, 0)
+        return True
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+
+
+@contextmanager
+def lease(path, run_id):
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    except FileExistsError:
+        raise RunError(f"supervisor lease exists: {path}; inspect/recover explicitly")
+    with os.fdopen(fd, "w", encoding="utf-8") as stream:
+        json.dump({"pid": os.getpid(), "run_id": run_id}, stream)
+    try:
+        yield
+    finally:
+        path.unlink(missing_ok=True)
+
+
+def validate_review(text, task_id):
+    try:
+        review = json.loads(text)
+    except ValueError as exc:
+        raise RunError("reviewer did not return a JSON object") from exc
+    if not isinstance(review, dict) or review.get("task_id") != task_id:
+        raise RunError("review task_id mismatch")
+    if review.get("decision") not in {"accept", "revise", "blocked"}:
+        raise RunError("invalid review decision")
+    if not isinstance(review.get("summary"), str) or not review["summary"].strip():
+        raise RunError("review summary missing")
+    if not isinstance(review.get("unverified"), list) or not all(isinstance(x, str) for x in review["unverified"]):
+        raise RunError("invalid review unverified list")
+    if not isinstance(review.get("findings"), list):
+        raise RunError("review findings missing")
+    for finding in review["findings"]:
+        if not isinstance(finding, dict) or finding.get("severity") not in {"high", "medium", "low"}:
+            raise RunError("invalid review finding")
+        if not all(isinstance(finding.get(x), str) and finding[x].strip() for x in ("path", "reason")):
+            raise RunError("incomplete review finding")
+    if review["decision"] == "accept" and any(x["severity"] in {"high", "medium"} for x in review["findings"]):
+        raise RunError("review accepts unresolved significant findings")
+    return review
+
+
+def inspect_changes(workspace, base):
+    # Attributes can execute configured Git filters during add; reject changes before staging.
+    attributes = workspace / ".gitattributes"
+    try:
+        expected = git(workspace, "show", f"{base}:.gitattributes")
+    except subprocess.CalledProcessError:
+        expected = None
+    if attributes.is_symlink() or (attributes.read_text(encoding="utf-8").strip() if attributes.exists() else None) != expected:
+        raise RunError("worker changed protected Git attributes")
+    # Docker mounts .git read-only, so worker code cannot install host-side hooks/config.
+    git(workspace, "add", "--all")
+    changed = git(workspace, "diff", "--cached", "--name-only", base).splitlines()
+    for path in changed:
+        if path.startswith(PROTECTED) or path.startswith(".agent-context/"):
+            raise RunError(f"worker changed protected policy/evidence: {path}")
+    deleted = git(workspace, "diff", "--cached", "--diff-filter=D", "--name-only", base).splitlines()
+    if any(path.startswith("tests/") for path in deleted):
+        raise RunError("worker removed existing tests")
+    # Catch accidental skipped tests; not a proof against an adversarial worker.
+    diff = git(workspace, "diff", "--cached", "--unified=0", base, "--", "tests")
+    if re.search(r"^\+.*(?:DISABLED_|\.skip\(|GTEST_SKIP|IGNORE_TEST)", diff, re.MULTILINE):
+        raise RunError("worker introduced skipped tests")
+    if not changed:
+        raise RunError("task produced no tracked changes")
+    git(workspace, "diff", "--cached", "--check")
+    return changed
+
+
+def container_args(image, workspace, name, credentials=None, trusted=None, readonly=False):
+    args = ["docker", "run", "--rm", "--name", name, "--init", "--cap-drop=ALL",
+            "--security-opt=no-new-privileges", "--pids-limit=256", "--memory=4g", "--cpus=2",
+            "--mount", f"type=bind,source={workspace.resolve()},target=/workspace" + (",readonly" if readonly else "")]
+    if (workspace / ".git").is_dir():
+        args += ["--mount", f"type=bind,source={(workspace / '.git').resolve()},target=/workspace/.git,readonly"]
+    if (workspace / ".agent-context").is_dir():
+        args += ["--mount", f"type=bind,source={(workspace / '.agent-context').resolve()},target=/workspace/.agent-context,readonly"]
+    if credentials:
+        args += ["--mount", f"type=bind,source={credentials.resolve()},target=/home/agent/.pi/agent"]
+    if trusted:
+        args += ["--mount", f"type=bind,source={trusted.resolve()},target=/trusted,readonly"]
+    return args + [image]
+
+
+def remove_container(name):
+    subprocess.run(["docker", "rm", "-f", name], stdout=subprocess.DEVNULL,
+                   stderr=subprocess.DEVNULL, timeout=30, check=False)
+
+
+def run_container(argv, workspace, log, timeout, name, on_event=None):
+    try:
+        return run_process(argv, workspace, log, timeout, on_event)
+    finally:
+        remove_container(name)  # Kill container descendants even if docker client timed out.
+
+
+def prepare_credentials(destination, provider):
+    agent_dir = Path(os.environ.get("PI_CODING_AGENT_DIR", Path.home() / ".pi/agent"))
+    auth = json.loads((agent_dir / "auth.json").read_text(encoding="utf-8"))
+    if provider not in auth:
+        raise RunError(f"no stored credentials for {provider}; configure Pi auth first")
+    destination.mkdir(parents=True, exist_ok=True)
+    atomic_json(destination / "auth.json", {provider: auth[provider]})
+    try:
+        (destination / "auth.json").chmod(0o600)
+    except OSError:
+        pass
+    atomic_json(destination / "settings.json", {
+        "cacheWarming": "off", "retry": {"maxRetries": 1}, "compaction": {"enabled": False},
+        "defaultProjectTrust": "never", "enableAnalytics": False,
+    })
+
+
+def select_task(queue, state, requested=None):
+    integrated = {key for key, value in state.get("tasks", {}).items() if value.get("status") == "integrated"}
+    integrated |= {x["id"] for x in queue["tasks"] if x["status"] == "integrated"}
+    for task in queue["tasks"]:
+        runtime = state.get("tasks", {}).get(task["id"], {})
+        if requested and task["id"] != requested:
+            continue
+        if runtime.get("status") in {"blocked", "integrated", "running", "validating", "reviewing", "accepted", "interrupted", "integrating"}:
+            continue
+        if task["status"] not in {"pending", "ready", "retry"}:
+            continue
+        if task["id"] not in PROFILES or not set(task["depends_on"]).issubset(integrated):
+            continue
+        return task
+    raise RunError("no ready task with a trusted gate profile; inspect queue/state")
+
+
+def load_queue(root):
+    plan = root / "docs/rethink"
+    queue = json.loads((plan / "tasks.json").read_text(encoding="utf-8"))
+    scenarios = set(re.findall(r"\| (CORE-\d{3}) \|", (plan / "behavior.md").read_text(encoding="utf-8")))
+    errors = validate_queue(queue, scenarios)
+    if errors:
+        raise RunError("; ".join(errors))
+    return queue
+
+
+def integrate(root, workspace, base, head):
+    if not clean(root) or git(root, "rev-parse", "HEAD") != base:
+        raise RunError("integration branch changed or is dirty; candidate retained, no overwrite/rebase")
+    git(root, "fetch", "--no-tags", str(workspace), head)
+    git(root, "merge", "--ff-only", head)
+    if git(root, "rev-parse", "HEAD") != head:
+        raise RunError("integration HEAD mismatch")
+
+
+def execute(args):
+    root = args.root.resolve()
+    if not clean(root):
+        raise RunError("commit/stash integration checkout changes before a live run")
+    queue = load_queue(root)
+    runs = root / ".agent-runs"
+    state_path = runs / "state.json"
+    state = json.loads(state_path.read_text(encoding="utf-8")) if state_path.exists() else {"tasks": {}}
+    task = select_task(queue, state, args.task)
+    run_id = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ") + "-" + uuid.uuid4().hex[:8]
+    run_dir = runs / run_id
+    base = git(root, "rev-parse", "HEAD")
+    if args.command == "dry-run":
+        print(json.dumps({"task": task, "base": base, "profile": PROFILES[task["id"]],
+                          "workspace": str(run_dir / "workspace"), "model_calls": 0}, indent=2))
+        return 0
+    image = subprocess.check_output(["docker", "image", "inspect", args.image, "--format", "{{.Id}}"], text=True).strip()
+    record = {"task_id": task["id"], "run_id": run_id, "base": base, "image": image,
+              "provider": args.provider, "model": args.model, "status": "running", "stages": [],
+              "limits": {"tokens": args.max_tokens, "requests": args.max_requests,
+                         "reported_cost": args.max_cost, "timeout": args.timeout},
+              "profile": PROFILES[task["id"]], "supervisor_pid": os.getpid()}
+    workspace = run_dir / "workspace"
+    trusted = run_dir / "trusted"
+    credentials = run_dir / "credentials"
+    tokens, requests, cost = 0, 0, 0.0
+
+    def save(status):
+        record["status"] = status
+        atomic_json(run_dir / "result.json", record)
+        state["tasks"][task["id"]] = {"status": status, "run_id": run_id, "head": record.get("head"), "base": base}
+        atomic_json(state_path, state)
+        print(f"[{run_id}] {task['id']}: {status}", flush=True)
+
+    with lease(runs / "supervisor.lock", run_id):
+        save("running")
+        try:
+            # Independent clone avoids mounting a worktree's shared host .git directory.
+            git(root, "clone", "--no-local", "--no-hardlinks", "--quiet", str(root), str(workspace))
+            git(workspace, "checkout", "--quiet", "-b", f"agent/{run_id}", base)
+            git(workspace, "remote", "remove", "origin")
+            git(workspace, "config", "user.name", "Deluge agent supervisor")
+            git(workspace, "config", "user.email", "agent@localhost")
+            with (workspace / ".git/info/exclude").open("a", encoding="utf-8") as stream:
+                stream.write("\n.agent-context/\n")
+            shutil.copytree(Path(__file__).parent, trusted, ignore=shutil.ignore_patterns("__pycache__"))
+            record["gate_hash"] = hashlib.sha256((trusted / "gates.py").read_bytes()).hexdigest()
+            record["task_hash"] = hashlib.sha256(json.dumps(task, sort_keys=True).encode()).hexdigest()
+            prepare_credentials(credentials, args.provider)
+            context = workspace / ".agent-context"
+            context.mkdir()
+            atomic_json(context / "task.json", task)
+            repair = ""
+            for attempt in range(args.repairs + 1):
+                record["attempt"] = attempt
+                save("running")
+                prompt = (f"Implement only task {task['id']}. Read .agent-context/task.json and AGENTS.md, "
+                          "docs/rethink/scope.md, architecture.md and behavior.md. The supervisor owns gates/review/integration. "
+                          "Do not modify AGENTS.md, .gitattributes, .pi/, scripts/rethink/, docs/rethink/tasks.json or .agent-context/. "
+                          "Do not commit, publish, flash, install global services or ask routine questions. "
+                          "Record limitations honestly; do not claim tests passed unless executed. " + repair)
+                if task["id"] == "T009":
+                    prompt += (" Write docs/rethink/baseline_environment.json and a concise baseline-commission.md. "
+                               "Inventory this container and run a C++23 <print> probe plus planning checks. "
+                               "No need to build the whole firmware or install extra tools for this commissioning task. "
+                               "JSON ledger fields: platform, compiler, cmake, ninja, pi, checks (list of command/status/evidence objects), "
+                               "limitations. Mark full host/32-bit/QEMU/firmware/hardware baseline unverified/not-run.")
+                name = f"deluge-{run_id}-{attempt}-implement"
+                stream = PiStream(args.max_tokens - tokens, args.max_requests - requests,
+                                  None if args.max_cost is None else args.max_cost - cost)
+                argv = container_args(image, workspace, name, credentials) + [
+                    "pi", "--offline", "--no-approve", "--no-extensions", "--no-skills", "--no-themes",
+                    "--no-prompt-templates", "--tools", "read,bash,edit,write", "--mode", "json",
+                    "--provider", args.provider, "--model", args.model, "--thinking", args.thinking,
+                    "--session-dir", "/home/agent/.pi/agent/sessions", "--", prompt]
+                result = run_container(argv, workspace, run_dir / f"attempt-{attempt}/implement", args.timeout, name, stream.feed)
+                tokens += stream.tokens + stream.partial_tokens
+                requests += stream.requests
+                cost += stream.cost + stream.partial_cost
+                record["stages"].append({"role": "implement", "attempt": attempt, **stream.summary(),
+                                         "process": {**asdict(result), "stdout": str(result.stdout), "stderr": str(result.stderr)}})
+                if result.error:
+                    raise RunError(result.error)
+                text = stream.finish(result.returncode)
+                (run_dir / f"attempt-{attempt}/implementation.txt").write_text(text, encoding="utf-8")
+                changed = inspect_changes(workspace, base)
+                # Flatten worker commits into one supervisor-owned candidate; preserve original base parent.
+                git(workspace, "reset", "--soft", base)
+                git(workspace, "commit", "--quiet", "-m", f"Agent {task['id']}: {task['title']}")
+                head = git(workspace, "rev-parse", "HEAD")
+                record.update(head=head, changed=changed)
+                save("validating")
+                name = f"deluge-{run_id}-{attempt}-gates"
+                argv = container_args(image, workspace, name, trusted=trusted) + [
+                    "python3", "/trusted/gates.py", PROFILES[task["id"]], "--root", "/workspace"]
+                gate = run_container(argv, workspace, run_dir / f"attempt-{attempt}/gates", args.gate_timeout, name)
+                record["stages"].append({"role": "gates", "attempt": attempt, "head": head,
+                                         "returncode": gate.returncode, "error": gate.error, "seconds": gate.seconds})
+                if gate.error or gate.returncode:
+                    repair = "\nRepair failed trusted gates. Diagnostics: " + gate.stdout.read_text(encoding="utf-8", errors="replace")[-16000:] + gate.stderr.read_text(encoding="utf-8", errors="replace")[-8000:]
+                    if attempt < args.repairs:
+                        continue
+                    raise RunError("trusted gates failed; candidate retained")
+                if not clean(workspace) or git(workspace, "rev-parse", "HEAD") != head:
+                    raise RunError("gate changed tracked candidate state")
+                (context / "diff.patch").write_text(git(workspace, "diff", base, head), encoding="utf-8")
+                atomic_json(context / "evidence.json", record)
+                (context / "gates.log").write_text(gate.stdout.read_text(encoding="utf-8", errors="replace")[-24000:] + gate.stderr.read_text(encoding="utf-8", errors="replace")[-12000:], encoding="utf-8")
+                save("reviewing")
+                prompt = (f"Independently review task {task['id']}. Read .agent-context/task.json, diff.patch, evidence.json, gates.log, "
+                          "AGENTS.md and relevant sources. Use only read-only tools; no edits. "
+                          "The supervisor ran trusted gates on the stated revision. Inspect actual source/test changes. "
+                          "Do not require firmware/hardware results for the commissioning task. "
+                          "Return exactly one JSON object with task_id, decision (accept/revise/blocked), "
+                          "findings (list of severity high/medium/low, path, reason), unverified (string list), summary. "
+                          "Do not accept significant unresolved defects or claim evidence you did not inspect.")
+                name = f"deluge-{run_id}-{attempt}-review"
+                stream = PiStream(args.max_tokens - tokens, args.max_requests - requests,
+                                  None if args.max_cost is None else args.max_cost - cost)
+                argv = container_args(image, workspace, name, credentials, readonly=True) + [
+                    "pi", "--offline", "--no-approve", "--no-extensions", "--no-skills", "--no-themes",
+                    "--no-prompt-templates", "--tools", "read,grep,find,ls", "--mode", "json",
+                    "--provider", args.provider, "--model", args.model, "--thinking", args.thinking,
+                    "--session-dir", "/home/agent/.pi/agent/sessions", "--", prompt]
+                result = run_container(argv, workspace, run_dir / f"attempt-{attempt}/review", args.timeout, name, stream.feed)
+                tokens += stream.tokens + stream.partial_tokens
+                requests += stream.requests
+                cost += stream.cost + stream.partial_cost
+                record["stages"].append({"role": "review", "attempt": attempt, **stream.summary(), "error": result.error})
+                if result.error:
+                    raise RunError(result.error)
+                review = validate_review(stream.finish(result.returncode), task["id"])
+                atomic_json(run_dir / f"attempt-{attempt}/review.json", review)
+                if review["decision"] != "accept":
+                    repair = "\nRepair independent review findings: " + json.dumps(review)
+                    if review["decision"] == "revise" and attempt < args.repairs:
+                        continue
+                    raise RunError(f"review decision: {review['decision']}")
+                if not clean(workspace) or git(workspace, "rev-parse", "HEAD") != head:
+                    raise RunError("review changed candidate state")
+                save("accepted")
+                if args.integrate:
+                    save("integrating")
+                    integrate(root, workspace, base, head)
+                    # Fast-forward keeps the exact already validated tree/commit; no rebase/merge result.
+                    save("integrated")
+                break
+        except (Exception, KeyboardInterrupt) as exc:
+            record["error"] = str(exc) or type(exc).__name__
+            save("blocked")
+            print(record["error"], file=sys.stderr)
+            return 1
+        finally:
+            # Auth copies/refresh tokens are not retained with transcripts after the run.
+            shutil.rmtree(credentials, ignore_errors=True)
+            record["total_usage"] = {"tokens": tokens, "requests": requests, "reported_cost": cost}
+            atomic_json(run_dir / "result.json", record)
+    return 0
+
+
+def recover(root):
+    runs = root / ".agent-runs"
+    lock = runs / "supervisor.lock"
+    if lock.exists():
+        value = json.loads(lock.read_text(encoding="utf-8"))
+        if process_alive(value["pid"]):
+            raise RunError("supervisor PID is still alive; refusing recovery")
+        run = runs / value["run_id"]
+        record = json.loads((run / "result.json").read_text(encoding="utf-8"))
+        for attempt in range(record.get("attempt", 0) + 1):
+            for role in ("implement", "review", "gates"):
+                remove_container(f"deluge-{value['run_id']}-{attempt}-{role}")
+        shutil.rmtree(run / "credentials", ignore_errors=True)
+        state_path = runs / "state.json"
+        state = json.loads(state_path.read_text(encoding="utf-8"))
+        # An interrupted integration may already have fast-forwarded. No automatic acceptance or rerun.
+        record["status"] = "interrupted"
+        record["recovery_head"] = git(root, "rev-parse", "HEAD")
+        atomic_json(run / "result.json", record)
+        state["tasks"][record["task_id"]]["status"] = "interrupted"
+        atomic_json(state_path, state)
+        lock.unlink()
+        print(f"Recovered interrupted run {value['run_id']}; candidate/evidence retained, no integration performed.")
+    else:
+        print("No abandoned lease to recover.")
+    return 0
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("command", choices=["dry-run", "run", "recover", "status"])
+    parser.add_argument("--root", type=Path, default=ROOT)
+    parser.add_argument("--task")
+    parser.add_argument("--image", default="deluge-agent:bootstrap")
+    parser.add_argument("--provider")
+    parser.add_argument("--model")
+    parser.add_argument("--thinking", default="medium")
+    parser.add_argument("--timeout", type=int, default=900)
+    parser.add_argument("--gate-timeout", type=int, default=900)
+    parser.add_argument("--max-tokens", type=int, default=200000)
+    parser.add_argument("--max-requests", type=int, default=40)
+    parser.add_argument("--max-cost", type=float)
+    parser.add_argument("--repairs", type=int, choices=[0, 1, 2], default=1)
+    parser.add_argument("--integrate", action="store_true", help="Fast-forward an independently accepted exact candidate")
+    args = parser.parse_args()
+    if min(args.timeout, args.gate_timeout, args.max_tokens, args.max_requests) <= 0:
+        parser.error("limits must be positive")
+    if args.max_cost is not None and (not __import__("math").isfinite(args.max_cost) or args.max_cost <= 0):
+        parser.error("max-cost must be finite and positive")
+    if args.command == "run" and not (args.provider and args.model):
+        parser.error("live run requires explicit --provider and --model")
+    try:
+        if args.command == "recover":
+            return recover(args.root.resolve())
+        if args.command == "status":
+            path = args.root / ".agent-runs/state.json"
+            print(path.read_text(encoding="utf-8") if path.exists() else '{"tasks": {}}')
+            return 0
+        return execute(args)
+    except (RunError, OSError, ValueError, subprocess.SubprocessError) as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

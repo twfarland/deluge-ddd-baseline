@@ -7,7 +7,7 @@
       "id": "T001",
       "title": "Provision and record a reproducible legacy test/build baseline",
       "status": "pending",
-      "depends_on": [],
+      "depends_on": ["T009"],
       "deliverables": ["Pinned host/toolchain instructions", "Baseline result ledger", "Pinned CppSpec dependency"],
       "acceptance": ["Existing host suite runs with a C++23-capable standard library", "32-bit and QEMU results recorded separately", "Debug/release firmware build results recorded", "Unavailable checks marked not-run with reason, not passed"],
       "scenarios": []
@@ -69,10 +69,28 @@
     {
       "id": "T008",
       "title": "Build and test the bounded Pi subprocess supervisor",
-      "status": "pending",
+      "status": "integrated",
       "depends_on": [],
       "deliverables": ["Python supervisor", "Fake Pi event/process fixtures", "Dry-run worktree/gate pipeline"],
       "acceptance": ["JSONL failure/settled/retry semantics tested", "Independent trusted gates decide acceptance", "Timeout and descendant cleanup verified", "Task leases/restart and stale-base behavior tested", "Budget telemetry unknown does not imply free", "No live batch or flashing without explicit launch command"],
+      "scenarios": []
+    },
+    {
+      "id": "T009",
+      "title": "Commission one live isolated Pi task with independent review",
+      "status": "pending",
+      "depends_on": ["T008"],
+      "deliverables": ["baseline_environment.json", "baseline-commission.md", "Supervisor implementation/gate/review evidence"],
+      "acceptance": ["Container environment inventoried with actual commands", "C++23 print probe and planning checks executed", "No claim of full firmware/hardware baseline", "Trusted supervisor gates and independent read-only review accept the exact candidate"],
+      "scenarios": []
+    },
+    {
+      "id": "T010",
+      "title": "Extend commissioned supervisor to bounded unattended batches",
+      "status": "pending",
+      "depends_on": ["T009", "T001"],
+      "deliverables": ["Bounded batch scheduling", "Additional task gate profiles", "Batch/restart tests"],
+      "acceptance": ["Whole-batch usage cap shared across tasks", "Blocked tasks do not spin or stall unrelated ready work", "Only serial validated integration advances HEAD", "New profiles commissioned with held-out fixtures"],
       "scenarios": []
     }
   ]
