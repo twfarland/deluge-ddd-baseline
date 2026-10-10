@@ -6,7 +6,7 @@
     {
       "id": "T001",
       "title": "Provision and record a reproducible legacy test/build baseline",
-      "status": "pending",
+      "status": "integrated",
       "depends_on": ["T009"],
       "deliverables": ["Pinned host/toolchain instructions", "Baseline result ledger", "Pinned CppSpec dependency"],
       "acceptance": ["Existing host suite runs with a C++23-capable standard library", "32-bit and QEMU results recorded separately", "Debug/release firmware build results recorded", "Unavailable checks marked not-run with reason, not passed"],

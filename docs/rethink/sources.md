@@ -18,7 +18,8 @@ Reviewed checkout: `2cd3091a`. Pi installed version: `1.0.0`.
 ### OFFICIAL-NUMERIC-4.0
 
 - Linked PDF: https://synthstrom-audible-deluge.s3.us-east-2.amazonaws.com/Deluge-Guidebook-4p0.pdf
-- Not yet downloaded/read in this pass. Required for classic-display/gesture parity claims.
+- Downloaded during baseline follow-up: 338 PDF pages; SHA-256 `87604429a70f2f74bb2c2ccacfe5fa003d072acb6cc6cec6d79ed46f76cbdf39`.
+- Selectively read PDF pages 68–71 / printed 62–65: cross-screen captured interval and probability/iteration behavior. Classic probability UI describes a dotted value where the OLED manual describes LATCHING. Full classic-display/gesture parity remains unverified; not read cover to cover.
 
 ### COMMUNITY-CHECKOUT
 
