@@ -42,7 +42,7 @@
     {
       "id": "T005",
       "title": "Implement deterministic forward playback windows and sustain",
-      "status": "pending",
+      "status": "integrated",
       "depends_on": ["T004"],
       "deliverables": ["Virtual-time performance model", "Timed event traces", "First host edit/play executable"],
       "acceptance": ["Adjacent windows equal unsplit window trace", "No duplicate events at loop/window boundaries", "Drone does not retrigger on looping", "Stop/release policy explicit and tested"],
