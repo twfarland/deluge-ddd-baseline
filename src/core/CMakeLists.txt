@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+cmake_minimum_required(VERSION 3.24)
+project(DelugeCompositionCore LANGUAGES CXX)
+
+add_library(deluge_core STATIC composition.cpp)
+target_include_directories(deluge_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
+target_compile_features(deluge_core PUBLIC cxx_std_23)
+set_target_properties(deluge_core PROPERTIES CXX_EXTENSIONS OFF)
+if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+    target_compile_options(deluge_core PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wsign-conversion -Werror)
+endif()

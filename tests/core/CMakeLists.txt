@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+cmake_minimum_required(VERSION 3.24)
+project(DelugeCoreTests LANGUAGES C CXX)
+enable_testing()
+
+include(FetchContent)
+FetchContent_Declare(
+    cpputest
+    GIT_REPOSITORY https://github.com/cpputest/cpputest.git
+    GIT_TAG eccbc2190c672e598c1dd2bf5e4295f5ba27aad1
+)
+set(TESTS OFF CACHE BOOL "Disable CppUTest self-tests" FORCE)
+set(CPPUTEST_MEM_LEAK_DETECTION_DISABLED ON CACHE BOOL "Avoid macro replacement of C++ standard headers" FORCE)
+FetchContent_MakeAvailable(cpputest)
+
+add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../../src/core" core)
+add_executable(CoreTests composition_test.cpp)
+target_compile_features(CoreTests PRIVATE cxx_std_23)
+set_target_properties(CoreTests PROPERTIES CXX_EXTENSIONS OFF)
+target_link_libraries(CoreTests PRIVATE deluge_core CppUTest)
+add_test(NAME CoreTests COMMAND CoreTests -v)

@@ -131,5 +131,6 @@ Domain code performs no filesystem/display/clock reads. Time and randomness are 
 - A006: playback-ready representation; publication mechanism remains a measured hypothesis.
 - A007: existing C++/C/assembly + Python tooling; no new general-purpose framework.
 - A008: source-linked behavior over blindly matching current community code.
+- A009: [initial portable pitched-clip invariants](core-t003.md): checked values, owned read-only authored notes, explicit finite/sustained articulation, half-open nonzero loops and documented collision rules. T003 is value-model coverage only, not performance/device acceptance.
 
 Future decisions should state context, decision, alternatives, consequences and validating experiment. Revising an ADR is allowed; silently contradicting it is not.
