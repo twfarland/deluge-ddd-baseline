@@ -69,7 +69,7 @@ Use seeded/scripted RNG; avoid tests that occasionally fail based on probability
 
 Keep separate result groups: legacy regression, official behavioral intent, replacement-core tests, integration and physical hardware. A characterization of a legacy bug is not a normative spec. If official intent and current behavior disagree, record a fork decision and test the chosen result.
 
-Existing host suite: six spec drivers passed; full unit build blocked locally by GCC 13 `<print>` support. Next baseline should use GCC 14-compatible libraries and include existing host, 32-bit memory, ARM numerical tests, debug/release firmware compilation and representative input fixtures. Coverage numbers must state which targets were instrumented.
+Historical Windows host evidence: six spec drivers passed; full unit build blocked locally by GCC 13 `<print>` support. The [T001 legacy baseline ledger](baseline-t001.md) now records all nine existing Linux host CTest entries passing with GCC/libstdc++ 14, including UnitTests and the two 32-bit memory/pointer targets. ARM numerical tests remain not-run; debug/release firmware configuration was blocked by the missing DBT v22 toolchain, with compilation not-run. Representative official input fixtures and hardware evidence remain separate future work. Coverage numbers must state which targets were instrumented; T001 did not instrument coverage or implement this scenario register.
 
 ## Hardware uncertainty without supervision
 

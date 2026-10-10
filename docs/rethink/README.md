@@ -42,7 +42,9 @@ Do not relocate the legacy tree wholesale. Add meaningful new targets and migrat
 
 ## Current validation evidence
 
-At checkout `2cd3091a`, six existing CppSpec CTest drivers passed on Windows/MinGW GCC 13.1. The full UnitTests build stopped because that local library lacks `<print>`; CI uses GCC 14. There is no firmware-build, QEMU, coverage, timing, or physical-device baseline yet.
+At checkout `2cd3091a`, six existing CppSpec CTest drivers passed on Windows/MinGW GCC 13.1. The full UnitTests build stopped because that local library lacks `<print>`; CI uses GCC 14. This is historical evidence.
+
+The [T001 legacy baseline ledger](baseline-t001.md) records a fresh rerun at `e2f5bdee` with the existing immutable CppSpec pin: all nine existing host CTest entries passed with GCC/libstdc++ 14, including UnitTests and the two 32-bit targets. Both 32/64-bit `<cerrno>`/`<print>` probes passed. The pinned host environment now includes `linux-libc-dev:i386`; no header workaround was needed (the earlier workaround is historical evidence only). QEMU remains not-run; separate debug/release firmware configuration attempts were blocked by the missing DBT v22 toolchain, so compilation remains not-run. There is no coverage, timing, or physical-device baseline. Worker-local results are not supervisor acceptance.
 
 The planning checker can be run without model access:
 

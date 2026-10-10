@@ -1,6 +1,9 @@
 include(FetchContent)
 FetchContent_Declare(CppSpec
-  URL https://github.com/toroidal-code/cppspec/archive/refs/heads/main.tar.gz
+  # Keep this revision/hash in sync with tests/qemu/spec/CMakeLists.txt.
+  URL https://codeload.github.com/toroidal-code/cppspec/tar.gz/e469c35c9c3398eff5b6de390ae0998f25198fe1
+  URL_HASH SHA256=035c1967b5187202ad5dd705c71d4d917535eb17bc277c0783a248d1e7f1588f
+  DOWNLOAD_EXTRACT_TIMESTAMP FALSE
 )
 FetchContent_MakeAvailable(CppSpec)
 
