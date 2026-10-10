@@ -1,0 +1,74 @@
+{
+  "task_id": "T012",
+  "batch_id": "20261010T230620Z-00e6f13e",
+  "ordinal": 2,
+  "base": "27b554ecd9090dc39a1f51f77da5b18ed3ddf202",
+  "previous_runs": [
+    {
+      "task_id": "T011",
+      "run_id": "20261010T230620Z-77465a6f",
+      "status": "integrated",
+      "base": "3e8fe6ae7b254eefe0e3b5e2d59ee2cfb8529896",
+      "head": "27b554ecd9090dc39a1f51f77da5b18ed3ddf202",
+      "usage": {"tokens": 376420, "requests": 17, "reported_cost": 0.237104}
+    }
+  ],
+  "remaining_at_dispatch": {"tokens": 3623580, "requests": 63, "reported_cost": 9.762896},
+  "environment": {
+    "platform": "Linux 6.18.33.2-microsoft-standard-WSL2 x86_64",
+    "python": "Python 3.12.3 (/usr/bin/python3)",
+    "git": "git version 2.43.0",
+    "revision": "27b554ecd9090dc39a1f51f77da5b18ed3ddf202"
+  },
+  "checks": [
+    {
+      "command": "python --version",
+      "status": "blocked",
+      "evidence": "Exit 127: python: command not found. Used existing python3 without installation."
+    },
+    {
+      "command": "python3 --version; git --version; command -v python3",
+      "status": "passed",
+      "evidence": "Each exit 0: Python 3.12.3, git version 2.43.0, /usr/bin/python3."
+    },
+    {
+      "command": "git status --short; git rev-parse HEAD; uname -srm",
+      "status": "passed",
+      "evidence": "Each exit 0: initial status empty; HEAD 27b554ecd9090dc39a1f51f77da5b18ed3ddf202 matches dispatch base and previous_runs[0].head; Linux 6.18.33.2-microsoft-standard-WSL2 x86_64. Worker-clone evidence only."
+    },
+    {
+      "command": "git rev-parse HEAD HEAD^; git ls-tree HEAD docs/rethink/batch-t011.json docs/rethink/batch-t011.md; read predecessor ledgers and readonly batch context",
+      "status": "passed",
+      "evidence": "Git commands each exit 0. HEAD parent is 3e8fe6ae7b254eefe0e3b5e2d59ee2cfb8529896, matching predecessor context base and T011 ledger base. Both ledgers are committed 100644 blobs at HEAD (JSON 20756eb8efeec85ef67d4e6fcb9d6847598a6444, Markdown dbf21b12d6c6e81ddd08d1cf307b14ac3fbfe3fe). Ledger task T011, same batch, ordinal 1 and empty previous_runs reconcile with successor ordinal 2 and one reported integrated predecessor. This does not independently inspect host review/result records."
+    },
+    {
+      "command": "Reconcile T011 remaining_at_dispatch minus previous_runs[0].usage with T012 remaining_at_dispatch",
+      "status": "passed",
+      "evidence": "Document arithmetic: 4000000 - 376420 = 3623580 tokens; 80 - 17 = 63 requests; 10.0 - 0.237104 = 9.762896 reported cost. Context consistency only, not measured current usage or billing."
+    },
+    {
+      "command": "PYTHONDONTWRITEBYTECODE=1 python3 scripts/rethink/check_plan.py",
+      "status": "passed",
+      "evidence": "Exit 0: Plan consistent: 12 tasks, 14 scenario specifications. Planning only; does not validate supervisor or firmware."
+    },
+    {
+      "command": "PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s scripts/rethink -p 'test_batch.py'",
+      "status": "passed",
+      "evidence": "Exit 0: Ran 19 tests in 3.445s, OK. Offline temporary real-Git/fake-Pi/Docker fixtures covering shared budgets, scheduling, exact-parent pipeline, deadlines, locks, cleanup retention and recovery. Expected blocked/timeout/interrupt diagnostics are fixture output, not live failures."
+    },
+    {
+      "command": "Supervisor-owned live gates, independent review, integration, budget, lease and recovery verification (not invoked by worker)",
+      "status": "not-run",
+      "evidence": "Read batch.py, supervisor.py and test_batch.py completely. Dispatch reports T011 integrated; clone corroborates predecessor tree and parent linkage only. Host runtime, review acceptance, live lease, charges and recovery are not visible or independently verified here. T012 acceptance remains supervisor-owned."
+    }
+  ],
+  "limitations": [
+    "Readonly dispatch is a snapshot, not current remaining budget; T012 implementation/review charges and in-flight work are not represented by the predecessor totals.",
+    "Reported tokens/requests/cost are telemetry, not provider billing or a hard cap. Unknown costs and in-flight responses may remain unreported; arithmetic consistency does not audit charges.",
+    "Live gates, independent review, exact integration, budget enforcement, lease ownership and recovery remain supervisor-owned, not worker passes; no host runtime visibility is invented.",
+    "Container resource/capability restrictions and readonly mounts are not a security proof. Source does not disable network or enforce egress allowlists; model stages receive provider credentials. No Docker/network/credential probe was run.",
+    "Atomic result-file writes and recorded active-child identity improve bookkeeping, not launch or power-loss durability. Parent-directory fsync and explicit lease fsync are absent; state/result updates are separate, and detached/overnight operation is unverified.",
+    "Recovery never automatically resumes, promotes or infers missing usage. Interrupted integration, missing/corrupt records or PID ambiguities require explicit operator reconciliation and new budget.",
+    "Only planning and offline test_batch.py were executed. Full Python suite, core, firmware, QEMU and hardware were not run; hardware-unverified. No musical coverage or nested live supervisor was added."
+  ]
+}
