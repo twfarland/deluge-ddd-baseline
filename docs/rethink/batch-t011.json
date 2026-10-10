@@ -1,0 +1,60 @@
+{
+  "task_id": "T011",
+  "batch_id": "20261010T230620Z-00e6f13e",
+  "ordinal": 1,
+  "base": "3e8fe6ae7b254eefe0e3b5e2d59ee2cfb8529896",
+  "previous_runs": [],
+  "remaining_at_dispatch": {
+    "tokens": 4000000,
+    "requests": 80,
+    "reported_cost": 10.0
+  },
+  "environment": {
+    "platform": "Linux 6.18.33.2-microsoft-standard-WSL2 x86_64",
+    "python": "Python 3.12.3 (/usr/bin/python3)",
+    "git": "git version 2.43.0",
+    "revision": "3e8fe6ae7b254eefe0e3b5e2d59ee2cfb8529896"
+  },
+  "checks": [
+    {
+      "command": "python --version",
+      "status": "blocked",
+      "evidence": "Exit 127: python: command not found. Used existing python3 instead; no installation or alias changes."
+    },
+    {
+      "command": "python3 --version; git --version; command -v python3",
+      "status": "passed",
+      "evidence": "Each command exited 0: Python 3.12.3, git version 2.43.0, /usr/bin/python3."
+    },
+    {
+      "command": "git rev-parse HEAD; git status --short; uname -srm",
+      "status": "passed",
+      "evidence": "Each command exited 0: HEAD equals dispatch base, initial status output empty, Linux 6.18.33.2-microsoft-standard-WSL2 x86_64. This is worker-clone inventory, not integration-branch verification."
+    },
+    {
+      "command": "PYTHONDONTWRITEBYTECODE=1 python3 scripts/rethink/check_plan.py",
+      "status": "passed",
+      "evidence": "Exit 0: Plan consistent: 12 tasks, 14 scenario specifications. Planning consistency only."
+    },
+    {
+      "command": "PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s scripts/rethink -p 'test_batch.py'",
+      "status": "passed",
+      "evidence": "Exit 0: Ran 19 tests in 3.774s, OK. Temporary real-Git repositories with fake Pi/Docker/task execution; budget, dependency scheduling, exact-parent pipeline, expiry accounting, cleanup retention, locking and recovery fixtures. Printed blocked/KeyboardInterrupt/Docker-timeout messages are intentional fixtures, not live failures."
+    },
+    {
+      "command": "Supervisor-owned live gates/review/integration and shared budget/lease/recovery verification (not invoked by worker)",
+      "status": "not-run",
+      "evidence": "Read batch.py, supervisor.py and test_batch.py completely. Source observations are recorded in matching Markdown; offline fixture passes do not establish live controller behavior. No access to host runtime results or acceptance claim."
+    }
+  ],
+  "limitations": [
+    "Dispatch remaining budget is a readonly snapshot, not current remaining usage or a billing guarantee; previous_runs is empty for ordinal 1.",
+    "Reported usage can omit in-flight responses, provider charges or unknown costs; offline tests cannot prove a hard billing cap.",
+    "Live integration, gates, independent acceptance, lease ownership and recovery are supervisor-owned and not worker passes.",
+    "Container hardening is not a security proof; network egress and provider credentials remain available to model stages, and no live Docker/network isolation check was run.",
+    "Atomic result writes and active-child identity improve crash bookkeeping but do not prove power-loss, detached launch or overnight durability; parent-directory fsync and lease-record fsync are absent in inspected source.",
+    "Recovery does not resume/promote or infer missing usage; interrupted integration requires operator reconciliation and explicit new budget.",
+    "Only planning and test_batch.py were executed; full Python suite, core, firmware, QEMU and physical hardware were not run; hardware-unverified.",
+    "T012 predecessor/new-base reconciliation belongs to the successor worker; T011 cannot see future integration or dispatch."
+  ]
+}
