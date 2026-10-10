@@ -1,6 +1,6 @@
 # Core-first Deluge fork
 
-Status: planning baseline on branch `rethink/core-first`. No replacement firmware exists yet.
+Status: accepted legacy host baseline and independently reviewed sequencing contracts on branch `rethink/core-first`. No portable replacement core or replacement firmware exists yet.
 
 This private fork prioritizes an elegant musical core and the original Deluge feature set before extensions. Upstream acceptance, maintaining every community feature, and keeping every intermediate firmware playable are **not** constraints. Testable behavior, honest evidence, and real hardware limits are constraints.
 
@@ -8,7 +8,7 @@ This private fork prioritizes an elegant musical core and the original Deluge fe
 
 1. [Scope and community feature disposition](scope.md)
 2. [Domain architecture and vocabulary](architecture.md)
-3. [Manual-derived behavioral specification](behavior.md)
+3. [Manual-derived behavioral specification](behavior.md), [reviewed sequencing research](sequencing-research.md), [actionable contract records](sequencing-contracts.json)
 4. [Autonomous Pi development harness](agent-harness.md), [implemented supervisor runbook](harness-runbook.md)
 5. [Roadmap and executable task queue](roadmap.md), [tasks.json](tasks.json)
 6. [Source register](sources.md)
@@ -18,7 +18,7 @@ The earlier review optimized for upstream-friendly incremental work. These docum
 
 ## Decisions already made
 
-- Original **official 4.x** musical capabilities are the provisional target: the 4.1 OLED guidebook is the currently inspected primary UX source; classic-display details need the 4.0 guidebook.
+- Original **official 4.x** musical capabilities are the provisional target. Both the numeric 4.0 and OLED 4.1 guidebooks were selectively inspected; physical gestures/diagrams remain only partially verified. Historical source release equivalence remains unverified.
 - This is not a return to the first shipping Deluge. Official 4.x already includes substantial sequencing, sampling, synthesis, MPE, looping, automation and arrangement behavior.
 - New code stays C++ with C/assembly at hardware boundaries. Python is retained for build/harness tooling. Initially use Pi subprocesses rather than adding an SDK/npm application.
 - Community features are not carried into the replacement merely because they exist in this checkout. Community correctness fixes and useful infrastructure may be retained.
@@ -44,7 +44,7 @@ Do not relocate the legacy tree wholesale. Add meaningful new targets and migrat
 
 At checkout `2cd3091a`, six existing CppSpec CTest drivers passed on Windows/MinGW GCC 13.1. The full UnitTests build stopped because that local library lacks `<print>`; CI uses GCC 14. This is historical evidence.
 
-The [T001 legacy baseline ledger](baseline-t001.md) records a fresh rerun at `e2f5bdee` with the existing immutable CppSpec pin: all nine existing host CTest entries passed with GCC/libstdc++ 14, including UnitTests and the two 32-bit targets. Both 32/64-bit `<cerrno>`/`<print>` probes passed. The pinned host environment now includes `linux-libc-dev:i386`; no header workaround was needed (the earlier workaround is historical evidence only). QEMU remains not-run; separate debug/release firmware configuration attempts were blocked by the missing DBT v22 toolchain, so compilation remains not-run. There is no coverage, timing, or physical-device baseline. Worker-local results are not supervisor acceptance.
+The [T001 legacy baseline ledger](baseline-t001.md) records a fresh rerun at `e2f5bdee` with the existing immutable CppSpec pin: all nine existing host CTest entries passed with GCC/libstdc++ 14, including UnitTests and the two 32-bit targets. Both 32/64-bit `<cerrno>`/`<print>` probes passed. The pinned host environment now includes `linux-libc-dev:i386`; no header workaround was needed (the earlier workaround is historical evidence only). QEMU remains not-run; separate debug/release firmware configuration attempts were blocked by the missing DBT v22 toolchain, so compilation remains not-run. There is no coverage, timing, or physical-device baseline. T001 subsequently passed independent supervisor gates and read-only review at exact candidate `8ded7a7b`, then integrated. Worker-local results alone are not acceptance.
 
 The planning checker can be run without model access:
 
@@ -52,5 +52,7 @@ The planning checker can be run without model access:
 python scripts/rethink/check_plan.py
 python -m unittest discover -s scripts/rethink -p 'test_*.py'
 ```
+
+T002 research passed structural/provenance gates and independent source review at exact candidate `7aa42a72`, then integrated. Its eight contracts distinguish official intent, historical defects and chosen fork policies; conditional-sustain enlargement is explicitly rejected rather than claiming unsupported preservation. This is not executable musical coverage. The next milestone is T003: independent portable core target, checked clip/note values and finite-versus-sustained articulation.
 
 The first command checks planning consistency; the test command now also tests the bounded supervisor with fake processes and temporary Git repos. Neither validates firmware correctness. The supervisor is implemented for one task per invocation. Live commissioning T009 has passed independent review and integrated; full unattended batches remain a separate milestone. See the runbook for actual usage and limitations. Project prompts remain usable after Pi reload/trust.

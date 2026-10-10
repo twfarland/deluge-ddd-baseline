@@ -15,7 +15,7 @@
     {
       "id": "T002",
       "title": "Resolve original sequencing and classic UI behavior from sources",
-      "status": "pending",
+      "status": "integrated",
       "depends_on": [],
       "deliverables": ["Versioned manual/source citations", "Core-versus-community comparison", "Ambiguity decisions"],
       "acceptance": ["Classic 4.0 guidebook provenance recorded", "Original probability rule precedence investigated", "Drone and cross-screen expectations source-linked", "Historical source release equivalence not assumed"],
