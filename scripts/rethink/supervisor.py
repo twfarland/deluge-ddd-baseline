@@ -102,8 +102,44 @@ def process_alive(pid):
 
 
 @contextmanager
+def control_lock(path):
+    """Stable OS lock serializes controllers AND recovery; never unlink this file."""
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a+b") as stream:
+        if stream.tell() == 0:
+            stream.write(b"\0")
+            stream.flush()
+        stream.seek(0)
+        try:
+            if os.name == "nt":
+                import msvcrt
+                msvcrt.locking(stream.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(stream.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError as exc:
+            raise RunError("supervisor control lock held; controller/recovery already owns this checkout") from exc
+        try:
+            yield
+        finally:
+            stream.seek(0)
+            if os.name == "nt":
+                msvcrt.locking(stream.fileno(), msvcrt.LK_UNLCK, 1)
+            else:
+                fcntl.flock(stream.fileno(), fcntl.LOCK_UN)
+
+
+@contextmanager
 def lease(path, run_id, kind="task"):
     path = Path(path)
+    with control_lock(path.with_name("supervisor.guard")):
+        with lease_record(path, run_id, kind):
+            yield
+
+
+@contextmanager
+def lease_record(path, run_id, kind):
     path.parent.mkdir(parents=True, exist_ok=True)
     try:
         fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
@@ -722,6 +758,11 @@ def execute(args):
 
 
 def recover(root):
+    with control_lock(root / ".agent-runs/supervisor.guard"):
+        return recover_owned(root)
+
+
+def recover_owned(root):
     runs = root / ".agent-runs"
     lock = runs / "supervisor.lock"
     if lock.exists():

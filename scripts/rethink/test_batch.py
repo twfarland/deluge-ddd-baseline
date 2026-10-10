@@ -296,6 +296,26 @@ class CleanupTests(unittest.TestCase):
 
 
 class RecoveryTests(unittest.TestCase):
+    def test_stable_control_lock_serializes_recovery_and_new_controller(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory); runs = root / ".agent-runs"; lock = runs / "supervisor.lock"
+            s.atomic_json(lock, {"pid": 999999, "run_id": "abandoned", "kind": "task"})
+            script = "import sys;from pathlib import Path;sys.path.insert(0,sys.argv[1]);import supervisor as s\ntry:s.recover(Path(sys.argv[2]))\nexcept s.RunError as e:print(e);sys.exit(7)"
+            with s.control_lock(runs / "supervisor.guard"):
+                process = subprocess.run([sys.executable, "-c", script, str(Path(s.__file__).parent), str(root)], capture_output=True, text=True, timeout=15)
+                self.assertEqual(process.returncode, 7, process.stderr)
+                self.assertIn("control lock held", process.stdout)
+                with self.assertRaises(RunError):
+                    with s.lease(lock, "too-early"):
+                        self.fail("controller acquired while recovery owned the stable lock")
+                lock.unlink()  # First recovery finishes while still exclusively guarded.
+            with s.lease(lock, "new-owner"), patch("supervisor.remove_container") as remove:
+                with self.assertRaisesRegex(RunError, "control lock held"):
+                    s.recover(root)
+                remove.assert_not_called()
+                self.assertEqual(json.loads(lock.read_text())["run_id"], "new-owner")
+            self.assertTrue((runs / "supervisor.guard").is_file())
+
     def test_failed_docker_recovery_keeps_lease_credentials_and_unfinished_state(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory); runs = root / ".agent-runs"

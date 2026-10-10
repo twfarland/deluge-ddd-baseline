@@ -37,6 +37,12 @@ The repair records model-stage intent before execution and captures all observed
 
 New injected timeout/daemon/present-container/deletion fixtures and a model-activity → failed-removal pipeline check observed accounting, no second dispatch, retained lease and failed-recovery preservation. At exact repair checkpoint `6a50b933c7f9ec586e91c4072190251d33c40aa0`, **90 tests passed on Windows (29.958 seconds) and isolated Linux (11.086 seconds)** using the same commands/image/isolation above. Logs: `.agent-runs/bootstrap/batch-repair-{windows,linux}-tests.log`. A real Docker already-absent check also verified the new inspection classification. Independent live re-review remains pending; the original 85-test evidence was not acceptance of this repair.
 
+## Recovery ownership correction
+
+Fresh-budget batch `20261010T225457Z-5414bbef` attempted T011 (`20261010T225457Z-59dd2a70`) from `5ad066badbe7efb3a2224730f1841c8492c58e6f`. Trusted gates passed candidate `b495261daf1b6e6b5d6989f0d39df1abaa9c97b6`, but independent review again **blocked** integration: concurrent recovery processes could both read a dead owner, and a late recoverer could unlink a new controller's lease. T012 was not dispatched. Separate observed usage: 18 requests / 401,269 tokens / reported cost $0.2497508. The earlier attempt remains separate evidence, not included here.
+
+A persistent `supervisor.guard` file now holds a nonblocking native OS lock for the entire controller or recovery operation: Windows byte-range locking / Linux flock. Both paths acquire it before reading/removing the JSON lease. It is never unlinked or rotated, so lease-path reincarnation cannot admit a late recoverer. Kernel ownership releases on process exit; abandoned JSON metadata still requires explicit verified recovery. The regression uses a separate process denied recovery while the guard is held, denies new controller acquisition during recovery, then proves a later recoverer cannot remove a fresh controller's lease. This is local cooperative ownership, not distributed fencing/PID-reuse/power-loss proof. Updated exact-checkpoint validation/re-review are pending.
+
 ## Limits
 
 Reported usage is not a hard billing guarantee. Unknown prices use explicit token/request fallback, and in-flight/unreported responses can exceed observable caps. No daily/global cap spans separate invocations. Crashed budget accounting may be incomplete even when an exact finalized child receipt is retained separately.
