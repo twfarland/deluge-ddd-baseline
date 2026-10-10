@@ -1,0 +1,135 @@
+# Domain architecture proposal
+
+Status: deliberate redesign hypothesis. Validate against official behavior; existing classes are evidence, not the target model.
+
+## Three models, three lifecycles
+
+1. **Composition:** authored musical intent; survives stop/start and serialization.
+2. **Performance:** a running interpretation; owns transport, launches, iteration, randomness and sounding-event state.
+3. **Device realization:** samples, voices, DMA, SD, MIDI/CV and physical interaction.
+
+Editor selection belongs to interaction, not composition. Loaded clusters belong to media, not a patch. Voices belong to synthesis, not a saved song. View changes do not inherently change the running playback mode.
+
+## Ubiquitous language
+
+| Term | Meaning |
+|---|---|
+| Project/Song | Authored composition plus references/settings; not a global service object |
+| Track | Musical output lane with compatible clip definitions; instrument identity and clip parameter scope require validation |
+| Clip definition | Authored sequence or audio region with loop rules and clip-level parameters |
+| Arrangement region | Placement of a clip definition on an arrangement timeline |
+| Playing clip instance | Runtime cursor/iteration/launch state for a definition |
+| Note event | Musical onset, duration, pitch/drum target, velocity and condition |
+| Sustained loop note | A full-loop/drone articulation that does not retrigger at every loop |
+| Automation lane | Authored parameter changes independent of note existence |
+| Patch definition | Authored synthesis configuration, not a running voice |
+| Voice | Stateful synthesis instance consuming render resources |
+| Sample asset | Stable identity/metadata; separate from file location and cached frames |
+| Section | Group of launchable clips plus repetition/transition policy |
+| Gesture | Physical/UI interaction interpreted into a command |
+| Change set | Reversible musical mutation; not a saved view callback |
+| Playback snapshot | Validated playback-oriented representation published at a defined boundary |
+
+Use domain names even if the legacy mapping differs. Document a translation table when integrating; do not force new Track to inherit legacy Output.
+
+## Contexts and ownership
+
+| Context | Owns | Imports |
+|---|---|---|
+| Composition | Tracks, clip definitions, notes, automation, arrangements, sections | Small domain values/containers only |
+| Editing | Commands, validation, change sets, undo transactions | Composition |
+| Performance | Transport state, runtime clip instances, event scheduling/conditions | Read-only playback data and narrow time/random inputs |
+| Synthesis | Patches, voices, modulation, render configuration/state | Audio/numerical values, sample access contract |
+| Media | Asset identity, recording resources, cache/streaming policy | Byte/block access and scheduling contracts |
+| Persistence | DTOs, codecs, validation, migration/import | Composition-facing construction API, byte source/sink |
+| Interaction | Gestures, selection, view models, presentation | Application operations and read-only queries |
+| Platform | RZA1/PIC/SD/DMA/cache/USB/display implementation | Contracts it implements |
+| Application shell | Ownership/wiring, edit publication, load/save/record workflows | All necessary contexts; sole coordination point |
+
+Editing can initially be an application layer over Composition. Persistence is an anti-corruption boundary for legacy formats. These are logical bounded contexts in one executable, not microservices.
+
+## Aggregate hypotheses
+
+- Clip enforces note/loop/automation consistency.
+- Track enforces compatible clip membership and output assignment.
+- Arrangement enforces region placement and defined overlap policy.
+- Patch enforces valid synthesis configuration.
+- Project coordinates identity/references but is not the gateway for every field access.
+
+Do **not** assume all patch values belong to Track. The inspected community concepts describe clip-level base parameters and kit drum-level parameters; establish official inheritance/override semantics from manual + legacy fixtures before fixing ownership.
+
+Cross-aggregate operations live in an application transaction. A published composition revision is consistent; playback does not observe half an edit.
+
+## Types and invalid states
+
+Distinct types for TickPosition, TickDuration, SampleFrame, DeviceTime, GridCoordinate, MidiChannel, ClipId, TrackId, AssetId and ParameterId. Checked boundary constructors for ranges and overflow. Compact representations are fine.
+
+Clip kinds are explicit alternatives, not booleans plus unused fields. Playback has exclusive Session/Arrangement alternatives, but UI view and playback mode are independent.
+
+Note conditions need musical semantics. Original probability has same-onset exclusivity/correlation and previous-outcome dependence. A simple `optional<Probability>` per note with independent RNG is insufficient. Model a deterministic `ConditionEvaluator` over a simultaneous-event group and explicit iteration/history/random state. Priority between rules must be sourced, not guessed.
+
+Distinguish normal finite gate durations from sustained-loop articulation. Do not implement every loop boundary as an unconditional note-off + note-on: that violates documented drone behavior.
+
+Cross-screen editing scope includes a captured repetition interval; changing current zoom must not implicitly change that interval. Whether this is persisted musical edit policy or editor metadata is an explicit ownership decision, not a reason to reintroduce display access into Clip.
+
+## Data flow
+
+```text
+physical inputs → gesture interpreter → editing/transport command
+                                        ↓
+                       validated transaction / change set
+                                        ↓
+                       authored composition + revision
+                                        ↓ compile/resolve
+                       immutable playback snapshot
+                                        ↓ publish at safe boundary
+                       performance window → timed event batch
+                                        ↓
+                       synthesis / MIDI / CV adapters
+```
+
+Synthesis renders explicit state in caller-owned buffers. Functional style means explicit state/input/output and deterministic computation, not allocating new audio buffers each sample.
+
+Begin publication with a simple single-threaded block-boundary swap and bounded ownership. If snapshots are large, use changed-clip rebuilds/pools, not full-project persistent copying. Specify snapshot lifetime, queued event references, active notes and old-voice behavior before adopting the mechanism on hardware.
+
+## Worked first slice: enter a note, undo, play
+
+1. Interaction maps `(pad, view mapping, modifiers)` to a semantic `ToggleNote` intent.
+2. Editing validates target clip/pitch/time and derives changes; occupied tails are not automatically separate notes.
+3. Apply atomically and record one undo transaction with preconditions/revision.
+4. Stopped transport may issue an audition command; running transport does not emit unsolicited audition for ordinary step entry.
+5. Recompile affected playback data and publish at a defined boundary.
+6. Performance traverses a half-open window `[begin, end)`, emits deterministic events and retains sustained-note state across windows.
+7. Undo restores musical state, then republishes. Selection/view refresh is a shell responsibility.
+
+First acceptance trace: a one-bar clip edited on the host, undo/redo, two loops of events to a recording sink; window partitioning must not duplicate boundary events. Add drone and probability cases before claiming original sequencing coverage.
+
+## Things to replace, not polish
+
+- ModelStack → explicit aggregate operations, small contexts and playback/render views.
+- currentSong/global services → shell ownership and dependency passing.
+- Song/UI/storage mutual reach-through → application operations and adapters.
+- Broad Sound hierarchy → patch definition, render config, voice state, allocator and renderer.
+- File-format-driven domain → persistence DTO/import translation.
+- Raw chains reaching through objects → intent-level operations where invariants exist.
+
+Avoid universal contexts, event sourcing, a generic plugin bus, a new language, per-sample virtual dispatch and service-locator dependency injection.
+
+## Enforcement
+
+New host core targets must not import legacy GUI, RZA1, drivers, FatFs, storage-manager, global currentSong, or ModelStack. A deterministic include check is necessary but not sufficient: explicit dependency targets and tests must also show no link-time backdoors.
+
+Domain code performs no filesystem/display/clock reads. Time and randomness are supplied. Renderer code has no unbounded allocation or I/O. Device adapters may be stateful and imperative.
+
+## Architecture decisions (initial ADR register)
+
+- A001: official 4.x scope, community parity excluded.
+- A002: parallel replacement core; preserve legacy tree as bridge until replaced.
+- A003: separate authored/performance/device models.
+- A004: current-state aggregates + reversible changes; no event sourcing.
+- A005: explicit deterministic event scheduling, seeded randomness, virtual time.
+- A006: playback-ready representation; publication mechanism remains a measured hypothesis.
+- A007: existing C++/C/assembly + Python tooling; no new general-purpose framework.
+- A008: source-linked behavior over blindly matching current community code.
+
+Future decisions should state context, decision, alternatives, consequences and validating experiment. Revising an ADR is allowed; silently contradicting it is not.

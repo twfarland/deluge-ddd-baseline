@@ -1,0 +1,79 @@
+{
+  "schema_version": 1,
+  "scope_profile": "official-core-4x",
+  "baseline_revision": "2cd3091a",
+  "tasks": [
+    {
+      "id": "T001",
+      "title": "Provision and record a reproducible legacy test/build baseline",
+      "status": "pending",
+      "depends_on": [],
+      "deliverables": ["Pinned host/toolchain instructions", "Baseline result ledger", "Pinned CppSpec dependency"],
+      "acceptance": ["Existing host suite runs with a C++23-capable standard library", "32-bit and QEMU results recorded separately", "Debug/release firmware build results recorded", "Unavailable checks marked not-run with reason, not passed"],
+      "scenarios": []
+    },
+    {
+      "id": "T002",
+      "title": "Resolve original sequencing and classic UI behavior from sources",
+      "status": "pending",
+      "depends_on": [],
+      "deliverables": ["Versioned manual/source citations", "Core-versus-community comparison", "Ambiguity decisions"],
+      "acceptance": ["Classic 4.0 guidebook provenance recorded", "Original probability rule precedence investigated", "Drone and cross-screen expectations source-linked", "Historical source release equivalence not assumed"],
+      "scenarios": ["CORE-004", "CORE-006", "CORE-007", "CORE-008", "CORE-009", "CORE-012", "CORE-013", "CORE-014"]
+    },
+    {
+      "id": "T003",
+      "title": "Create portable core target and initial clip/note value model",
+      "status": "pending",
+      "depends_on": ["T001", "T002"],
+      "deliverables": ["src/core target", "Independent host tests", "Dependency boundary check"],
+      "acceptance": ["Builds without GUI/RZA1/FatFs/ModelStack/currentSong", "Checked positions/durations/velocities and IDs", "Explicit finite versus sustained-loop articulation", "Reuses existing test framework rather than adding a third"],
+      "scenarios": ["CORE-003", "CORE-004"]
+    },
+    {
+      "id": "T004",
+      "title": "Implement note edit transactions and reversible changes",
+      "status": "pending",
+      "depends_on": ["T003"],
+      "deliverables": ["Semantic edit commands", "Change sets and undo/redo", "Recording event sink fixtures"],
+      "acceptance": ["Step enter/delete and undo/redo restore semantic state", "Invalid edits cannot partially mutate a clip", "Core does not trigger audition/display directly", "Head/tail distinctions represented in test fixtures"],
+      "scenarios": ["CORE-001", "CORE-003", "CORE-012"]
+    },
+    {
+      "id": "T005",
+      "title": "Implement deterministic forward playback windows and sustain",
+      "status": "pending",
+      "depends_on": ["T004"],
+      "deliverables": ["Virtual-time performance model", "Timed event traces", "First host edit/play executable"],
+      "acceptance": ["Adjacent windows equal unsplit window trace", "No duplicate events at loop/window boundaries", "Drone does not retrigger on looping", "Stop/release policy explicit and tested"],
+      "scenarios": ["CORE-004"]
+    },
+    {
+      "id": "T006",
+      "title": "Implement original probability/iteration condition evaluation",
+      "status": "pending",
+      "depends_on": ["T002", "T005"],
+      "deliverables": ["Explicit seeded/scripted random input", "Simultaneous-event group evaluator", "Iteration/history tests"],
+      "acceptance": ["Exclusive group totaling 100 emits one selected event", "Latched outcome and reset policy tested", "N-of-M iteration behavior source-linked", "No accidental community combined-condition semantics"],
+      "scenarios": ["CORE-007", "CORE-008", "CORE-009", "CORE-014"]
+    },
+    {
+      "id": "T007",
+      "title": "Implement cross-screen edit planning with captured scope",
+      "status": "pending",
+      "depends_on": ["T004"],
+      "deliverables": ["Captured edit repetition scope", "Offscreen edit fixtures", "Undo grouping tests"],
+      "acceptance": ["Edits repeat at intended hidden positions", "Zoom changes do not silently change captured interval", "Policy is clip-specific without hardware dependency", "One semantic undo restores all generated changes"],
+      "scenarios": ["CORE-006"]
+    },
+    {
+      "id": "T008",
+      "title": "Build and test the bounded Pi subprocess supervisor",
+      "status": "pending",
+      "depends_on": [],
+      "deliverables": ["Python supervisor", "Fake Pi event/process fixtures", "Dry-run worktree/gate pipeline"],
+      "acceptance": ["JSONL failure/settled/retry semantics tested", "Independent trusted gates decide acceptance", "Timeout and descendant cleanup verified", "Task leases/restart and stale-base behavior tested", "Budget telemetry unknown does not imply free", "No live batch or flashing without explicit launch command"],
+      "scenarios": []
+    }
+  ]
+}

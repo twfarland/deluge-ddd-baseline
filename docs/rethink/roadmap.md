@@ -1,0 +1,43 @@
+# Roadmap and task policy
+
+Machine-readable queue: [tasks.json](tasks.json). This is the initial backlog, not a claim that work has started. All tasks are pending.
+
+## Milestones
+
+### M0 — reliable environment and behavioral evidence
+
+Run existing host/32-bit/QEMU tests with an appropriate C++23 library, compile debug/release firmware, establish reproducible dependencies and gather a small original-song fixture corpus. Finish official behavior source comparison, including classic manual and historical source. Record gaps rather than waiting for hardware access.
+
+### M1 — host musical kernel
+
+Create a CMake target isolated from legacy hardware/GUI. Implement note/clip/loop values, edit transactions and undo, deterministic scheduled event traces, sustained loop notes, original probability conditions and cross-screen edit planning. First integration executable constructs/edits/plays a one-bar composition to an event sink.
+
+M1 is not a synth, full arranger, or bootable replacement. Its architecture and semantics should already support those additions without universal context objects.
+
+### M2 — offline synthesis and official persistence import
+
+Reuse selected proven DSP through explicit patch/voice/render interfaces. Import representative official songs/presets through DTO validation. Resolve clip-versus-track patch parameter ownership with evidence. Offline renders and source-linked fixtures are the acceptance evidence.
+
+### M3 — original performance/workflow breadth
+
+Sections, session row launch, arranger regions/transitions, original arpeggiator/scales/automation, MIDI/MPE/CV/clock, media/recording/looping. Each is a bounded slice with explicit scope, not one task to port everything.
+
+### M4 — device realization and deletion
+
+Attach scheduler/sample/media/display/device adapters, publish live edits safely and measure hardware deadlines. Support both UI variants as adapters. Delete legacy responsibility paths as replacement ownership becomes complete.
+
+### M5 — extensions only after a coherent core
+
+Reconsider desired community/custom features in terms of clean extension points. No plugin framework until an actual extension demonstrates a useful requirement.
+
+## Priority change from the first review
+
+JSON bugs are real but SysEx file-management is not the main goal. Record them and optionally fix in a bounded independent task; they should not displace the musical-kernel milestone. The debug helper loop defect is cheap to test/fix if active work touches ModelStack, but redesign should not get trapped polishing legacy mechanisms.
+
+## Task sizing and completion
+
+Each queue item has dependencies, deliverables and verifiable acceptance. Aim for one independent session + at most two repairs. Split any item too large for that. Planning/schema changes are separate from implementing their consumers. Preserve failed worktrees/logs until summarized.
+
+Done means accepted at an exact revision after deterministic validation and independent review. It never means only “agent says implemented”. A task can complete host behavior with `hardware-unverified`; it cannot claim device correctness.
+
+The initial supervisor task is an implementation project in its own right, with fake-process tests before spending model budget. Prompts/checker added in this planning pass are prerequisites, not that supervisor.
