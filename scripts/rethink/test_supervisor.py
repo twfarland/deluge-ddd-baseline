@@ -381,6 +381,14 @@ class StateTests(unittest.TestCase):
             with patch("supervisor.process_alive", return_value=True), self.assertRaises(RunError):
                 recover(root)
 
+    def test_condition_profile_requires_research_and_playback(self):
+        queue = {"tasks": [{"id": "T006", "depends_on": ["T002", "T005"], "status": "pending"}]}
+        state = {"tasks": {"T002": {"status": "integrated"}, "T005": {"status": "accepted"}}}
+        with self.assertRaises(RunError):
+            select_task(queue, state)
+        state["tasks"]["T005"]["status"] = "integrated"
+        self.assertEqual(select_task(queue, state)["id"], "T006")
+
     def test_edit_profile_waits_for_accepted_model(self):
         queue = {"tasks": [{"id": "T004", "depends_on": ["T003"], "status": "pending"}]}
         with self.assertRaises(RunError):

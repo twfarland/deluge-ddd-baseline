@@ -21,7 +21,7 @@ from research import prepare_inputs
 
 ROOT = Path(__file__).resolve().parents[2]
 PROTECTED = ("AGENTS.md", ".gitattributes", ".pi/", "scripts/rethink/", "docs/rethink/tasks.json")
-PROFILES = {"T009": "commission", "T001": "baseline", "T002": "research", "T003": "core-model", "T004": "core-edit", "T005": "core-play"}
+PROFILES = {"T009": "commission", "T001": "baseline", "T002": "research", "T003": "core-model", "T004": "core-edit", "T005": "core-play", "T006": "core-conditions"}
 
 
 def atomic_json(path, value):
@@ -316,6 +316,42 @@ def execute(args):
                                "Avoid broad git status/diff scans on Windows bind mounts; the supervisor owns Git checks. "
                                "Finish implementation promptly and reserve budget for the independent reviewer. "
                                "Do not claim ARM/firmware success where toolchains are unavailable.")
+                if task["id"] == "T006":
+                    prompt += (" Implement original authored condition evaluation and integrate it with the forward player. "
+                               "Read P007/P008/P009/P014 in sequencing-research.md and sequencing-contracts.json, "
+                               "src/core/performance.*, relevant tests and core-t005.md. These are accepted explicit fork "
+                               "policies, not assumptions of exact historical release equivalence. Do not restart research. "
+                               "Only change src/core/, tests/core/, docs/rethink/. Preserve model/edit and Always playback "
+                               "coverage and CoreEditPlay's existing self-checking trace. Update the formerly unsupported "
+                               "condition tests intentionally as this capability is now implemented; do not drop them silently. "
+                               "Build a small functional simultaneous-onset evaluator with explicit iteration/history and "
+                               "caller-supplied random tickets [0,20), never global RNG or distribution tests. Schedule groups "
+                               "per playing clip instance/absolute tick, stable pitched-lane/note identity ordering. "
+                               "Fresh 5..95 percent members alone form exclusivity; sum each member including duplicates. "
+                               "When sum=100 draw one weighted ticket selecting exactly one member; otherwise one draw per "
+                               "distinct fresh percentage ascending, shared among its members. Always/iteration/latched "
+                               "nonmembers do not veto exclusivity. No RNG for Always/iteration or known history reads. "
+                               "Latch uses history snapshot strictly before batch tick, not same-tick fresh results; unknown "
+                               "history uses one fallback draw per p after fresh draws, in ascending p order. "
+                               "History commit must follow P008 direct/complement priority, including p50, colliding p30/p70, "
+                               "exclusive any-winner-per-percentage and fresh-over-fallback priority. History persists across "
+                               "ordinary loops; stop/restart/new activation clear it. Runtime state is not composition. "
+                               "Iteration N-of-M uses zero-based clip repeat index, pass iff index%M=N-1; no independent "
+                               "row-loop support exists yet, label that limitation. Conditional sustain retries on later "
+                               "loop onsets when rejected and stops condition evaluation/draws once sounding. "
+                               "Expose checked ticket input/consumption so callers can replay the same script across split "
+                               "windows without hidden draws. Insufficient/invalid tickets and other errors must not partially "
+                               "commit runtime, history or output. Preserve deterministic same-tick release/onset ordering. "
+                               "Keep old Always-only schedule convenience if useful; no-ticket conditional calls must fail "
+                               "explicitly when randomness is required, not invent a ticket. No new test framework or UI. "
+                               "Tests: every exclusive ticket for duplicate/mixed weights; shared outcomes; mixed Always/iteration "
+                               "and latched groups; cold/known/complement latch, same-tick snapshot and direct collisions; "
+                               "all 35 N/M alternatives; history looping/reset/isolation; conditional drone retry/no-retrigger; "
+                               "partitioned versus unsplit trace/final-state/ticket-consumption; atomic shortage/invalid-input. "
+                               "Read core_gate.py; execute both ABIs plus CoreEditPlay and record commands/results/invariants/ "
+                               "remaining publication/seek/row/device/RT limits in core-t006.md and honest scenario coverage. "
+                               "Do not implement multiplication, cross-screen, devices or active-edit publication yet. "
+                               "Finish promptly and reserve independent-review budget; use ignored build directories.")
                 if task["id"] == "T005":
                     prompt += (" Implement a REAL forward virtual-time performance slice over the accepted authored/edit values. "
                                "Read relevant src/core/, tests/core/, core-t003/004 ledgers and P004/P007/P008/P009 policies "
@@ -482,6 +518,12 @@ def execute(args):
                           "guards and atomic rejection. Inspect CoreEditPlay's actual expected trace, retained tests and "
                           "unsupported-condition behavior. Do not require probability evaluation, active-edit publication "
                           "or device integration where explicitly deferred; do not accept false RT/coverage claims. "
+                          "For T006 compare actual evaluator/player against P007/P008/P009: group membership/draw order, "
+                          "duplicate-weight exclusivity, sharing, strict prior-tick history snapshot, complement/direct "
+                          "priorities, resets/isolation, all iteration alternatives, conditional sustain retry/no-retrigger, "
+                          "ticket consumption/shortage atomicity and stochastic partition invariance. Confirm prior Always "
+                          "traces/model/edit tests remain and unsupported tests were migrated honestly. Physical devices, "
+                          "independent row loops, publication/seek and multiplication may remain explicitly deferred. "
                           "Return exactly one JSON object with task_id, decision (accept/revise/blocked), "
                           "findings (list of severity high/medium/low, path, reason), unverified (string list), summary. "
                           "Do not accept significant unresolved defects or claim evidence you did not inspect.")
