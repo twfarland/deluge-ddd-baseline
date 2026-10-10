@@ -33,7 +33,7 @@ def command(argv, root):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("profile", choices=["preflight", "commission", "baseline", "research"])
+    parser.add_argument("profile", choices=["preflight", "commission", "baseline", "research", "core-model"])
     parser.add_argument("--root", type=Path, required=True)
     args = parser.parse_args()
     root = args.root.resolve()
@@ -82,6 +82,9 @@ def main():
         command(["ctest", "--test-dir", "build-rethink-host", "--no-tests=error", "--output-on-failure"], root)
         if not (plan / "baseline-t001.md").is_file():
             raise ValueError("missing broader baseline result ledger")
+    elif args.profile == "core-model":
+        from core_gate import gate
+        gate(root)
     elif args.profile == "research":
         from research import digest, validate_contracts, validate_inputs
         inputs = root / ".agent-context/research"

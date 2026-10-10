@@ -21,7 +21,7 @@ from research import prepare_inputs
 
 ROOT = Path(__file__).resolve().parents[2]
 PROTECTED = ("AGENTS.md", ".gitattributes", ".pi/", "scripts/rethink/", "docs/rethink/tasks.json")
-PROFILES = {"T009": "commission", "T001": "baseline", "T002": "research"}
+PROFILES = {"T009": "commission", "T001": "baseline", "T002": "research", "T003": "core-model"}
 
 
 def atomic_json(path, value):
@@ -316,6 +316,30 @@ def execute(args):
                                "Avoid broad git status/diff scans on Windows bind mounts; the supervisor owns Git checks. "
                                "Finish implementation promptly and reserve budget for the independent reviewer. "
                                "Do not claim ARM/firmware success where toolchains are unavailable.")
+                if task["id"] == "T003":
+                    prompt += (" Build the first REAL portable composition slice, not more research/scaffolding. "
+                               "Read docs/rethink/sequencing-research.md and sequencing-contracts.json selectively. "
+                               "Read scripts/rethink/core_gate.py for exact trusted requirements. "
+                               "Create src/core/CMakeLists.txt with a small independent target and tests/core/CMakeLists.txt "
+                               "as a standalone CMake project. Reuse the existing pinned CppUTest revision directly in "
+                               "tests/core/CMakeLists.txt; register the test executable as CoreTests. "
+                               "Use modern C++ and small checked value types; explicit constructors/factories must prevent "
+                               "invalid positions, durations, velocities and identities, including narrowing/overflow. "
+                               "Create immutable authored note and clip values with aggregate validation and no mutable backdoors. "
+                               "Represent finite gates versus sustained-loop articulation explicitly; equal finite duration and "
+                               "loop length must NOT silently mean sustain. Keep runtime history/iterations/voices/editor scope out. "
+                               "Avoid constraining synth pitch to MIDI without evidence; adapter pitch limits are separate. "
+                               "Choose/document reversible collision and looping invariants, including cross-boundary finite gates, "
+                               "duplicate IDs/onsets, sustain onset and nonzero loops. Do not implement scheduler, edits or devices. "
+                               "Condition types may reflect original alternatives but do not implement probability evaluation yet. "
+                               "Core includes only approved standard headers or its own files. No legacy target/include/global, "
+                               "filesystem, display, clock or RNG discovery; no third test framework. "
+                               "Only change src/core/, tests/core/ and docs/rethink/. Do not wire into legacy firmware yet. "
+                               "Execute tests and record exact commands/results/invariants/limitations in docs/rethink/core-t003.md; "
+                               "update behavior coverage honestly (value-model tests do not prove drone playback). "
+                               "Trusted gates build from tests/core with gcc/g++14 in BOTH -m64 and -m32 and inspect compile sources. "
+                               "Use /tmp or ignored build-rethink-core-* for worker builds. Reserve independent-review budget; "
+                               "implement promptly and avoid broad Git scans on Windows mounts.")
                 if task["id"] == "T002":
                     prompt += (" Read .agent-context/research/manifest.json and selectively inspect its page-separated manuals "
                                "and historical source files. These inputs are read-only, local, and not to be committed. "
@@ -393,6 +417,10 @@ def execute(args):
                           "precedence/history, drones, cross-screen scope, classic gestures and community/original distinctions. "
                           "Structural research gates do NOT certify musical semantics. Judge whether explicit chosen fork "
                           "policies unblock T003–T007 without false historical equivalence or unsupported coverage claims. "
+                          "For T003 inspect checked construction, conversions/overflow, aggregate consistency and immutable "
+                          "access/lifetime; challenge finite-versus-sustain semantics, loop-crossing/collision policies, "
+                          "pitch scope, dependency graph and negative tests. Model tests do not establish playback/RT/hardware. "
+                          "Do not require legacy firmware integration, editing or playback for this initial value-model task. "
                           "Return exactly one JSON object with task_id, decision (accept/revise/blocked), "
                           "findings (list of severity high/medium/low, path, reason), unverified (string list), summary. "
                           "Do not accept significant unresolved defects or claim evidence you did not inspect.")

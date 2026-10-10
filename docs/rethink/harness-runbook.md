@@ -57,6 +57,19 @@ python scripts/rethink/supervisor.py run --task T002 \
 
 Expected names are `Deluge-Guidebook-4p0.{pdf,txt}` and `Deluge-Guidebook-4p1-OLED.{pdf,txt}`. The historical snapshot is extracted from `02b83d51`, not claimed to be an exact official release. The text extraction is an explicitly limited host-supplied reading aid; gesture diagrams still require separate confirmation. Research produces actionable fork contracts, not executable musical-test coverage.
 
+## Portable value-model invocation
+
+T003 is now eligible after accepted T001/T002. Launch detached as described below for long runs:
+
+```sh
+python scripts/rethink/supervisor.py run --task T003 \
+  --provider YOUR_PROVIDER --model YOUR_MODEL \
+  --timeout 1200 --gate-timeout 900 --max-requests 80 --max-tokens 4000000 \
+  --repairs 1 --integrate
+```
+
+The first slice creates authored composition values and a real host test executable. It must not introduce UI, performance history, scheduling, devices, another test framework or legacy wiring merely to demonstrate a portable target. Its result ledger is `docs/rethink/core-t003.md`. Legacy regression, core model tests and future musical event traces remain separate evidence groups.
+
 ## Observe/recover
 
 ```sh
@@ -76,7 +89,8 @@ A dirty/stale integration HEAD is blocked rather than auto-rebased. No destructi
 
 ## Current limitations
 
-- T009 commissioning, T001 baseline and T002 source research have trusted profiles. Unsupported tasks are not launched.
+- T009 commissioning, T001 baseline, T002 source research and T003 portable value-model have trusted profiles. Unsupported tasks are not launched.
+- T003 requires standalone `src/core/` and `tests/core/` CMake targets and the existing pinned CppUTest framework. Trusted gates check core-only/approved-standard includes, ambient/legacy globals, change boundaries, and the actual compile-source graph; they rebuild and run registered `CoreTests` for both `-m64` and `-m32`. These checks catch architectural mistakes, not adversarial CMake obfuscation. Independent review must judge invariant coverage, immutable access/lifetimes and finite-versus-sustain semantics. Firmware integration and playback remain later tasks.
 - T002 accepts `--research-dir` with the two known official PDFs and page-separated text files. The supervisor checks PDF identities, copies only named inputs and historical Git blobs into read-only `.agent-context/research/`, and hashes a manifest. Manuals remain untracked. The gate checks the manifest, eight scenario records, report/link structure and a documentation-only change boundary. These checks do **not** establish semantic truth; independent review must challenge the actual sources and chosen policies.
 - One task per invocation; no daily/global multi-run budget yet. Per-invocation caps cover implementation + reviewer + repairs.
 - Baseline gate requires host suite success and pinned CppSpec; QEMU/firmware/hardware claims remain separately evidenced, not automatically certified by that gate.

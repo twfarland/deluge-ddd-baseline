@@ -383,7 +383,7 @@ class StateTests(unittest.TestCase):
 
     def test_only_ready_profile_and_integrated_dependencies(self):
         queue = {"tasks": [{"id": "T009", "depends_on": ["T008"], "status": "pending"},
-                            {"id": "T003", "depends_on": [], "status": "pending"}]}
+                            {"id": "T007", "depends_on": [], "status": "pending"}]}
         with self.assertRaises(RunError):
             select_task(queue, {"tasks": {}})
         state = {"tasks": {"T008": {"status": "integrated"}}}
