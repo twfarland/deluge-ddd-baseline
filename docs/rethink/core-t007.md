@@ -2,7 +2,7 @@
 
 Status: independently accepted and integrated at `3af38476c59dbd0875b81978c65cb5b8bfe95d9b` in run `20261010T203132Z-de63ba11`. Fresh GCC14 C++23 Debug gates passed 70 tests / 5409 checks and the unchanged CoreEditPlay trace in each 64-bit and 32-bit ABI, plus boundary/compile-source checks. Read-only review accepted with one low test-hardening suggestion: mixed-pitch correspondents at identical repeated positions.
 
-Test-only follow-up adds that isolation fixture for deletion, length, velocity and condition plans, including whole-gesture undo restoration. It is separate from the independently reviewed production revision and does not change production code. Follow-up two-ABI execution is pending until recorded separately. Scope profile: `official-core-4x`. Base revision `60c564e18eb37c874d09a5b4f391fb16505ed02d` plus uncommitted T007 changes. No commit, publication or hardware flashing.
+Test-only follow-up adds that isolation fixture for deletion, length, velocity and condition plans, including whole-gesture undo restoration. It is separate from the independently reviewed production revision and does not change production code. Full trusted core-cross-screen gates passed again at `f4907159`: fresh 64-bit and 32-bit builds each ran 71 tests / 5450 checks plus the unchanged CoreEditPlay trace (2/2 CTest entries), with boundary/compile-source checks, exit 0. Logs are retained under `.agent-runs/bootstrap/core-pitch-isolation-followup/`. The follow-up adds no production source changes. Scope profile: `official-core-4x`. Base revision `60c564e18eb37c874d09a5b4f391fb16505ed02d` plus uncommitted T007 changes. No commit, publication or hardware flashing.
 
 ## Contract and decisions
 
