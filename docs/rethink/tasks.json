@@ -51,7 +51,7 @@
     {
       "id": "T006",
       "title": "Implement original probability/iteration condition evaluation",
-      "status": "pending",
+      "status": "integrated",
       "depends_on": ["T002", "T005"],
       "deliverables": ["Explicit seeded/scripted random input", "Simultaneous-event group evaluator", "Iteration/history tests"],
       "acceptance": ["Exclusive group totaling 100 emits one selected event", "Latched outcome and reset policy tested", "N-of-M iteration behavior source-linked", "No accidental community combined-condition semantics"],

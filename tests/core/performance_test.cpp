@@ -132,6 +132,14 @@ TEST(Performance, FormerlyUnsupportedConditionsActivateForDronesAndFutureNotes) 
         const std::array finite{drone(), note(1, 7, 1, 60, condition)}; const auto c = clip(finite); const auto copy = c;
         auto p = ClipPlayer::activate(c, activation(), tick(0)); CHECK(p.has_value()); CHECK(c == copy);
         CHECK(p->schedule(tick(0), tick(7)).has_value());
+        const std::array futureTickets{0};
+        auto future = p->schedule(tick(7), tick(8), futureTickets);
+        CHECK(future.has_value());
+        if (future) {
+            const std::vector expectedFuture{expected(7, EventKind::On, 1, 7)};
+            CHECK(future->events == expectedFuture);
+            LONGS_EQUAL(std::holds_alternative<Iteration>(condition) ? 0 : 1, future->ticketsConsumed);
+        }
         const std::array sustain{drone(1, condition)};
         auto q = ClipPlayer::activate(clip(sustain), activation(), tick(0)); CHECK(q.has_value());
         const std::array tickets{0};

@@ -1,6 +1,8 @@
 # T006 — explicit original authored conditions in forward playback
 
-Status: worker implementation/evidence only; supervisor owns gates, independent review and integration. Scope `official-core-4x`. Base revision `27100e3bb67e093682744412019c9972f008f7a0` plus uncommitted T006 changes. No commit, publication, installation or flashing. Accepted P007/P008/P009/P014 are explicit fork policies, **not exact historical-release equivalence**. Research was consumed, not restarted.
+Status: independently accepted and integrated at `a4ede005f47896b1894acb2099256c64f8a16aec` in run `20261010T195938Z-7db2a3cc`. Fresh GCC14 C++23 Debug gates passed 60 tests / 5168 checks and CoreEditPlay in each 64-bit and 32-bit ABI, with no ignored/filtered tests and 2/2 CTest entries each. Source/boundary checks passed. Read-only review accepted with one low future-onset test-description gap.
+
+Test-only follow-up: the migrated future-note case now also schedules `[7,8)` and asserts the actual onset at 7 for each original condition alternative, including its exact ticket consumption. This extends beyond the earlier `[0,7)` activation-only prefix. Production source is unchanged from the accepted revision. Follow-up two-ABI execution is pending until recorded separately below. Scope `official-core-4x`. Base revision `27100e3bb67e093682744412019c9972f008f7a0` plus uncommitted T006 changes. No commit, publication, installation or flashing. Accepted P007/P008/P009/P014 are explicit fork policies, **not exact historical-release equivalence**. Research was consumed, not restarted.
 
 ## A012 — functional batches and transactional scripted playback
 
