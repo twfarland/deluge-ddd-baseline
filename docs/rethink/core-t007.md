@@ -1,6 +1,8 @@
 # T007 — captured cross-screen scope and atomic repeated edit plans
 
-Status: worker implementation and local host tests complete; supervisor owns gates, review and integration. Scope profile: `official-core-4x`. Base revision `60c564e18eb37c874d09a5b4f391fb16505ed02d` plus uncommitted T007 changes. No commit, publication or hardware flashing.
+Status: independently accepted and integrated at `3af38476c59dbd0875b81978c65cb5b8bfe95d9b` in run `20261010T203132Z-de63ba11`. Fresh GCC14 C++23 Debug gates passed 70 tests / 5409 checks and the unchanged CoreEditPlay trace in each 64-bit and 32-bit ABI, plus boundary/compile-source checks. Read-only review accepted with one low test-hardening suggestion: mixed-pitch correspondents at identical repeated positions.
+
+Test-only follow-up adds that isolation fixture for deletion, length, velocity and condition plans, including whole-gesture undo restoration. It is separate from the independently reviewed production revision and does not change production code. Follow-up two-ABI execution is pending until recorded separately. Scope profile: `official-core-4x`. Base revision `60c564e18eb37c874d09a5b4f391fb16505ed02d` plus uncommitted T007 changes. No commit, publication or hardware flashing.
 
 ## Contract and decisions
 
@@ -55,4 +57,4 @@ Exit **0**, PASS. First attempted the same helper script using `python`; that in
 
 ## Limits / not-run
 
-Supervisor independent candidate gates/review/integration are pending; worker results are not acceptance. Persistence/save-load/import, production interaction/zoom/scroll/pad discovery, audition/display, history stacks, running publication/reconciliation, independent row loops, automation and transport repetition are **not implemented** here. Host staging/position vectors allocate and can scale with the number of corresponding positions; no bounded RT capacity or allocation-failure recovery guarantee. No firmware build, device timing, audio, hardware test or flashing was run: **hardware-unverified**. Existing CoreEditPlay proves host edit/play behavior only, not live publication or physical UI. No historical dynamic characterization or exact official-release parity claim.
+The worker did not execute supervisor acceptance; the independent gate/review/integration outcome is recorded above. Worker-local results alone are not acceptance. Persistence/save-load/import, production interaction/zoom/scroll/pad discovery, audition/display, history stacks, running publication/reconciliation, independent row loops, automation and transport repetition are **not implemented** here. Host staging/position vectors allocate and can scale with the number of corresponding positions; no bounded RT capacity or allocation-failure recovery guarantee. No firmware build, device timing, audio, hardware test or flashing was run: **hardware-unverified**. Existing CoreEditPlay proves host edit/play behavior only, not live publication or physical UI. No historical dynamic characterization or exact official-release parity claim.

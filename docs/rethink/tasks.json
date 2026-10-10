@@ -60,7 +60,7 @@
     {
       "id": "T007",
       "title": "Implement cross-screen edit planning with captured scope",
-      "status": "pending",
+      "status": "integrated",
       "depends_on": ["T004"],
       "deliverables": ["Captured edit repetition scope", "Offscreen edit fixtures", "Undo grouping tests"],
       "acceptance": ["Edits repeat at intended hidden positions", "Zoom changes do not silently change captured interval", "Policy is clip-specific without hardware dependency", "One semantic undo restores all generated changes"],

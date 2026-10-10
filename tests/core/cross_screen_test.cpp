@@ -133,6 +133,33 @@ TEST(CrossScreen, MissingCorrespondentsRemainAbsentPropertiesRetainOtherValues) 
     const auto empty = clip(); auto missing = plan(empty, scope(empty), 5, RepeatLength{dur(2)});
     CHECK(missing.has_value()); CHECK(missing->after() == empty);
 }
+TEST(CrossScreen, SamePositionOtherPitchesRemainUntouchedForEveryPropertyAndDeletion) {
+    const auto otherPitch = *Pitch::create(61);
+    const Condition otherCondition = LatchedPercent{*Percent::create(50)};
+    const std::array others{
+        *Note::create(nid(11), pos(5), otherPitch, vel(81), FiniteGate{dur(3)}, otherCondition),
+        *Note::create(nid(12), pos(17), otherPitch, vel(81), FiniteGate{dur(3)}, otherCondition),
+        *Note::create(nid(13), pos(29), otherPitch, vel(81), FiniteGate{dur(3)}, otherCondition)};
+    const std::array notes{others[0], note(1, 5), others[1], note(2, 17), others[2], note(3, 29)};
+    const auto c = clip(notes); const auto captured = scope(c);
+    const std::array<RepeatedEdit, 4> edits{RepeatDelete{}, RepeatLength{dur(1)},
+        RepeatVelocity{vel(42)}, RepeatCondition{FreshPercent{*Percent::create(25)}}};
+    for (const auto& edit : edits) {
+        auto result = plan(c, captured, 17, edit); CHECK(result.has_value());
+        if (!result) continue;
+        LONGS_EQUAL(std::holds_alternative<RepeatDelete>(edit) ? 3 : 6, result->after().notes().size());
+        for (const auto& other : others) {
+            bool found = false;
+            for (const auto& retained : result->after().notes()) {
+                if (retained.id() == other.id()) { found = true; CHECK(retained == other); }
+            }
+            CHECK(found);
+        }
+        auto restored = result->undo(result->after()); CHECK(restored.has_value());
+        if (restored) CHECK(*restored == c);
+    }
+    CHECK(c == clip(notes));
+}
 TEST(CrossScreen, RepeatedLengthReusesNextOnsetClamp) {
     const std::array notes{note(1, 5), note(2, 17), note(3, 29), note(4, 33)};
     const auto c = clip(notes); auto p = plan(c, scope(c), 17, RepeatLength{dur(20)});
