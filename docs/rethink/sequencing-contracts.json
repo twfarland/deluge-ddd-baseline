@@ -1,0 +1,113 @@
+{
+  "schema_version": 1,
+  "scope_profile": "official-core-4x",
+  "input_manifest_sha256": "d624da72e0195c6c3330e85aa94e3009cbd0b169ddc6575b3f31f732a6d053b9",
+  "historical_release_equivalence": "unverified",
+  "research_revision": "46760f7b126111321f82e46e9844e9c104997612",
+  "verification_revision": "a5f554d997eae4e8f46e6c9e5da7703e07ccb501",
+  "policy_document": "docs/rethink/sequencing-research.md",
+  "evidence_status": "Static source/manual research only; no executable musical tests or firmware/hardware validation; independent supervisor review pending.",
+  "scenarios": [
+    {
+      "id": "CORE-004",
+      "contract": "SustainedLoop is distinct from a finite gate. In a sustain-capable realization it starts once on its first eligible onset and does not release, retrigger or reevaluate conditions at loop/window boundaries while sounding. A failed initial condition may be tried on a later loop. Stop, deactivation/replacement, mute, removal, seek, pitch/articulation change release exactly once at the supplied command/publication tick; release precedes replacement onset at an equal tick. Shortening a sounding drone releases at publication and resumes finite scheduling on future onsets. Unrelated edits preserve sustain. Restart creates a new sounding event. Multiplication is separate: P009-S allows enlargement only for Always sustain and rejects conditional sustain atomically; ordinary conditional-sustain playback remains supported.",
+      "decision": "P004: explicit performance-owned active event state and adapter-supplied sustain capability. Release is a logical gate-off, not guaranteed immediate acoustic silence. CUT/time-stretch sample behavior maps explicitly to finite loop-length retrigger with an unsupported-sustain diagnostic when necessary. No device/patch discovery in the domain.",
+      "remaining_uncertainty": "Exact sample-mode and physical device realization, release timing and voice stealing are hardware-unverified. Manual continuous-drone intent is not a universal guarantee for CUT or stretch samples. No core-blocking release ambiguity remains under P004.",
+      "test_intent": "Future recording-sink traces: one start through several loops and adjacent/unsplit windows; one off on each release trigger; no duplicate off after stop; off-before-on on replacement/restart; muted/rejected initial note; unchanged publication versus shortened drone; finite wrapped gate distinct from sustain. No tests implemented or executed in T002.",
+      "citations": [
+        {"source_id": "OFFICIAL-NUMERIC-4.0", "locator": "Sequencer, Editing notes' length, printed 48 / PDF 54: full-clip drone and no restart"},
+        {"source_id": "OFFICIAL-OLED-4.1", "locator": "Sequencer, Editing notes' length, printed 48 / PDF 54"},
+        {"source_id": "HISTORICAL-02b83d51", "locator": "src/NoteRow.cpp::processCurrentPos 1620-1686; playNote 1896-1920; stopCurrentlyPlayingNote 1381-1396; src/InstrumentClip.cpp::stopAllNotesPlaying 1048-1054"}
+      ]
+    },
+    {
+      "id": "CORE-006",
+      "contract": "Cross-screen scope is clip-keyed editor metadata Disabled or Enabled(positive tick interval). Activation receives visible tick span; interval >= clip length leaves disabled. Zoom/scroll cannot mutate an enabled interval. For target t generate t mod I + k*I inside each row's effective length. Creation, deletion, length, velocity and condition editing use corresponding positions; property/delete operations leave missing notes absent. Prevalidate all edits against ordinary invariants, fail atomically if invalid, and use one undo transaction.",
+      "decision": "P006: persist remembered clip scope as editing metadata, not playback/composition note state; legacy attribute is translated by adapters. Deactivate discards interval, reactivation captures anew. Resize retains interval unless it is >= new clip length, in which case disable. No display dependency, arbitrary automation replication or out-of-range trailing copy.",
+      "remaining_uncertainty": "Extracted diagrams and every historical collision case were not characterized dynamically. Transaction failure/collision policy and resize behavior are explicit fork choices; physical classic button mapping remains hardware-unverified.",
+      "test_intent": "Future fixture: four bars, capture one-bar interval, zoom to half-bar then edit; only corresponding bar positions change. Switch clips, toggle off/on, save/load scope, resize and partial final row; absent counterparts remain absent for property edits. One undo restores all changes; invalid collision leaves all unchanged. Not implemented/run in T002.",
+      "citations": [
+        {"source_id": "OFFICIAL-NUMERIC-4.0", "locator": "3.10 Cross-Screen Editing, printed 62-63 / PDF 68-69"},
+        {"source_id": "OFFICIAL-OLED-4.1", "locator": "3.10 Cross-Screen Editing, printed 62-63 / PDF 68-69"},
+        {"source_id": "HISTORICAL-02b83d51", "locator": "src/InstrumentClipView.cpp::buttonAction 266-281; src/NoteRow.cpp::addCorrespondingNotes 318-329 onward; src/InstrumentClip.cpp 1926, 2142-2145, getWrapEditLevel 2739-2743"},
+        {"source_id": "COMMUNITY-CHECKOUT", "locator": "website/src/content/docs/manual/device_overview/sequencer.mdx 106-116: activation interval survives later zoom"}
+      ]
+    },
+    {
+      "id": "CORE-007",
+      "contract": "Evaluate one due-onset batch per runtime clip instance at an absolute tick, after muting/sustain filtering, ordered by stable row/note IDs. Exclusive members are fresh percentages 5..95 only. Always, N-of-M and latched notes do not veto or join. Sum every member including duplicate weights. Sum=100 selects exactly one member by one supplied ticket [0,20) and cumulative 5%-unit weights, overriding same-percentage sharing. Otherwise one ticket per distinct fresh percentage in ascending order gives a shared outcome to its members. Distinct instances/ticks never correlate implicitly.",
+      "decision": "P007: intent-led membership differs deliberately from the historical raw-byte >=20 veto, which disables exclusivity in the presence of always, iteration or latched notes. Exactly-one applies to members, not all batch events. Explicit bounded tickets replace hidden/global RNG and biased byte scaling. Always/iteration require no random draw; P008 governs latched notes/history.",
+      "remaining_uncertainty": "Official manuals omit detailed membership/shared-outcome precedence; historical source is not verified official release code. Equal-percentage sharing is corroborated by historical code and current community explanation. P007 resolves membership and precedence normatively; no executable source characterization performed.",
+      "test_intent": "Future fixed-ticket cases: 50+50 exactly one; 30+30 all or none; 25+25+50 exactly one despite duplicated percentage; 40+60 plus always, passing/failing N-of-M, latch, or muted third probability; notes sharing a visual column but not tick; cross-instance isolation and permutation invariance by stable IDs. Not implemented/run in T002.",
+      "citations": [
+        {"source_id": "OFFICIAL-NUMERIC-4.0", "locator": "3.11 Probability, printed 64 / PDF 70"},
+        {"source_id": "OFFICIAL-OLED-4.1", "locator": "3.11 Probability, printed 64 / PDF 70"},
+        {"source_id": "HISTORICAL-02b83d51", "locator": "src/InstrumentClip.cpp::processCurrentPos 618-790, especially membership/veto 655-678, weighted winner 681-709, shared outcome 761-779"},
+        {"source_id": "COMMUNITY-CHECKOUT", "locator": "website/src/content/docs/manual/device_overview/sequencer.mdx 289-295: exclusivity versus equal-percentage correlation"}
+      ]
+    },
+    {
+      "id": "CORE-008",
+      "contract": "Latched percentage reads per-instance percentage history Known(bool, absolute tick) from before the batch tick. Same-batch fresh outcomes cannot replace this read. Unknown history uses one fallback ticket per missing percentage, shared among its latched notes. Consume fresh-group tickets first, then missing-history latch tickets in ascending percentage order. Tickets must be in [0,20); insufficient/invalid ticket input fails without partial state mutation. Valid history reads do not advance history. Commit after the batch: direct fresh outcome outranks same-key fallback, direct outcomes outrank complements. Nonexclusive p derives opposite history at 100-p only if there is no direct result there and p !=50. Exclusive history at a represented percentage is any-member-with-that-percentage-won; no derived complements. Other keys retain history.",
+      "decision": "P008: history survives loops/view changes, is runtime-only and never serialized. Clear on stop/restart/relaunch, seek, instance destruction, project replacement, or publication of changed notes/conditions/row mutes/loop definition. Edits clear history without resetting iteration or unchanged sustain; patch/view-only changes preserve it. Use absolute ticks, avoiding historical relative-position rejection, uninitialized-history risk and duplicate-weight overwrites. A 50% latch follows the direct 50% result, never its own inverse.",
+      "remaining_uncertainty": "Manuals do not specify reset, missing predecessor, conflicting same/complement outcomes or duplicate-weight history. These are chosen reversible policies, not official claims. Historical defects are static observations, not reproduced device failures.",
+      "test_intent": "Future traces for 70 success/failure then dotted 70/30, cold-start fallback, fresh/latch at one tick, cross-loop same-relative-position history, separate instances, 50+50 winner history, direct 30/70 conflict precedence, all specified reset triggers and nonreset view/patch changes. Assert ticket consumption. Not implemented/run in T002.",
+      "citations": [
+        {"source_id": "OFFICIAL-NUMERIC-4.0", "locator": "3.11 Probability, printed 64 / PDF 70: dotted previous-equivalent outcome"},
+        {"source_id": "OFFICIAL-OLED-4.1", "locator": "3.11 Probability, printed 64 / PDF 70: LATCHING label"},
+        {"source_id": "HISTORICAL-02b83d51", "locator": "src/InstrumentClip.cpp::processCurrentPos 696-707, 742-779; src/InstrumentClip.h 227-228; src/InstrumentClipView.cpp::adjustProbability 1744-1816, 1861-1903, 1910-1958; src/NoteRow.cpp::doesProbabilityExist 3047-3060"},
+        {"source_id": "COMMUNITY-CHECKOUT", "locator": "website/src/content/docs/manual/device_overview/sequencer.mdx 295: same percentage and complementary dotted option"}
+      ]
+    },
+    {
+      "id": "CORE-009",
+      "contract": "Iteration(N,M) has 2<=M<=8, 1<=N<=M and fires when zero-based runtime repeat index % M == N-1. Independent rows use row indices; others clip index. New activation/relaunch/restart begins index 0; seek supplies explicit indices defaulting to 0. Adapter byte is 21+sum(2..M-1)+(N-1), ranging 21..55; high bit iteration and invalid bytes are rejected/reported. For finite notes only, forward integer multiplication factor k preserves a copy j's iteration condition via (k*r+j)%M=N-1. Incompatible j modulo gcd(k,M) is omitted; compatible copy becomes a single reduced N' of M/gcd(k,M), or Always for divisor 1.",
+      "decision": "P009: no hardcoded bar length or display-derived index. Keep encoding outside the domain. Exact finite-note congruence-based multiplication instead of historical integer-division approximation. P009-S: for k>1, extend only Always sustained-loop coverage, keeping one onset at zero; reject the entire command with an unsupported-conditional-sustain diagnostic if any affected authored sustain has Iteration, FreshPercent or LatchedPercent, including muted/currently sounding notes. Reject before changing notes, automation, lengths, scope or undo; publish nothing and preserve runtime sustain/history/indices. Factor1 is identity for every condition. Conditional sustain remains supported in playback, not banned from the model/import. Allowed Always extension and undo do not retrigger unchanged active sustain. One atomic undoable edit. Finite percentage alternatives retain their authored condition without claiming identical random/history traces. Noninteger/partial resize and reverse/pingpong multiplication are unsupported by this command.",
+      "remaining_uncertainty": "Manual's bar/cycle wording and historical transformation are not proofs for all loop types. Finite N-of-M multiplication and Always-sustain extension are specified; conditional-sustain multiplication is explicitly unsupported, not exact-preservation parity. Historical drone extension returns before condition transformation and does not resolve the interaction. Non-forward/partial transforms and exact official codec compatibility need future adapter research. Historical functions.cpp is now supplied as a hashed manifest input; codec lines 2083-2108 were selectively re-inspected and agree with the recorded encoding. Earlier supplemental extraction is retained as historical evidence in the report; release equivalence remains unverified.",
+      "test_intent": "Future table roundtrip all 35 original encodings plus invalid-byte diagnostics; 1of2, 2of3, 8of8 and row versus clip indices; finite-note multiplication trace equivalence for all N/M at k=2,3,4. Double 2of4 -> only copy1 1of2; double 2of3 -> copy0 3of3 and copy1 1of3. Sustained 2of3 first starts at L before multiplication, so doubling must reject rather than move it to 2L or produce two sustains. Reject all sustained N/M and fresh/latched percentages at k=2,3,4; verify whole mixed clip, automation, lengths, scope, undo and runtime state unchanged. Factor1 identity accepts all; Always sustain extension emits one onset/no loop retriggers and undo restores coverage. Undo restores authored state. Not implemented/run in T002.",
+      "citations": [
+        {"source_id": "OFFICIAL-NUMERIC-4.0", "locator": "3.11 Iteration Dependance printed 65 / PDF 71; multiplying clip length printed 61 / PDF 67"},
+        {"source_id": "OFFICIAL-OLED-4.1", "locator": "3.11 Iteration Dependance printed 65 / PDF 71; multiplying clip length printed 61 / PDF 67"},
+        {"source_id": "HISTORICAL-02b83d51", "locator": "src/definitions.h 692; src/functions.cpp::dissectIterationDependence and encodeIterationDependence 2083-2108 at 02b83d51e693604458c4e49f7f2468117d43380e; src/InstrumentClip.cpp::processCurrentPos 728-736; src/NoteRow.cpp::generateRepeats 2116-2174, 2292-2381; file import 2637-2664"}
+      ]
+    },
+    {
+      "id": "CORE-012",
+      "contract": "Interaction classifies empty, head, tail and blurred pads with explicit mapping, elapsed time and tail capability. Empty press enters one finite note; quick unmodified head tap deletes on release. Head hold + endpoint extends through that pad; tail tap shortens to its start, not a new onset. Horizontal encoder + endpoint extends/wraps; clamp at next onset and disallow zero length. Modifying length/velocity/condition cancels tap deletion; long selection release does not delete. Blurred pads require explicit range selection. Stopped held selection auditions until release/cancellation; ordinary running step gestures do not audition. Dedicated audition pads play independently even when running.",
+      "decision": "P012: default quick-tap threshold 500ms is interaction configuration, inferred from historical code. Semantic UI emits separate editing/audition commands; composition has no display/audio effects. Running sequenced late-start on publication is distinct from audition; deferred explicitly in first host slice, not claimed parity. Head-only capability does not display editable tails.",
+      "remaining_uncertainty": "Text extraction does not certify diagrams, physical pad/encoder mapping, LED timing or every blurred/sample gesture. Manuals do not explicitly promise stopped-only step audition; historical implementation corroborates it. No firmware/hardware or late-start timing validation.",
+      "test_intent": "Future semantic fixtures: empty/head toggles, tail shortening, held and encoder extension across pages, neighbor clamp, modification cancellation, long versus quick release, blurred selection, stopped audition on/off/cancel, running edit without audition and dedicated audition while running. Late-start requires a separate scheduler test. Not implemented/run in T002.",
+      "citations": [
+        {"source_id": "OFFICIAL-NUMERIC-4.0", "locator": "3.4 Step/live recording printed 40-42 / PDF 46-48; note length printed 48 / PDF 54"},
+        {"source_id": "OFFICIAL-OLED-4.1", "locator": "3.4 Step/live recording printed 40-42 / PDF 46-48; note length printed 48 / PDF 54"},
+        {"source_id": "HISTORICAL-02b83d51", "locator": "src/InstrumentClipView.cpp::editPadAction 1221 onward, 1290-1337, 1461-1474, 1540-1593; reassessAuditionStatus 2375-2389; getVelocityForAudition 2441-2464; src/NoteRow.cpp::getSquareType 195-313, late-start 225-239"}
+      ]
+    },
+    {
+      "id": "CORE-013",
+      "contract": "Visible view and active Session/Arrangement mode are independent; navigation alone does not release or reset anything. Start after stop resolves mode from explicit navigation context: arranger or arranger-origin/arrangement-only clip -> Arrangement, song/session or session-origin clip -> Session. Arranger-origin clip starts at entered instance position; arranger view default start is zero, encoder-start supplies scroll position. Running PLAY stops; next start resolves context. Song-view clip/section launch explicitly overrides Arrangement to Session; encoder+PLAY from Session in arranger context queues Arrangement at the explicit next loop boundary/destination.",
+      "decision": "P013: represent context and transport transition separately; shell supplies positions/boundaries, performance never consults UI. Actual mode transition releases old events and creates destination instances with reset histories/indices. Community restart explanation is useful but does not erase official launch override or scheduled transition behavior.",
+      "remaining_uncertainty": "Exact boundary selection with multiple active clip lengths and external sync must be supplied explicitly by later transport integration; no hidden default discovery. Physical LED dimming and transition timing are hardware-unverified. Basic mode independence and restart/override semantics are source-linked, not executed.",
+      "test_intent": "Future trace: Arrangement -> song view keeps arrangement playing; Session -> arranger view keeps session playing; stop/restart resolves new context; arranger tail clip entry starts from instance; session launch overrides; queued transition occurs at supplied loop boundary and releases once. Not implemented/run in T002.",
+      "citations": [
+        {"source_id": "OFFICIAL-NUMERIC-4.0", "locator": "8.5 Synchronising playback between views printed 165 / PDF 171; Playing tracks in arranger printed 159 / PDF 165"},
+        {"source_id": "OFFICIAL-OLED-4.1", "locator": "8.5 Synchronising playback between views printed 165 / PDF 171"},
+        {"source_id": "HISTORICAL-02b83d51", "locator": "src/playbackhandler.cpp::decideOnCurrentPlaybackMode 343-356; setupPlayback 360-405; switchToArrangement/switchToSession 2411-2440"},
+        {"source_id": "COMMUNITY-CHECKOUT", "locator": "website/src/content/docs/manual/device_overview/playback.mdx 9-44: distinct views and modes, restart switching; includes deferred Session Grid"}
+      ]
+    },
+    {
+      "id": "CORE-014",
+      "contract": "Original condition is one alternative: Always, FreshPercent(5..95 in 5% increments), LatchedPercent(5..95 in 5% increments), or Iteration(N,M). Always imports byte20; fresh byte1..19, latched high-bit|1..19, iteration21..55. Not a tuple of probability+iteration+fill, no row condition layer or arbitrary iteration mask. Unsupported community capabilities produce explicit import diagnostics rather than silent flattening.",
+      "decision": "P014: original per-note probability/latching/iteration are core. Defer FILL/NOT FILL, row-wide conditions, combined c1.3 semantics, custom iteration masks and note/row menus; also velocity editor, Session Grid and performance view. Pre-c1.3 community exclusivity does not establish fill as official. Retain correctness/toolchain work only by separate evidence.",
+      "remaining_uncertainty": "Exact official source/binary equivalence and complete community compatibility remain unverified/non-goals. Invalid legacy-byte fallback is observed source repair, not normative import policy. Unsupported diagnostics remove ambiguity for the core schema.",
+      "test_intent": "Future domain validation accepts only selected original alternatives; adapter roundtrips valid bytes and reports invalid/high-bit iteration or combined/fill/custom-mask input. Assert no implicit condition conjunction. Not implemented/run in T002.",
+      "citations": [
+        {"source_id": "OFFICIAL-NUMERIC-4.0", "locator": "3.11 Probability and Iteration Dependance printed 64-65 / PDF 70-71"},
+        {"source_id": "OFFICIAL-OLED-4.1", "locator": "3.11 Probability and Iteration Dependance printed 64-65 / PDF 70-71"},
+        {"source_id": "HISTORICAL-02b83d51", "locator": "src/InstrumentClipView.cpp::adjustProbability 1744-1958; src/InstrumentClip.cpp::processCurrentPos 720-779; src/NoteRow.cpp import 2637-2664"},
+        {"source_id": "COMMUNITY-CHECKOUT", "locator": "website/src/content/docs/features/community_features.mdx 823-832 (c1.0 fill, c1.1 not-fill), 935-936 (row probability), 984-995 (c1.3 combined conditions/custom iteration/editor menus); website/src/content/docs/manual/device_overview/sequencer.mdx 299-303"}
+      ]
+    }
+  ]
+}
