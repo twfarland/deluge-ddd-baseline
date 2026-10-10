@@ -1,0 +1,91 @@
+{
+  "schema_version": 1,
+  "task": "T009",
+  "observed_at_utc": "2026-10-10T01:39:39Z",
+  "revision": "2b80db9f33fc3a5af81048c43554f85da5caa740",
+  "platform": {
+    "os": "Ubuntu 24.04.5 LTS (Noble Numbat)",
+    "architecture": "x86_64",
+    "pointer_bits": 64,
+    "kernel": "6.18.33.2-microsoft-standard-WSL2",
+    "container_hostname": "35f6c336409f",
+    "workspace": "/workspace",
+    "python": "/usr/bin/python3, Python 3.12.3",
+    "python_alias": "python absent; documented commands exit 127"
+  },
+  "compiler": {
+    "path": "/usr/bin/g++-14",
+    "version": "g++-14 (Ubuntu 14.2.0-4ubuntu2~24.04.1) 14.2.0",
+    "target": "x86_64-linux-gnu",
+    "standard_library_package": "libstdc++-14-dev:amd64 14.2.0-4ubuntu2~24.04.1",
+    "default_driver": "g++ and clang++ absent from PATH",
+    "cpp23_print": "compile and execution passed with explicit g++-14"
+  },
+  "cmake": {"path": "/usr/bin/cmake", "version": "3.28.3", "package": "3.28.3-1build7"},
+  "ninja": {"path": "/usr/bin/ninja", "version": "1.11.1", "package": "1.11.1-2"},
+  "pi": {
+    "path": "/usr/local/bin/pi",
+    "resolved_path": "/usr/local/lib/node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js",
+    "version": "1.0.0",
+    "node": "v24.21.0",
+    "scope": "CLI inventory only; supervisor owns live gates/review/integration"
+  },
+  "checks": [
+    {
+      "command": "uname -a; uname -m; command -v python3 g++-14 cmake ninja pi node; python3 --version; g++-14 --version; g++-14 -dumpmachine; cmake --version; ninja --version; pi --version; node --version; dpkg-query -W g++-14 libstdc++-14-dev cmake ninja-build; readlink -f /usr/local/bin/pi; python3 -c \"import struct; print('pointer_bits='+str(struct.calcsize('P')*8))\"",
+      "status": "passed",
+      "exit_status": 0,
+      "evidence": "Inventory values recorded above; /etc/os-release additionally inspected with read. Native 64-bit Linux container. No tools installed."
+    },
+    {
+      "command": "probe_dir=$(mktemp -d /tmp/t009-print.XXXXXX)\nprintf '#include <print>\\nint main() { std::println(\"T009 C++23 <print> OK\"); }\\n' > \"$probe_dir/print.cpp\"\ng++-14 -std=c++23 -Wall -Wextra -Werror \"$probe_dir/print.cpp\" -o \"$probe_dir/print-probe\"\ncompile_status=$?\nprintf 'compile_exit=%s\\n' \"$compile_status\"\nif [ \"$compile_status\" -eq 0 ]; then \"$probe_dir/print-probe\"; run_status=$?; printf 'run_exit=%s\\n' \"$run_status\"; else run_status=1; fi\nrm -rf \"$probe_dir\"\n[ \"$compile_status\" -eq 0 ] && [ \"$run_status\" -eq 0 ]",
+      "status": "passed",
+      "exit_status": 0,
+      "evidence": "compile_exit=0; stdout: T009 C++23 <print> OK; run_exit=0. Minimal native std::println probe only; temporary artifacts removed."
+    },
+    {
+      "command": "python scripts/rethink/check_plan.py",
+      "status": "blocked",
+      "exit_status": 127,
+      "evidence": "python: command not found; rerun with installed python3 below."
+    },
+    {
+      "command": "python -m unittest discover -s scripts/rethink -p 'test_*.py'",
+      "status": "blocked",
+      "exit_status": 127,
+      "evidence": "python: command not found; rerun with installed python3 below."
+    },
+    {
+      "command": "python3 scripts/rethink/check_plan.py",
+      "status": "passed",
+      "exit_status": 0,
+      "evidence": "Plan consistent: 10 tasks, 14 scenario specifications. Does not validate firmware, executable behavior coverage, or the supervisor."
+    },
+    {
+      "command": "python3 -m unittest discover -s scripts/rethink -p 'test_*.py'",
+      "status": "passed",
+      "exit_status": 0,
+      "evidence": "Ran 44 tests in 3.079s; OK. Planning/supervisor fixtures use temporary repositories and fake processes; acceptance/integration output is not evidence for this live candidate."
+    },
+    {
+      "command": "command -v arm-none-eabi-g++ qemu-system-arm",
+      "status": "passed",
+      "exit_status": 1,
+      "evidence": "Inventory lookup completed: neither tool found on PATH (lookup exit 1 denotes absence, not a executed baseline test)."
+    },
+    {"command": "Full legacy host suite (deferred; no command executed)", "status": "not-run", "evidence": "Unverified; no CppSpec or UnitTests baseline established."},
+    {"command": "32-bit memory baseline (deferred; no command executed)", "status": "not-run", "evidence": "Unverified; multilib availability not assessed."},
+    {"command": "QEMU/ARM numerical baseline (deferred; no command executed)", "status": "not-run", "evidence": "Unverified; no emulation or ARM numerical tests."},
+    {"command": "Debug/release firmware baseline (deferred; no command executed)", "status": "not-run", "evidence": "Unverified; no firmware compilation attempted."},
+    {"command": "Physical hardware baseline (deferred; no command executed)", "status": "not-run", "evidence": "hardware-unverified; no flashing or physical device tests."},
+    {"command": "Trusted gates / independent review / integration (supervisor-owned)", "status": "not-run", "evidence": "Not executed by this worker; no candidate acceptance claimed. Historical /trusted import failure was a supervisor defect, now fixed per supervisor direction, not this candidate's gate result."}
+  ],
+  "limitations": [
+    "Full host, 32-bit, QEMU/ARM, firmware and hardware baselines remain not-run/unverified.",
+    "No coverage instrumentation; planning checks and print probe do not prove musical behavior or firmware correctness.",
+    "No timing, DMA/cache, streaming, audio, MIDI/CV or display validation; host checks cannot certify device behavior.",
+    "Trusted gates, independent read-only review and integration remain supervisor-owned; local fixture passes do not establish live acceptance.",
+    "The previously recorded /trusted/check_plan.py parents[2] import failure is historical and fixed by the supervisor, not a current gate failure.",
+    "Observed timestamp is container-clock metadata, not independently verified wall time. No extra tools or services installed."
+  ]
+}
