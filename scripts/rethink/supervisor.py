@@ -25,6 +25,24 @@ ROOT = Path(__file__).resolve().parents[2]
 PROTECTED = ("AGENTS.md", ".gitattributes", ".pi/", "scripts/rethink/", "docs/rethink/tasks.json")
 PROFILES = {"T009": "commission", "T001": "baseline", "T002": "research", "T003": "core-model", "T004": "core-edit", "T005": "core-play", "T006": "core-conditions", "T007": "core-cross-screen", "T011": "batch-commission", "T012": "batch-commission"}
 HOST_DEADLINE = ContextVar("host_deadline", default=None)
+ACTIVE_LEASE = ContextVar("active_lease", default=None)
+
+
+class CleanupError(RunError):
+    pass
+
+
+def cleanup_failed(resource, error):
+    owner = ACTIVE_LEASE.get()
+    if owner:
+        owner["retain"] = True  # Retain ownership even if writing the diagnostic fails.
+        try:
+            value = json.loads(owner["path"].read_text(encoding="utf-8"))
+            value.update(cleanup_required=True, cleanup_resource=resource, cleanup_error=str(error))
+            atomic_json(owner["path"], value)
+        except (OSError, ValueError):
+            pass
+    return CleanupError(f"cleanup unverified for {resource}: {error}; lease retained for explicit recovery")
 
 
 class NoReadyTask(RunError):
@@ -93,10 +111,14 @@ def lease(path, run_id, kind="task"):
         raise RunError(f"supervisor lease exists: {path}; inspect/recover explicitly")
     with os.fdopen(fd, "w", encoding="utf-8") as stream:
         json.dump({"pid": os.getpid(), "run_id": run_id, "kind": kind}, stream)
+    owner = {"path": path, "retain": False}
+    token = ACTIVE_LEASE.set(owner)
     try:
         yield
     finally:
-        path.unlink(missing_ok=True)
+        ACTIVE_LEASE.reset(token)
+        if not owner["retain"]:
+            path.unlink(missing_ok=True)
 
 
 def validate_review(text, task_id):
@@ -168,8 +190,26 @@ def container_args(image, workspace, name, credentials=None, trusted=None, reado
 
 
 def remove_container(name):
-    subprocess.run(["docker", "rm", "-f", name], stdout=subprocess.DEVNULL,
-                   stderr=subprocess.DEVNULL, timeout=30, check=False)
+    try:
+        subprocess.run(["docker", "rm", "-f", name], stdout=subprocess.DEVNULL,
+                       stderr=subprocess.DEVNULL, timeout=30, check=False)
+        result = subprocess.run(["docker", "container", "inspect", "--format", "{{.Id}}", name],
+                                capture_output=True, text=True, encoding="utf-8", timeout=30, check=False)
+        absent = re.search(r"No such (?:object|container): " + re.escape(name) + r"\s*$", result.stderr)
+        if result.returncode == 0 or not absent:
+            raise RunError(f"Docker did not establish absence (inspect exit {result.returncode}): {result.stderr.strip()}")
+    except (Exception, KeyboardInterrupt) as exc:
+        raise cleanup_failed(name, exc) from exc
+
+
+def remove_credentials(path):
+    try:
+        if path.exists():
+            shutil.rmtree(path)
+        if path.exists():
+            raise RunError("credential directory still exists")
+    except (Exception, KeyboardInterrupt) as exc:
+        raise cleanup_failed(str(path), exc) from exc
 
 
 def run_container(argv, workspace, log, timeout, name, on_event=None):
@@ -541,12 +581,16 @@ def execute(args):
                     "--no-prompt-templates", "--tools", "read,bash,edit,write", "--mode", "json",
                     "--provider", args.provider, "--model", args.model, "--thinking", args.thinking,
                     "--session-dir", "/tmp/pi-sessions", "--", prompt]
-                result = run_container(argv, workspace, run_dir / f"attempt-{attempt}/implement", args.timeout, name, stream.feed)
-                tokens += stream.tokens + stream.partial_tokens
-                requests += stream.requests
-                cost += stream.cost + stream.partial_cost
-                record["stages"].append({"role": "implement", "attempt": attempt, **stream.summary(),
-                                         "process": {**asdict(result), "stdout": str(result.stdout), "stderr": str(result.stderr)}})
+                stage = {"role": "implement", "attempt": attempt, "returned": False}
+                record["stages"].append(stage)
+                try:
+                    result = run_container(argv, workspace, run_dir / f"attempt-{attempt}/implement", args.timeout, name, stream.feed)
+                    stage.update(returned=True, process={**asdict(result), "stdout": str(result.stdout), "stderr": str(result.stderr)})
+                finally:
+                    tokens += stream.tokens + stream.partial_tokens
+                    requests += stream.requests
+                    cost += stream.cost + stream.partial_cost
+                    stage.update(stream.summary())
                 if result.error == "KeyboardInterrupt":
                     raise KeyboardInterrupt
                 if result.error:
@@ -627,11 +671,16 @@ def execute(args):
                     "--no-prompt-templates", "--tools", "read,grep,find,ls", "--mode", "json",
                     "--provider", args.provider, "--model", args.model, "--thinking", args.thinking,
                     "--session-dir", "/tmp/pi-sessions", "--", prompt]
-                result = run_container(argv, workspace, run_dir / f"attempt-{attempt}/review", args.timeout, name, stream.feed)
-                tokens += stream.tokens + stream.partial_tokens
-                requests += stream.requests
-                cost += stream.cost + stream.partial_cost
-                record["stages"].append({"role": "review", "attempt": attempt, **stream.summary(), "error": result.error})
+                stage = {"role": "review", "attempt": attempt, "returned": False}
+                record["stages"].append(stage)
+                try:
+                    result = run_container(argv, workspace, run_dir / f"attempt-{attempt}/review", args.timeout, name, stream.feed)
+                    stage.update(returned=True, error=result.error)
+                finally:
+                    tokens += stream.tokens + stream.partial_tokens
+                    requests += stream.requests
+                    cost += stream.cost + stream.partial_cost
+                    stage.update(stream.summary())
                 if result.error == "KeyboardInterrupt":
                     raise KeyboardInterrupt
                 if result.error:
@@ -655,15 +704,20 @@ def execute(args):
         except (Exception, KeyboardInterrupt) as exc:
             record["error"] = str(exc) or type(exc).__name__
             record["interrupted"] = isinstance(exc, KeyboardInterrupt)
+            record["cleanup_complete"] = not isinstance(exc, CleanupError)
             save("blocked")
             print(record["error"], file=sys.stderr)
             return 1
         finally:
-            # Auth copies/refresh tokens are not retained with transcripts after the run.
-            if not batch_id:
-                shutil.rmtree(credentials, ignore_errors=True)
-            record["total_usage"] = {"tokens": tokens, "requests": requests, "reported_cost": cost}
-            atomic_json(run_dir / "result.json", record)
+            try:
+                if not batch_id:
+                    remove_credentials(credentials)
+            except CleanupError as exc:
+                record.update(cleanup_complete=False, cleanup_error=str(exc))
+                raise
+            finally:
+                record["total_usage"] = {"tokens": tokens, "requests": requests, "reported_cost": cost}
+                atomic_json(run_dir / "result.json", record)
     return 0
 
 
@@ -683,7 +737,7 @@ def recover(root):
             for role in ("implement", "review", "gates"):
                 remove_container(f"deluge-{value['run_id']}-{attempt}-{role}")
         remove_container(f"deluge-{value['run_id']}-preflight")
-        shutil.rmtree(run / "credentials", ignore_errors=True)
+        remove_credentials(run / "credentials")
         state_path = runs / "state.json"
         state = json.loads(state_path.read_text(encoding="utf-8"))
         # An interrupted integration may already have fast-forwarded. No automatic acceptance or rerun.

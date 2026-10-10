@@ -90,7 +90,7 @@ class BatchTests(unittest.TestCase):
                 s.git(self.root, "commit", "--quiet", "-m", args.task)
                 head = s.git(self.root, "rev-parse", "HEAD")
             data = {"task_id": args.task, "batch_id": args._batch_id, "base": base, "head": head,
-                    "status": status, "stages": [{"role": "implement", "settled": not incomplete, "requests": 2, "cost_known": False}],
+                    "status": status, "stages": [{"role": "implement", "settled": not incomplete, "returned": True, "requests": 2, "cost_known": False}],
                     "interrupted": interrupted}
             if usage != "missing":
                 data["total_usage"] = usage or {"tokens": 30, "requests": 2, "reported_cost": 0.2}
@@ -189,7 +189,7 @@ class BatchTests(unittest.TestCase):
         self.assertEqual(len(self.calls), 1)
         self.assertEqual(self.record()["total_usage"]["tokens"], 30)
 
-    def pipeline(self, cancel_gate=False):
+    def pipeline(self, cancel_gate=False, cleanup_error=False):
         output = subprocess.check_output
         seen = []
         def image_or_git(argv, **kwargs):
@@ -214,7 +214,11 @@ class BatchTests(unittest.TestCase):
                       {"type": "message_end", "message": {"role": "assistant", "stopReason": "stop", "content": [{"type": "text", "text": text}],
                        "usage": {"totalTokens": 10, "cost": {"total": 0.1}}}}, {"type": "agent_settled"}]
             data = ("\n".join(json.dumps(e) for e in events) + "\n").encode()
-            return run_process([sys.executable, "-c", "import os;os.write(1," + repr(data) + ")"], workspace, log, timeout, on_event)
+            result = run_process([sys.executable, "-c", "import os;os.write(1," + repr(data) + ")"], workspace, log, timeout, on_event)
+            if cleanup_error:
+                with patch("supervisor.subprocess.run", side_effect=subprocess.TimeoutExpired("docker", 30)):
+                    s.remove_container(name)  # Same verified-cleanup failure path as run_container's finally.
+            return result
         with patch("supervisor.subprocess.check_output", side_effect=image_or_git), patch("supervisor.prepare_credentials", side_effect=lambda destination, provider: destination.mkdir(parents=True)) as credentials, patch("supervisor.run_container", side_effect=container):
             code = run_batch(self.args)
             self.assertEqual(credentials.call_count, 1)
@@ -230,6 +234,23 @@ class BatchTests(unittest.TestCase):
         self.assertTrue(s.clean(self.root))
         self.assertFalse((self.root / ".agent-runs" / record["run_id"] / "credentials").exists())
 
+    def test_cleanup_failure_preserves_usage_and_lease_without_next_dispatch(self):
+        self.queue([task("T009"), task("T001")])
+        code, seen, record = self.pipeline(cleanup_error=True)
+        self.assertEqual(code, 1)
+        self.assertEqual(len(seen), 1)
+        self.assertEqual(record["total_usage"], {"tokens": 10, "requests": 1, "reported_cost": 0.1})
+        self.assertEqual(record["status"], "cleanup-required")
+        self.assertFalse(record["usage_complete"])
+        self.assertIsNotNone(record["active_run_id"])
+        self.assertTrue((self.root / ".agent-runs/supervisor.lock").exists())
+        child = json.loads((self.root / ".agent-runs" / record["active_run_id"] / "result.json").read_text())
+        self.assertFalse(child["stages"][-1]["returned"])
+        self.assertEqual(child["stages"][-1]["tokens"], 10)
+        with patch("supervisor.execute") as run, self.assertRaises(RunError):
+            run_batch(self.args)
+        run.assert_not_called()
+
     def test_gate_interrupt_never_repairs_or_dispatches_unrelated_task(self):
         self.queue([task("T009"), task("T001")])
         self.args.repairs = 1
@@ -242,7 +263,52 @@ class BatchTests(unittest.TestCase):
         self.assertEqual(record["runs"][0]["status"], "blocked")
 
 
+class CleanupTests(unittest.TestCase):
+    def test_already_absent_is_verified_even_when_rm_failed(self):
+        for code in (0, 1):
+            with patch("supervisor.subprocess.run", side_effect=[SimpleNamespace(returncode=code), SimpleNamespace(returncode=1, stderr="Error: No such object: fixture\n")]):
+                s.remove_container("fixture")
+
+    def test_unknown_or_present_container_retains_lease(self):
+        for result in (SimpleNamespace(returncode=0, stderr=""), SimpleNamespace(returncode=1, stderr="Cannot connect to Docker daemon")):
+            with tempfile.TemporaryDirectory() as directory:
+                lock = Path(directory) / "supervisor.lock"
+                with s.lease(lock, "fixture"), patch("supervisor.subprocess.run", side_effect=[SimpleNamespace(returncode=1), result]):
+                    with self.assertRaises(s.CleanupError):
+                        s.remove_container("fixture")
+                self.assertTrue(lock.exists())
+                self.assertTrue(json.loads(lock.read_text())["cleanup_required"])
+
+    def test_timeout_and_credential_deletion_failure_retain_lease(self):
+        for resource in ("container", "credentials"):
+            with tempfile.TemporaryDirectory() as directory:
+                lock = Path(directory) / "supervisor.lock"
+                credentials = Path(directory) / "credentials"
+                credentials.mkdir()
+                with s.lease(lock, "fixture"):
+                    if resource == "container":
+                        with patch("supervisor.subprocess.run", side_effect=subprocess.TimeoutExpired("docker", 30)), self.assertRaises(s.CleanupError):
+                            s.remove_container("fixture")
+                    else:
+                        with patch("supervisor.shutil.rmtree", side_effect=OSError("deletion failed")), self.assertRaises(s.CleanupError):
+                            s.remove_credentials(credentials)
+                self.assertTrue(lock.exists())
+
+
 class RecoveryTests(unittest.TestCase):
+    def test_failed_docker_recovery_keeps_lease_credentials_and_unfinished_state(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory); runs = root / ".agent-runs"
+            s.atomic_json(runs / "supervisor.lock", {"pid": 999999, "run_id": "batch-one", "kind": "batch"})
+            s.atomic_json(runs / "batch-one/result.json", {"kind": "batch", "status": "running", "active_run_id": "child", "runs": []})
+            s.atomic_json(runs / "child/result.json", {"batch_id": "batch-one", "task_id": "T009", "status": "running"})
+            (runs / "batch-one/credentials").mkdir()
+            with patch("supervisor.process_alive", return_value=False), patch("supervisor.subprocess.run", side_effect=[SimpleNamespace(returncode=1), SimpleNamespace(returncode=1, stderr="Docker unavailable")]):
+                with self.assertRaises(s.CleanupError):
+                    s.recover(root)
+            self.assertTrue((runs / "supervisor.lock").exists())
+            self.assertTrue((runs / "batch-one/credentials").exists())
+            self.assertEqual(json.loads((runs / "child/result.json").read_text())["status"], "running")
     def test_batch_crash_recovery_never_promotes_or_resumes(self):
         for status, finalized in (("integrating", False), ("integrated", True)):
             with self.subTest(status=status), tempfile.TemporaryDirectory() as temporary:

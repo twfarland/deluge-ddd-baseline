@@ -116,7 +116,7 @@ def run_batch(args):
                         record["usage_complete"] = False
                         raise
                     record["cost_known"] &= all(stage.get("cost_known", True) for stage in result.get("stages", []))
-                    record["usage_complete"] &= all(stage.get("settled", False) and stage.get("requests", 0) > 0 for stage in result.get("stages", [])
+                    record["usage_complete"] &= all(stage.get("returned", False) and stage.get("settled", False) and stage.get("requests", 0) > 0 for stage in result.get("stages", [])
                                                      if stage.get("role") in {"implement", "review"})
                     item = {"task_id": task["id"], "run_id": active, "status": result["status"],
                             "base": expected, "head": result.get("head"), "usage": result["total_usage"]}
@@ -139,6 +139,10 @@ def run_batch(args):
                     finally:
                         s.HOST_DEADLINE.reset(audit)
                     record["head"] = expected
+                    if not result.get("cleanup_complete", True):
+                        record["status"] = "cleanup-required"
+                        record["usage_complete"] = False
+                        break  # Keep active identity/lease for verified recovery.
                     record["active_run_id"] = None
                     save()
                     print(f"BATCH {batch_id}: {task['id']} {result['status']}; usage={record['total_usage']}", flush=True)
@@ -155,11 +159,13 @@ def run_batch(args):
                 record["status"] = "interrupted" if isinstance(exc, KeyboardInterrupt) else "blocked"
                 record["error"] = str(exc) or type(exc).__name__
             finally:
+                try:
+                    s.remove_credentials(directory / "credentials")
+                except s.CleanupError as exc:
+                    record.update(status="cleanup-required", cleanup_error=str(exc))
                 save()
-            return 1 if record["status"] in {"blocked", "interrupted", "usage-incomplete"} or any(item["status"] == "blocked" for item in record["runs"]) else 0
+            return 1 if record["status"] in {"blocked", "interrupted", "usage-incomplete", "cleanup-required"} or any(item["status"] == "blocked" for item in record["runs"]) else 0
     finally:
-        # Preserve provider refresh continuity across tasks, not across batches.
-        s.shutil.rmtree(directory / "credentials", ignore_errors=True)
         s.HOST_DEADLINE.reset(token)
 
 
@@ -184,7 +190,7 @@ def recover_batch(root, value):
                 for role in ("implement", "review", "gates"):
                     s.remove_container(f"deluge-{active}-{attempt}-{role}")
             s.remove_container(f"deluge-{active}-preflight")
-            s.shutil.rmtree(runs / active / "credentials", ignore_errors=True)
+            s.remove_credentials(runs / active / "credentials")
             # A finalized child is already evidenced; never reclassify it by guessing HEAD.
             if child.get("status") not in {"integrated", "blocked", "accepted"} or "total_usage" not in child:
                 child["status"] = "interrupted"
@@ -197,7 +203,7 @@ def recover_batch(root, value):
             record["recovery_child_status"] = child["status"]
             record["recovery_child_usage"] = child.get("total_usage")
             record["budget_incomplete"] = not any(item["run_id"] == active for item in record["runs"])
-    s.shutil.rmtree(runs / value["run_id"] / "credentials", ignore_errors=True)
+    s.remove_credentials(runs / value["run_id"] / "credentials")
     record["status"] = "interrupted"
     record["recovery_head"] = s.git(root, "rev-parse", "HEAD")
     record["recovery_note"] = "No automatic resume, promotion or missing-usage inference. Explicit new budget/reconciliation required."

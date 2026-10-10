@@ -27,6 +27,16 @@ Protected policy/scripts/queue remain worker-inaccessible for modification. Sign
 - Held-out commissioning fixtures mutate IDs/base/ordinal/previous runs, remove predecessor evidence, alter check/limitation structure and attempt out-of-boundary changes.
 - Existing musical sources/tests are unchanged by this harness checkpoint. Latest previously recorded core result remains 71 tests / 5450 checks per ABI plus CoreEditPlay; this checkpoint does not claim a fresh core/device run.
 
+## First live attempt and protected-harness repair
+
+Batch `20261010T224314Z-489cc2fb` attempted T011 (`20261010T224314Z-fcb788c8`) from `8452e18663b4574e41c446b7639eee31250494fc`. Trusted documentation gates passed at candidate `54e380b9282dd242b814123312bec7181c04ce0d`, but independent source review **blocked** it. Integration did not advance and T012 was not dispatched. Observed usage: 16 requests / 321,573 tokens / reported cost $0.2336692; this is separate from any later fresh-budget commissioning attempt.
+
+The reviewer found (high) cleanup exceptions could bypass model-stage accounting and (medium) unchecked Docker removal could release the lease without established termination. These are protected operator-owned defects, not worker-doc failures. The candidate/review/logs remain retained and unaccepted.
+
+The repair records model-stage intent before execution and captures all observed stream counters in `finally`, including exceptional cleanup. Stages record whether the wrapper actually returned; incomplete/omitted activity cannot pass a vacuous completeness check. Docker removal now verifies explicit absence, distinguishes already absent containers from daemon/permission/removal uncertainty, and retains the exclusive lease on uncertainty. Credential deletion is checked too, while the lease is still owned. Failed recovery cannot announce success or release ownership. A cleanup-required batch retains its active child identity for explicit verified recovery.
+
+New injected timeout/daemon/present-container/deletion fixtures and a model-activity → failed-removal pipeline check observed accounting, no second dispatch, retained lease and failed-recovery preservation. Updated validation and independent re-review are pending; the original 85-test evidence is not acceptance of this repair.
+
 ## Limits
 
 Reported usage is not a hard billing guarantee. Unknown prices use explicit token/request fallback, and in-flight/unreported responses can exceed observable caps. No daily/global cap spans separate invocations. Crashed budget accounting may be incomplete even when an exact finalized child receipt is retained separately.
