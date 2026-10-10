@@ -17,10 +17,11 @@ import uuid
 
 from check_plan import validate_queue
 from process import PiStream, RunError, run_process
+from research import prepare_inputs
 
 ROOT = Path(__file__).resolve().parents[2]
 PROTECTED = ("AGENTS.md", ".gitattributes", ".pi/", "scripts/rethink/", "docs/rethink/tasks.json")
-PROFILES = {"T009": "commission", "T001": "baseline"}
+PROFILES = {"T009": "commission", "T001": "baseline", "T002": "research"}
 
 
 def atomic_json(path, value):
@@ -295,6 +296,8 @@ def execute(args):
             context = workspace / ".agent-context"
             context.mkdir()
             atomic_json(context / "task.json", task)
+            if task["id"] == "T002":
+                record["research_input_hash"] = prepare_inputs(root, context, getattr(args, "research_dir", None))
             repair = ""
             for attempt in range(args.repairs + 1):
                 record["attempt"] = attempt
@@ -313,6 +316,20 @@ def execute(args):
                                "Avoid broad git status/diff scans on Windows bind mounts; the supervisor owns Git checks. "
                                "Finish implementation promptly and reserve budget for the independent reviewer. "
                                "Do not claim ARM/firmware success where toolchains are unavailable.")
+                if task["id"] == "T002":
+                    prompt += (" Read .agent-context/research/manifest.json and selectively inspect its page-separated manuals "
+                               "and historical source files. These inputs are read-only, local, and not to be committed. "
+                               "Research all eight task scenarios, especially probability membership/precedence, shared outcome, "
+                               "latching history/reset, N-of-M encoding, drone release, captured cross-screen interval, "
+                               "classic head/tail/audition gestures and view-versus-playback mode. Compare community additions. "
+                               "Write docs/rethink/sequencing-research.md and sequencing-contracts.json; update behavior.md and sources.md. "
+                               "Read scripts/rethink/research.py for the required JSON schema. Cite manual version/printed+PDF pages "
+                               "and historical file/functions/lines. Do not equate the first open-source commit to exact official 4.x. "
+                               "Separate observed legacy bugs from chosen normative fork policy. Choose reversible, simple explicit "
+                               "policies for unspecified reset/release/precedence rules; do not leave core-blocking ambiguity. "
+                               "Keep changes documentation-only; do not implement the core or rewrite the harness. "
+                               "Do not copy full manual text into tracked documents. No firmware/hardware or musical-test claims. "
+                               "Reserve budget for independent review and finish once the contracts are actionable.")
                 if task["id"] == "T009":
                     prompt += (" Write docs/rethink/baseline_environment.json and a concise baseline-commission.md. "
                                "Inventory this container and run a C++23 <print> probe plus planning checks. "
@@ -368,7 +385,11 @@ def execute(args):
                 prompt = (f"Independently review task {task['id']}. Read .agent-context/task.json, diff.patch, evidence.json, gates.log, "
                           "AGENTS.md and relevant sources. Use only read-only tools; no edits. "
                           "The supervisor ran trusted gates on the stated revision. Inspect actual source/test changes. "
-                          "Do not require firmware/hardware results for the commissioning task. "
+                          "Do not require firmware/hardware results for the commissioning or source-research tasks. "
+                          "For T002 inspect the read-only research pack and independently challenge citations, probability "
+                          "precedence/history, drones, cross-screen scope, classic gestures and community/original distinctions. "
+                          "Structural research gates do NOT certify musical semantics. Judge whether explicit chosen fork "
+                          "policies unblock T003–T007 without false historical equivalence or unsupported coverage claims. "
                           "Return exactly one JSON object with task_id, decision (accept/revise/blocked), "
                           "findings (list of severity high/medium/low, path, reason), unverified (string list), summary. "
                           "Do not accept significant unresolved defects or claim evidence you did not inspect.")
@@ -453,6 +474,7 @@ def main():
     parser.add_argument("--retry-blocked", action="store_true", help="Explicitly retry the requested blocked task")
     parser.add_argument("--seed-run", help="Reuse a recorded blocked candidate's patch on current integration HEAD")
     parser.add_argument("--image", default="deluge-agent:bootstrap")
+    parser.add_argument("--research-dir", type=Path, help="T002 local official PDFs and page-separated text; copied into read-only context")
     parser.add_argument("--provider")
     parser.add_argument("--model")
     parser.add_argument("--thinking", default="medium")

@@ -33,7 +33,7 @@ def command(argv, root):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("profile", choices=["preflight", "commission", "baseline"])
+    parser.add_argument("profile", choices=["preflight", "commission", "baseline", "research"])
     parser.add_argument("--root", type=Path, required=True)
     args = parser.parse_args()
     root = args.root.resolve()
@@ -82,6 +82,22 @@ def main():
         command(["ctest", "--test-dir", "build-rethink-host", "--no-tests=error", "--output-on-failure"], root)
         if not (plan / "baseline-t001.md").is_file():
             raise ValueError("missing broader baseline result ledger")
+    elif args.profile == "research":
+        from research import digest, validate_contracts, validate_inputs
+        inputs = root / ".agent-context/research"
+        validate_inputs(inputs)
+        contracts = json.loads((plan / "sequencing-contracts.json").read_text(encoding="utf-8"))
+        validate_contracts(contracts)
+        if contracts.get("input_manifest_sha256") != digest(inputs / "manifest.json"):
+            raise ValueError("research contracts do not identify the supplied input manifest")
+        report = plan / "sequencing-research.md"
+        if not report.is_file() or report.stat().st_size < 1000:
+            raise ValueError("missing substantive sequencing research report")
+        changed = subprocess.check_output(["git", "diff", "HEAD^", "HEAD", "--name-only"], cwd=root, text=True).splitlines()
+        allowed = {f"docs/rethink/{name}" for name in ("sequencing-research.md", "sequencing-contracts.json", "behavior.md", "sources.md", "architecture.md", "README.md")}
+        if not set(changed).issubset(allowed):
+            raise ValueError("source-research task changed files outside its documentation boundary")
+        print("Research structure/provenance checked; musical interpretations require independent review.", flush=True)
     print("GATES PASSED; hardware not validated", flush=True)
     return 0
 

@@ -43,6 +43,20 @@ Stored Pi auth is read from `PI_CODING_AGENT_DIR` or `~/.pi/agent/auth.json`. On
 
 On Linux, the container UID must have access to candidate/credential bind mounts. The bootstrap image uses UID 1001. This workstation's Windows Docker mounts were tested; arbitrary Linux ownership mapping is not automatically handled. Use an appropriately owned isolated workspace/user before live use there.
 
+## Source-research invocation
+
+After committing supervisor changes, launch T002 with the existing outside-repository manual files:
+
+```sh
+python scripts/rethink/supervisor.py run --task T002 \
+  --research-dir PATH_TO_LOCAL_MANUAL_DIRECTORY \
+  --provider YOUR_PROVIDER --model YOUR_MODEL \
+  --timeout 1200 --gate-timeout 300 --max-requests 80 --max-tokens 2500000 \
+  --repairs 1 --integrate
+```
+
+Expected names are `Deluge-Guidebook-4p0.{pdf,txt}` and `Deluge-Guidebook-4p1-OLED.{pdf,txt}`. The historical snapshot is extracted from `02b83d51`, not claimed to be an exact official release. The text extraction is an explicitly limited host-supplied reading aid; gesture diagrams still require separate confirmation. Research produces actionable fork contracts, not executable musical-test coverage.
+
 ## Observe/recover
 
 ```sh
@@ -60,7 +74,8 @@ A dirty/stale integration HEAD is blocked rather than auto-rebased. No destructi
 
 ## Current limitations
 
-- Only T009 commissioning and T001 baseline have trusted profiles. Unsupported tasks are not launched.
+- T009 commissioning, T001 baseline and T002 source research have trusted profiles. Unsupported tasks are not launched.
+- T002 accepts `--research-dir` with the two known official PDFs and page-separated text files. The supervisor checks PDF identities, copies only named inputs and historical Git blobs into read-only `.agent-context/research/`, and hashes a manifest. Manuals remain untracked. The gate checks the manifest, eight scenario records, report/link structure and a documentation-only change boundary. These checks do **not** establish semantic truth; independent review must challenge the actual sources and chosen policies.
 - One task per invocation; no daily/global multi-run budget yet. Per-invocation caps cover implementation + reviewer + repairs.
 - Baseline gate requires host suite success and pinned CppSpec; QEMU/firmware/hardware claims remain separately evidenced, not automatically certified by that gate.
 - Test deletion/skip and policy checks catch mistakes, not all adversarial test weakening.
