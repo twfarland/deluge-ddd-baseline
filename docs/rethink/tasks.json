@@ -24,7 +24,7 @@
     {
       "id": "T003",
       "title": "Create portable core target and initial clip/note value model",
-      "status": "pending",
+      "status": "integrated",
       "depends_on": ["T001", "T002"],
       "deliverables": ["src/core target", "Independent host tests", "Dependency boundary check"],
       "acceptance": ["Builds without GUI/RZA1/FatFs/ModelStack/currentSong", "Checked positions/durations/velocities and IDs", "Explicit finite versus sustained-loop articulation", "Reuses existing test framework rather than adding a third"],

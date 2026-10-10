@@ -28,6 +28,14 @@ static_assert(!std::is_reference_v<decltype(std::declval<Note>().articulation())
 static_assert(!std::is_reference_v<decltype(std::declval<Note>().condition())>);
 
 namespace {
+// Borrowed views require a living lvalue owner, never a temporary Clip.
+template <typename Owner>
+constexpr bool exposesNotesView = requires(Owner&& owner) {
+    std::forward<Owner>(owner).notes();
+};
+static_assert(exposesNotesView<Clip&> && exposesNotesView<const Clip&>);
+static_assert(!exposesNotesView<Clip&&> && !exposesNotesView<const Clip&&>);
+
 // Requires-expressions verify rejection at the API boundary, not a body error.
 template <typename T>
 constexpr bool acceptsBoundaryInput =

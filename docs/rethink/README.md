@@ -1,6 +1,6 @@
 # Core-first Deluge fork
 
-Status: accepted legacy host baseline and independently reviewed sequencing contracts on branch `rethink/core-first`. A first portable authored composition slice is now implemented and worker-tested under T003; supervisor acceptance is separate. No replacement firmware exists yet. See [T003 invariants/results/limitations](core-t003.md).
+Status: accepted legacy host baseline and independently reviewed sequencing contracts on branch `rethink/core-first`. The first portable authored composition slice passed independent 64/32-bit gates and read-only review, then integrated at `2e9e8e89` under T003. No replacement firmware exists yet. See [T003 invariants/results/limitations](core-t003.md).
 
 This private fork prioritizes an elegant musical core and the original Deluge feature set before extensions. Upstream acceptance, maintaining every community feature, and keeping every intermediate firmware playable are **not** constraints. Testable behavior, honest evidence, and real hardware limits are constraints.
 
@@ -53,6 +53,6 @@ python scripts/rethink/check_plan.py
 python -m unittest discover -s scripts/rethink -p 'test_*.py'
 ```
 
-T002 research passed structural/provenance gates and independent source review at exact candidate `7aa42a72`, then integrated. Its eight contracts distinguish official intent, historical defects and chosen fork policies; conditional-sustain enlargement is explicitly rejected rather than claiming unsupported preservation. This is not executable musical coverage. T003 now supplies an independent portable core target, checked clip/note values and finite-versus-sustained articulation; its [worker evidence](core-t003.md) does not establish drone playback, firmware integration or supervisor acceptance.
+T002 research passed structural/provenance gates and independent source review at exact candidate `7aa42a72`, then integrated. Its eight contracts distinguish official intent, historical defects and chosen fork policies; conditional-sustain enlargement is explicitly rejected rather than claiming unsupported preservation. This is not executable musical coverage. T003 now supplies an independent portable core target, checked clip/note values and finite-versus-sustained articulation; its [result ledger](core-t003.md) records separate worker and supervisor evidence. Independent gates ran 21 tests / 403 checks in each ABI, followed by read-only acceptance. This does not establish drone playback or firmware integration. Next is T004: atomic note edits, reversible change sets and undo/redo.
 
 The first command checks planning consistency; the test command now also tests the bounded supervisor with fake processes and temporary Git repos. Neither validates firmware correctness. The supervisor is implemented for one task per invocation. Live commissioning T009 has passed independent review and integrated; full unattended batches remain a separate milestone. See the runbook for actual usage and limitations. Project prompts remain usable after Pi reload/trust.
