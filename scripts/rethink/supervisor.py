@@ -440,7 +440,10 @@ def execute(args):
                           "docs/rethink/scope.md, architecture.md and behavior.md. The supervisor owns gates/review/integration. "
                           "Do not modify AGENTS.md, .gitattributes, .pi/, scripts/rethink/, docs/rethink/tasks.json or .agent-context/. "
                           "Do not commit, publish, flash, install global services or ask routine questions. "
-                          "Record limitations honestly; do not claim tests passed unless executed. " + repair)
+                          "Record limitations honestly; do not claim tests passed unless executed. "
+                          "Avoid broad git status/diff/check scans in the Windows-bind workspace: these can block "
+                          "in host filesystem IO beyond tool timeouts. Supervisor owns Git/diff checks. Inspect only "
+                          "specific task files, run focused tests, finish the ledger and return promptly. " + repair)
                 if task["id"] == "T001":
                     prompt += (" The required ledger path is docs/rethink/baseline-t001.md. "
                                "Read scripts/rethink/gates.py for the exact trusted baseline profile. "
