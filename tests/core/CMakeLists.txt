@@ -43,3 +43,10 @@ target_compile_features(CoreHandoffPlay PRIVATE cxx_std_23)
 set_target_properties(CoreHandoffPlay PROPERTIES CXX_EXTENSIONS OFF)
 target_link_libraries(CoreHandoffPlay PRIVATE deluge_core)
 add_test(NAME CoreHandoffPlay COMMAND CoreHandoffPlay)
+
+# Fault replacements are linked only into this isolated host executable.
+add_executable(CoreAllocationTests allocation_test.cpp allocation_observer.cpp)
+target_compile_features(CoreAllocationTests PRIVATE cxx_std_23)
+set_target_properties(CoreAllocationTests PROPERTIES CXX_EXTENSIONS OFF)
+target_link_libraries(CoreAllocationTests PRIVATE deluge_core CppUTest)
+add_test(NAME CoreAllocationTests COMMAND CoreAllocationTests -v)
