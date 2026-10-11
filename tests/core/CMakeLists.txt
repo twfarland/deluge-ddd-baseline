@@ -14,7 +14,7 @@ set(CPPUTEST_MEM_LEAK_DETECTION_DISABLED ON CACHE BOOL "Avoid macro replacement 
 FetchContent_MakeAvailable(cpputest)
 
 add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../../src/core" core)
-add_executable(CoreTests composition_test.cpp editing_test.cpp performance_test.cpp condition_test.cpp cross_screen_test.cpp publication_test.cpp bounded_test.cpp handoff_test.cpp reposition_test.cpp resume_test.cpp codec_test.cpp)
+add_executable(CoreTests composition_test.cpp editing_test.cpp performance_test.cpp condition_test.cpp cross_screen_test.cpp publication_test.cpp bounded_test.cpp handoff_test.cpp reposition_test.cpp resume_test.cpp codec_test.cpp sample_clock_test.cpp)
 target_compile_features(CoreTests PRIVATE cxx_std_23)
 set_target_properties(CoreTests PROPERTIES CXX_EXTENSIONS OFF)
 target_link_libraries(CoreTests PRIVATE deluge_core CppUTest)
@@ -45,7 +45,7 @@ target_link_libraries(CoreHandoffPlay PRIVATE deluge_core)
 add_test(NAME CoreHandoffPlay COMMAND CoreHandoffPlay)
 
 # Fault replacements are linked only into this isolated host executable.
-add_executable(CoreAllocationTests allocation_test.cpp allocation_observer.cpp reposition_allocation_test.cpp resume_allocation_test.cpp codec_allocation_test.cpp)
+add_executable(CoreAllocationTests allocation_test.cpp allocation_observer.cpp reposition_allocation_test.cpp resume_allocation_test.cpp codec_allocation_test.cpp sample_clock_allocation_test.cpp)
 target_compile_features(CoreAllocationTests PRIVATE cxx_std_23)
 set_target_properties(CoreAllocationTests PROPERTIES CXX_EXTENSIONS OFF)
 target_link_libraries(CoreAllocationTests PRIVATE deluge_core CppUTest)
@@ -68,3 +68,9 @@ target_compile_features(CoreCodecPlay PRIVATE cxx_std_23)
 set_target_properties(CoreCodecPlay PROPERTIES CXX_EXTENSIONS OFF)
 target_link_libraries(CoreCodecPlay PRIVATE deluge_core)
 add_test(NAME CoreCodecPlay COMMAND CoreCodecPlay)
+
+add_executable(CoreSampleClockPlay sample_clock_play.cpp)
+target_compile_features(CoreSampleClockPlay PRIVATE cxx_std_23)
+set_target_properties(CoreSampleClockPlay PROPERTIES CXX_EXTENSIONS OFF)
+target_link_libraries(CoreSampleClockPlay PRIVATE deluge_core)
+add_test(NAME CoreSampleClockPlay COMMAND CoreSampleClockPlay)
