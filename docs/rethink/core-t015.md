@@ -1,6 +1,6 @@
 # T015 — prepared bounded playback and checked shell adoption
 
-Status: **worker implementation and host tests complete; supervisor gates/review/integration pending**. Base revision `8a4c686e0b3a602c94dc093bcfae8ac08e0c17fc` plus uncommitted T015 changes. No commit, publish or flash performed. Only `src/core/`, `tests/core/`, `docs/rethink/` changed. All 105 prior tests, three prior demo sources, P015/P016/P017 contracts, queue, scripts and protected files remain unchanged.
+Status: **independently accepted and integrated** at exact candidate `a9efa3b5b7c4f43de452764b33bc2f3052ca5a2e`, task run `20261011T014926Z-dc331f85`, bounded batch `20261011T014926Z-d5b0c8da`. Trusted fresh GCC14 Debug 64/32-bit gates each passed **119 tests / 6895 checks and all FOUR demos (5/5 CTest entries)**; separate read-only review accepted without findings. Worker evidence below remains separate: base `8a4c686e0b3a602c94dc093bcfae8ac08e0c17fc` plus then-uncommitted T015 changes. The worker did not commit, publish or flash; the supervisor created and fast-forwarded the exact validated candidate. Only `src/core/`, `tests/core/`, `docs/rethink/` changed. All 105 prior tests, three prior demo sources, P015/P016/P017 contracts, queue, scripts and protected files remain unchanged.
 
 Read the complete readonly `.agent-context/handoff-policy.md` P017, task context, AGENTS.md, README/scope/architecture/behavior, relevant task acceptance, current performance implementation and bounded fixtures/tests, and P015/P016 contracts selectively. This is **reversible host fork policy**, not newly asserted official source provenance. Original probability/drone intent remains the existing manual-linked CORE-007/008 and CORE-004 (official guidebooks PDF 70 / printed 64 and PDF 54 / printed 48). Preparation/adoption is CORE-017 under P017, not an official live-device transaction claim.
 
@@ -86,6 +86,16 @@ Final rebuild/CTest **exit 0 each**, identical counts and all five entries in ea
 ### Development failures, not hidden passes
 
 Initial `/tmp/t015-core-64` configuration exited 0, first build exited 1 on mixed const/nonconst pointer `std::array` deduction in the new lifetime test; changed to explicit const-pointer array. Retry build exited 0; CTest exited 8 because demo wrongly assumed fresh plus cold latched percentage shared one draw. A fresh/fresh alternative then also failed demo refusal (both ABIs, CTest exit 8): two fresh 50% members correctly form an exclusive group, so output was smaller than assumed. CoreTests at that stage passed 119/6895 and the prior demos passed; these runs were **not** all-target passes. Corrected demo to fresh finite plus Always drone without changing any scheduler/condition policy or weakening final assertions. The fresh final runs above then passed. An ancillary `file` inspection was unavailable (command not found); ELF ABI verification used `readelf` instead.
+
+## Trusted execution, independent review and integration
+
+The supervisor independently ran mounted `/trusted/gates.py core-handoff --root /workspace` at exact candidate `a9efa3b5b7c4f43de452764b33bc2f3052ca5a2e`, exit 0. Boundary/include/actual compile-source checks, immutable CppUTest pin, fresh 64/32-bit C++23 probes and all five actual CTest registrations passed. Each fresh ABI configure/build/verbose CTest exited 0: **119 tests / 6895 checks**, 0 ignored/filtered, and CoreEditPlay/CoreLiveEditPlay/CoreBoundedPlay/CoreHandoffPlay, **5/5 entries**. Logs: `.agent-runs/20261011T014926Z-dc331f85/attempt-0/gates/{stdout,stderr}.log`.
+
+Read-only review inspected protected P017, task/diff/evidence/gates, actual implementation/tests and relevant ownership/scheduling sources. It accepted without findings, including copy-only rvalue coherence, complete staleness/ABA guards, private bounded delegation, and actual allocation-before-offer/nonthrowing-adoption protocol in the particular demo sink. It did not execute tests; allocation-exception atomicity was assessed structurally, not fault-injected. Receipt: the same run's `attempt-0/review.json`.
+
+The parent checked clean exact HEAD and original base, then fast-forwarded `rethink/core-first`; no rebase/merge or inferred acceptance. The one-task batch stopped at its task limit after **1201.031 seconds**, no active child, complete observed usage: **34 requests / 1,164,483 tokens / reported cost $0.499526**. No supervisor repair was needed; the worker development failures above remain explicit. Reported pricing is not a hard billing guarantee. Normal container absence/scoped credential deletion and released JSON lease are separately verified; crash/overnight/device durability is not implied.
+
+Protected-profile preparation passed **94 Python tests on Windows/Linux**, including held-out omission rejection for every required CTest target. Planning: 15 tasks / 17 scenario specifications, not executable coverage. No legacy/firmware/device run is inferred from this host milestone.
 
 ## Limits
 

@@ -132,7 +132,7 @@
     {
       "id": "T015",
       "title": "Prepare bounded playback and validate shell adoption without mutation",
-      "status": "pending",
+      "status": "integrated",
       "depends_on": ["T013", "T014", "T010"],
       "deliverables": ["Immutable owned prepared playback", "Complete snapshot runtime adoption guards", "Preparation error lifetime staleness ABA and equivalence tests", "CoreHandoffPlay executable and CTest entry", "core-t015.md"],
       "acceptance": ["Protected P017 followed without weakening", "Preparation and adoption leave current untouched", "Actual bounded engine reused and errors consumption preserved", "Private coherent copy-only plan with owned outputs", "Complete authored runtime guards reject stale proposals", "Atomic shell refusal retry and nonthrowing adoption demonstrated", "105 prior tests and three demos unchanged", "CoreTests and all four demos pass in both ABIs", "No generic sink concurrent exactly-once RT or hardware claims"],
