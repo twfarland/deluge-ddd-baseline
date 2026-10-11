@@ -150,7 +150,7 @@
     {
       "id": "T017",
       "title": "Reposition head-only forward playback with separate musical and physical clocks",
-      "status": "pending",
+      "status": "integrated",
       "depends_on": ["T015", "T016", "T010"],
       "deliverables": ["Checked musical position and default-zero runtime anchor", "Functional owned reposition and releases", "Mapped scheduling iteration horizons and publication", "New focused tests and isolated reposition allocation sweep", "CoreRepositionPlay executable and core-t017.md"],
       "acceptance": ["Protected P019 followed without weakening", "119 original tests two allocation tests and four demo sources unchanged", "Physical zero supports nonzero musical phase and cycle without negative origin", "Old ownership released once and new activation history reset without draws or chasing", "Checked window head and finite-release horizons reject atomically", "Publication and prepared guards preserve complete musical anchor", "Bounded unbounded partition and retry equivalence after reposition", "Actual atomic shell refusal retry and nonthrowing adoption demo", "19 observed-ordinal allocation fixtures validated", "Seven targets pass fresh 64/32-bit and native sanitizers", "Source distinctions and head-only RT device limits recorded"],
