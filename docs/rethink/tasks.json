@@ -155,6 +155,15 @@
       "deliverables": ["Checked musical position and default-zero runtime anchor", "Functional owned reposition and releases", "Mapped scheduling iteration horizons and publication", "New focused tests and isolated reposition allocation sweep", "CoreRepositionPlay executable and core-t017.md"],
       "acceptance": ["Protected P019 followed without weakening", "119 original tests two allocation tests and four demo sources unchanged", "Physical zero supports nonzero musical phase and cycle without negative origin", "Old ownership released once and new activation history reset without draws or chasing", "Checked window head and finite-release horizons reject atomically", "Publication and prepared guards preserve complete musical anchor", "Bounded unbounded partition and retry equivalence after reposition", "Actual atomic shell refusal retry and nonthrowing adoption demo", "19 observed-ordinal allocation fixtures validated", "Seven targets pass fresh 64/32-bit and native sanitizers", "Source distinctions and head-only RT device limits recorded"],
       "scenarios": ["CORE-004", "CORE-008", "CORE-009", "CORE-015", "CORE-016", "CORE-017", "CORE-018", "CORE-019"]
+    },
+    {
+      "id": "T018",
+      "title": "Resume bounded Always tails and drones with unique musical occurrence identity",
+      "status": "pending",
+      "depends_on": ["T017"],
+      "deliverables": ["Functional bounded resume API and limits", "Optional resumed occurrence identity", "New focused and isolated fault tests", "CoreResumePlay and core-t018.md"],
+      "acceptance": ["Protected P020 followed", "All existing test demo and observer sources unchanged", "Eligible overlapping finite and sustained Always occurrences resume without past-loop traversal", "Conditional candidates explicitly reject without invented history or tickets", "Event sounding occurrence caps incremental and errors atomic", "Complete old Offs precede unique resumed Ons with checked remaining deadlines", "Future schedule publication adoption and release pairing preserve occurrence metadata", "Real atomic sink refusal retry and nonthrowing ownership demo", "Eight targets pass two ABIs and native sanitizers", "20 actual ordinal reports including resume", "No full historical conditional media chase RT or hardware claims"],
+      "scenarios": ["CORE-004", "CORE-015", "CORE-016", "CORE-017", "CORE-018", "CORE-019", "CORE-020"]
     }
   ]
 }

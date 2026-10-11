@@ -71,6 +71,15 @@ class CoreGateTests(unittest.TestCase):
                 validate_registration({"tests": [{"name": n} for n in names if n != missing]},
                                       demo=True, extra_tests=names)
 
+    def test_resumption_profile_requires_all_eight_registrations(self):
+        from allocation_gate import TARGETS
+        names = (*TARGETS, "CoreRepositionPlay", "CoreResumePlay")
+        validate_registration({"tests": [{"name": n} for n in names]}, demo=True, extra_tests=names)
+        for missing in names:
+            with self.subTest(missing=missing), self.assertRaises(ValueError):
+                validate_registration({"tests": [{"name": n} for n in names if n != missing]},
+                                      demo=True, extra_tests=names)
+
     def test_malformed_empty_or_duplicate_registration_rejected(self):
         for tests in (None, [], [{"name": 1}], [{"name": "CoreTests"}] * 2):
             with self.subTest(tests=tests), self.assertRaises(ValueError):

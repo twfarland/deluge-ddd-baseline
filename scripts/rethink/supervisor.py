@@ -22,8 +22,8 @@ from process import PiStream, RunError, run_process
 from research import prepare_inputs
 
 ROOT = Path(__file__).resolve().parents[2]
-PROTECTED = ("AGENTS.md", ".gitattributes", ".pi/", "scripts/rethink/", "docs/rethink/tasks.json", "docs/rethink/publication-contract.md", "docs/rethink/scheduling-limits-contract.md", "docs/rethink/handoff-contract.md", "docs/rethink/allocation-validation-contract.md", "docs/rethink/reposition-contract.md")
-PROFILES = {"T009": "commission", "T001": "baseline", "T002": "research", "T003": "core-model", "T004": "core-edit", "T005": "core-play", "T006": "core-conditions", "T007": "core-cross-screen", "T011": "batch-commission", "T012": "batch-commission", "T013": "core-publication", "T014": "core-bounded-play", "T015": "core-handoff", "T016": "core-faults", "T017": "core-reposition"}
+PROTECTED = ("AGENTS.md", ".gitattributes", ".pi/", "scripts/rethink/", "docs/rethink/tasks.json", "docs/rethink/publication-contract.md", "docs/rethink/scheduling-limits-contract.md", "docs/rethink/handoff-contract.md", "docs/rethink/allocation-validation-contract.md", "docs/rethink/reposition-contract.md", "docs/rethink/resumption-contract.md")
+PROFILES = {"T009": "commission", "T001": "baseline", "T002": "research", "T003": "core-model", "T004": "core-edit", "T005": "core-play", "T006": "core-conditions", "T007": "core-cross-screen", "T011": "batch-commission", "T012": "batch-commission", "T013": "core-publication", "T014": "core-bounded-play", "T015": "core-handoff", "T016": "core-faults", "T017": "core-reposition", "T018": "core-resumption"}
 HOST_DEADLINE = ContextVar("host_deadline", default=None)
 ACTIVE_LEASE = ContextVar("active_lease", default=None)
 
@@ -424,6 +424,10 @@ def execute(args):
                 policy = root / "docs/rethink/reposition-contract.md"
                 shutil.copyfile(policy, context / "reposition-policy.md")
                 record["reposition_policy_sha256"] = hashlib.sha256(policy.read_bytes()).hexdigest()
+            if task["id"] == "T018":
+                policy = root / "docs/rethink/resumption-contract.md"
+                shutil.copyfile(policy, context / "resumption-policy.md")
+                record["resumption_policy_sha256"] = hashlib.sha256(policy.read_bytes()).hexdigest()
             if batch_id:
                 atomic_json(context / "batch.json", {**args._batch_context, "base": base})
             if task["id"] == "T002":
@@ -458,6 +462,19 @@ def execute(args):
                                "For T012 inspect the prior commissioning ledger now in this clone and reconcile it with "
                                "previous_runs and the new base; do not invent runtime visibility. Do not run live nested "
                                "supervisors or modify harness/policy/core. Finish promptly for independent review.")
+                if task["id"] == "T018":
+                    prompt += (" Read COMPLETE readonly .agent-context/resumption-policy.md P020. Add bounded "
+                               "functional Always late-note resumption, preserving P019 head-only API. Enumerate "
+                               "eligible overlapping past heads directly with finite occurrence/event/sounding limits; "
+                               "no unbounded generation/postfilter or conditional history invention. Append optional "
+                               "checked musical occurrence identity default null for all ordinary events, exact resumed "
+                               "Off pairing/order. New tests/demo/fault source only; all old test/demo/observer sources "
+                               "unchanged. Add CoreResumePlay with actual atomic refusal/retry of old-Off/resumed-On "
+                               "batch and prepared future scheduling. Existing eight-target ordinary/native sanitizer "
+                               "trusted gates require 20 operation reports including resume. Only src/core/, tests/core/, "
+                               "docs/rethink/ outputs; no protected contract/harness/queue changes. Record actual "
+                               "commands/counts/failures/limits in core-t018.md. No conditional chase or device/RT parity. "
+                               "Finish promptly for separate review; use legal checked fixture values.")
                 if task["id"] == "T017":
                     prompt += (" Read complete readonly .agent-context/reposition-policy.md P019 and relevant "
                                "P015/P016/P017/P018 invariants. Implement functional head-only reposition with a "
@@ -788,6 +805,14 @@ def execute(args):
                           "property edits, stale plan/precondition handling, whole-plan failure and one undo/redo group. "
                           "Challenge sustain/articulation ambiguity and retention of prior tests. Persistence, physical "
                           "UI, independent row loops and publication may remain explicitly deferred. "
+                          "For T018 read complete .agent-context/resumption-policy.md P020: challenge eligible "
+                          "past-head arithmetic and huge-position/overlap bounded enumeration, zero/exact caps/"
+                          "precedence, conditional rejection, unique optional occurrence identities/default old "
+                          "traces, old-Off-before-resumed-On order, physical/logical remaining deadline checks, "
+                          "complete unchanged inputs/history/reset, publication/adoption/scheduling/stop pairing, "
+                          "actual atomic refusal/retry demo and complete metadata trace/state. All old sources "
+                          "unchanged; eight normal/sanitized binaries and 20 actual fault reports. Reject historical "
+                          "conditional/sample/full seek parity or RT/device claims. "
                           "For T017 read complete .agent-context/reposition-policy.md P019; challenge dual-clock "
                           "types/default anchors, release/new activation/reset semantics and head-only/source limits. "
                           "Check mapped iteration, checked end/head/finite-release horizons, error precedence and "

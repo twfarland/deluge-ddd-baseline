@@ -36,6 +36,16 @@ class AllocationGateTests(unittest.TestCase):
             with self.subTest(omitted=omitted), self.assertRaises(ValueError):
                 validate_fault_reports(self.reports(omit=omitted) + '\n' + extra, ("reposition",))
 
+    def test_resumption_profile_requires_both_extra_operations(self):
+        def extra(name):
+            return 'ALLOCATION_SWEEP ' + json.dumps({"operation": name, "allocations": 2, "failures": 2,
+                                                    "unchanged": True, "balanced": True, "sentinel": True})
+        validate_fault_reports(self.reports() + '\n' + extra('reposition') + '\n' + extra('resume'), ('reposition', 'resume'))
+        for missing in ('reposition', 'resume'):
+            with self.subTest(missing=missing), self.assertRaises(ValueError):
+                validate_fault_reports(self.reports() + '\n' + extra('resume' if missing == 'reposition' else 'reposition'),
+                                       ('reposition', 'resume'))
+
     def test_duplicate_report_rejected(self):
         text = self.reports()
         with self.assertRaises(ValueError):
