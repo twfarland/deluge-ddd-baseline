@@ -14,7 +14,7 @@ set(CPPUTEST_MEM_LEAK_DETECTION_DISABLED ON CACHE BOOL "Avoid macro replacement 
 FetchContent_MakeAvailable(cpputest)
 
 add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../../src/core" core)
-add_executable(CoreTests composition_test.cpp editing_test.cpp performance_test.cpp condition_test.cpp cross_screen_test.cpp publication_test.cpp)
+add_executable(CoreTests composition_test.cpp editing_test.cpp performance_test.cpp condition_test.cpp cross_screen_test.cpp publication_test.cpp bounded_test.cpp)
 target_compile_features(CoreTests PRIVATE cxx_std_23)
 set_target_properties(CoreTests PROPERTIES CXX_EXTENSIONS OFF)
 target_link_libraries(CoreTests PRIVATE deluge_core CppUTest)
@@ -31,3 +31,9 @@ target_compile_features(CoreLiveEditPlay PRIVATE cxx_std_23)
 set_target_properties(CoreLiveEditPlay PROPERTIES CXX_EXTENSIONS OFF)
 target_link_libraries(CoreLiveEditPlay PRIVATE deluge_core)
 add_test(NAME CoreLiveEditPlay COMMAND CoreLiveEditPlay)
+
+add_executable(CoreBoundedPlay bounded_play.cpp)
+target_compile_features(CoreBoundedPlay PRIVATE cxx_std_23)
+set_target_properties(CoreBoundedPlay PROPERTIES CXX_EXTENSIONS OFF)
+target_link_libraries(CoreBoundedPlay PRIVATE deluge_core)
+add_test(NAME CoreBoundedPlay COMMAND CoreBoundedPlay)

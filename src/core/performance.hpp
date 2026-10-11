@@ -10,7 +10,8 @@ struct ActivationIdTag;
 using AbsoluteTick = CheckedValue<AbsoluteTickTag, std::uint64_t, 0, UINT64_MAX>;
 using ActivationId = CheckedValue<ActivationIdTag, std::uint64_t, 1, UINT64_MAX>;
 enum class PlaybackError { TimeOverflow, InvalidWindow, Stopped, ActivationNotIncreasing,
-    InsufficientTickets, InvalidTicket, InvalidConditionBatch };
+    InsufficientTickets, InvalidTicket, InvalidConditionBatch,
+    EventLimit, SoundingLimit, DueTickLimit };
 struct HistoryOutcome final {
     bool passed;
     AbsoluteTick tick;
@@ -55,6 +56,13 @@ struct SoundingEvent final {
     bool operator==(const SoundingEvent&) const = default;
 };
 struct ScheduledBatch final { std::vector<TimedEvent> events; std::size_t ticketsConsumed; };
+// Finite per-call bounds. size_t counts match container sizes without narrowing;
+// zero is a real bound. These do not bound copying, allocation or total CPU cost.
+struct SchedulingLimits final {
+    std::size_t events;
+    std::size_t sounding;
+    std::size_t dueTicks;
+};
 // Owned inspection value: no borrowed spans or references into the player.
 struct PlaybackState final {
     ActivationId activation;
@@ -78,11 +86,17 @@ public:
     static std::expected<ClipPlayer, PlaybackError> activate(const Clip&, ActivationId, AbsoluteTick origin);
     // Success commits runtime state and returns an owned batch. Failure (including
     // allocation exceptions) leaves runtime unchanged. No external output is called.
+    // Both schedule overloads are explicitly unbounded host conveniences.
     // Convenience with no tickets: fails explicitly if a random draw is needed.
     std::expected<std::vector<TimedEvent>, PlaybackError> schedule(AbsoluteTick begin, AbsoluteTick end);
     // Caller advances script offset by ticketsConsumed only on success.
     std::expected<ScheduledBatch, PlaybackError> schedule(AbsoluteTick begin, AbsoluteTick end,
                                                          std::span<const int> tickets);
+    // Explicitly finite scheduling only; stop/restart/publication are not bounded.
+    // Errors expose no batch/consumption and preserve all runtime state. Tickets
+    // remain caller-owned. No implicit truncation or external sink transaction.
+    std::expected<ScheduledBatch, PlaybackError> scheduleBounded(
+        AbsoluteTick begin, AbsoluteTick end, std::span<const int> tickets, SchedulingLimits);
     // Commands occur at cursor only. Repeated stop there succeeds with an empty batch.
     std::expected<std::vector<TimedEvent>, PlaybackError> stop(AbsoluteTick at);
     // Clip deactivation uses exactly the same ownership/release policy as stop.
@@ -96,6 +110,9 @@ private:
     friend std::expected<PublishedClip, PublicationError> publishClip(
         const ClipPlayer&, const Clip&, const Clip&, AbsoluteTick);
     ClipPlayer(const Clip& clip, PlaybackState state) : clip_(clip), state_(std::move(state)) {}
+    std::expected<ScheduledBatch, PlaybackError> scheduleImpl(
+        AbsoluteTick begin, AbsoluteTick end, std::span<const int> tickets,
+        std::optional<SchedulingLimits>);
     Clip clip_; // private independent immutable authored snapshot
     PlaybackState state_;
 };

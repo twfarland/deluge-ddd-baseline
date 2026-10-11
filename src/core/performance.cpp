@@ -122,13 +122,26 @@ std::expected<std::vector<TimedEvent>, PlaybackError> ClipPlayer::schedule(Absol
 }
 std::expected<ScheduledBatch, PlaybackError> ClipPlayer::schedule(AbsoluteTick begin, AbsoluteTick end,
                                                                std::span<const int> tickets) {
+    return scheduleImpl(begin, end, tickets, std::nullopt);
+}
+std::expected<ScheduledBatch, PlaybackError> ClipPlayer::scheduleBounded(
+    AbsoluteTick begin, AbsoluteTick end, std::span<const int> tickets, SchedulingLimits limits) {
+    return scheduleImpl(begin, end, tickets, limits);
+}
+std::expected<ScheduledBatch, PlaybackError> ClipPlayer::scheduleImpl(
+    AbsoluteTick begin, AbsoluteTick end, std::span<const int> tickets,
+    std::optional<SchedulingLimits> limits) {
     if (begin != state_.cursor || end.value() < begin.value())
         return std::unexpected(PlaybackError::InvalidWindow);
     if (!state_.active) return std::unexpected(PlaybackError::Stopped);
     for (int ticket : tickets)
         if (ticket < 0 || ticket >= 20) return std::unexpected(PlaybackError::InvalidTicket);
+    // Validate existing ownership before any staging, even for an empty window.
+    if (limits && state_.sounding.size() > limits->sounding)
+        return std::unexpected(PlaybackError::SoundingLimit);
     if (begin == end) return ScheduledBatch{{}, 0};
     std::size_t consumed = 0;
+    std::size_t dueTicks = 0;
     auto next = state_;
     std::vector<TimedEvent> out;
     const auto notes = clip_.notes();
@@ -140,9 +153,18 @@ std::expected<ScheduledBatch, PlaybackError> ClipPlayer::schedule(AbsoluteTick b
         for (auto t : next.nextOnsets) consider(t);
         for (const auto& s : next.sounding) consider(s.release);
         if (!due) break;
+        // Count distinct absolute due ticks, including silent/release-only groups.
+        // Check before processing; increment only bounded counters, never wrap.
+        if (limits) {
+            if (dueTicks == limits->dueTicks) return std::unexpected(PlaybackError::DueTickLimit);
+            ++dueTicks;
+        }
         // Sounding is sorted; all offs precede all ons at the same tick.
-        for (const auto& s : next.sounding)
-            if (s.release == due) out.push_back(event(*due, EventKind::Off, s));
+        for (const auto& s : next.sounding) if (s.release == due) {
+            if (limits && out.size() == limits->events)
+                return std::unexpected(PlaybackError::EventLimit);
+            out.push_back(event(*due, EventKind::Off, s));
+        }
         std::erase_if(next.sounding, [&](const auto& s) { return s.release == due; });
         std::vector<std::size_t> onsets;
         for (std::size_t i = 0; i < notes.size(); ++i)
@@ -172,6 +194,12 @@ std::expected<ScheduledBatch, PlaybackError> ClipPlayer::schedule(AbsoluteTick b
                 next.nextOnsets[i] = add(*due, clip_.loopLength().value());
             } else next.nextOnsets[i] = std::nullopt;
             SoundingEvent s{{next.activation, n.id(), *due}, n.pitch(), n.velocity(), release};
+            // Releases above have already freed retained ownership slots.
+            // Event exhaustion precedes sounding exhaustion for this accepted On.
+            if (limits && out.size() == limits->events)
+                return std::unexpected(PlaybackError::EventLimit);
+            if (limits && next.sounding.size() == limits->sounding)
+                return std::unexpected(PlaybackError::SoundingLimit);
             out.push_back(event(*due, EventKind::On, s));
             next.sounding.push_back(s);
         }
