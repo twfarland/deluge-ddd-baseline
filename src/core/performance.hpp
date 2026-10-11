@@ -40,6 +40,9 @@ struct EventIdentity final {
     ActivationId activation;
     NoteId note;
     AbsoluteTick onset;
+    // Only resumed voices carry their actual past musical head. Physical onset
+    // remains the resume tick; all ordinary scheduled identities retain null.
+    std::optional<MusicalPosition> musicalOccurrence = std::nullopt;
     bool operator==(const EventIdentity&) const = default;
 };
 struct TimedEvent final {
@@ -81,8 +84,22 @@ struct PlaybackState final {
 enum class PublicationError { InvalidCursor, WrongClip, StaleClip, Stopped, LoopResize, TimeOverflow };
 struct PublishedClip;
 struct RepositionedClip;
+struct ResumedClip;
+// Finite per-resume bounds; zero is valid. events includes all old Offs plus
+// resumed Ons; sounding bounds replacement voices; occurrences bounds processed
+// eligible past heads (including unsupported conditional candidates). These do
+// not bound authored snapshot copying/sorting, allocations or total CPU cost.
+struct ResumeLimits final { std::size_t events; std::size_t sounding; std::size_t occurrences; };
+enum class ResumeError { InvalidCursor, ActivationNotIncreasing, EventLimit, TimeOverflow,
+    OccurrenceLimit, UnsupportedCondition, SoundingLimit };
 enum class RepositionError { InvalidCursor, ActivationNotIncreasing, TimeOverflow };
 class ClipPlayer;
+// Functional cursor-boundary Always-tail resumption with fresh activation/history.
+// Strict past-head / unended-tail boundaries; natural heads at destination remain
+// the scheduler's responsibility. Conditional past candidates reject, not skip.
+// Errors/allocations expose no partial proposal and never mutate caller inputs.
+std::expected<ResumedClip, ResumeError> resumeClip(
+    const ClipPlayer&, AbsoluteTick at, MusicalPosition destination, ActivationId newActivation, ResumeLimits);
 std::expected<RepositionedClip, RepositionError> repositionClip(
     const ClipPlayer&, AbsoluteTick at, MusicalPosition destination, ActivationId newActivation);
 std::expected<PublishedClip, PublicationError> publishClip(
@@ -118,6 +135,8 @@ private:
         const ClipPlayer&, const Clip&, const Clip&, AbsoluteTick);
     friend std::expected<RepositionedClip, RepositionError> repositionClip(
         const ClipPlayer&, AbsoluteTick, MusicalPosition, ActivationId);
+    friend std::expected<ResumedClip, ResumeError> resumeClip(
+        const ClipPlayer&, AbsoluteTick, MusicalPosition, ActivationId, ResumeLimits);
     ClipPlayer(const Clip& clip, PlaybackState state) : clip_(clip), state_(std::move(state)) {}
     std::expected<ScheduledBatch, PlaybackError> scheduleImpl(
         AbsoluteTick begin, AbsoluteTick end, std::span<const int> tickets,
@@ -131,4 +150,7 @@ struct PublishedClip final { ClipPlayer player; std::vector<TimedEvent> releases
 // Owned head-only proposal; shell accepts releases before retiring old ownership.
 // No chase, tickets, immediate On, sink transaction or RT guarantee.
 struct RepositionedClip final { ClipPlayer player; std::vector<TimedEvent> releases; };
+// Allocating forward Always-tail proposal. Old Offs precede resumed Ons;
+// no historical condition decisions, tickets, sink callbacks or RT guarantee.
+struct ResumedClip final { ClipPlayer player; std::vector<TimedEvent> events; };
 } // namespace deluge::core

@@ -25,7 +25,9 @@ std::optional<AbsoluteTick> nextHead(const PlaybackState& state, AbsoluteTick du
 }
 bool identityLess(const EventIdentity& a, const EventIdentity& b) {
     if (a.note != b.note) return a.note.value() < b.note.value();
-    return a.onset.value() < b.onset.value();
+    if (a.onset != b.onset) return a.onset.value() < b.onset.value();
+    if (!a.musicalOccurrence) return b.musicalOccurrence.has_value();
+    return b.musicalOccurrence && a.musicalOccurrence->value() < b.musicalOccurrence->value();
 }
 TimedEvent event(AbsoluteTick tick, EventKind kind, const SoundingEvent& s) {
     return {tick, kind, s.identity, s.pitch, s.velocity};
@@ -261,6 +263,72 @@ std::expected<RepositionedClip, RepositionError> repositionClip(
     }
     auto out = releases(current.state_, at);
     return RepositionedClip{ClipPlayer(current.clip_, std::move(next)), std::move(out)};
+}
+std::expected<ResumedClip, ResumeError> resumeClip(
+    const ClipPlayer& current, AbsoluteTick at, MusicalPosition destination, ActivationId id, ResumeLimits limits) {
+    if (at != current.state_.cursor) return std::unexpected(ResumeError::InvalidCursor);
+    if (id.value() <= current.state_.activation.value())
+        return std::unexpected(ResumeError::ActivationNotIncreasing);
+    // Precheck before reposition's unbounded release helper.
+    if (current.state_.sounding.size() > limits.events) return std::unexpected(ResumeError::EventLimit);
+    auto mapped = repositionClip(current, at, destination, id);
+    if (!mapped) return std::unexpected(ResumeError::TimeOverflow);
+    auto& next = mapped->player.state_;
+    auto out = std::move(mapped->releases);
+    const auto notes = current.clip_.notes();
+    std::vector<std::size_t> order;
+    for (std::size_t i = 0; i < notes.size(); ++i) order.push_back(i);
+    std::sort(order.begin(), order.end(), [&](auto a, auto b) {
+        if (notes[a].pitch() != notes[b].pitch()) return notes[a].pitch().value() < notes[b].pitch().value();
+        return notes[a].id().value() < notes[b].id().value();
+    });
+    std::size_t processed = 0;
+    const auto d = destination.value();
+    const auto length = current.clip_.loopLength().value();
+    for (auto i : order) {
+        const auto& n = notes[i];
+        const auto onset = n.onset().value();
+        if (d <= onset) continue;
+        const auto articulation = n.articulation();
+        const auto* gate = std::get_if<FiniteGate>(&articulation);
+        // Direct inclusive k range: onset+kL lies in [max(0,D-duration+1),D-1].
+        // No traversal of elapsed loops, no negative heads, no candidate materialization.
+        std::uint64_t first = 0, last = 0;
+        if (gate) {
+            const auto duration = gate->duration.value();
+            const auto lower = d >= duration ? d - duration + 1 : 0;
+            if (lower > onset) {
+                const auto distance = lower - onset;
+                first = distance / length + (distance % length != 0);
+            }
+            last = (d - 1 - onset) / length;
+            if (first > last) continue;
+        }
+        for (auto k = first;;) {
+            if (processed == limits.occurrences) return std::unexpected(ResumeError::OccurrenceLimit);
+            ++processed;
+            if (!std::holds_alternative<Always>(n.condition()))
+                return std::unexpected(ResumeError::UnsupportedCondition);
+            // k is range-checked above: this multiplication and addition fit below D.
+            const auto h = gate ? onset + k * length : 0;
+            std::optional<AbsoluteTick> release;
+            if (gate) {
+                const auto remaining = gate->duration.value() - (d - h);
+                if (remaining > UINT64_MAX - at.value() || remaining > UINT64_MAX - d)
+                    return std::unexpected(ResumeError::TimeOverflow);
+                release = *AbsoluteTick::create(at.value() + remaining);
+            }
+            if (out.size() == limits.events) return std::unexpected(ResumeError::EventLimit);
+            if (next.sounding.size() == limits.sounding) return std::unexpected(ResumeError::SoundingLimit);
+            SoundingEvent s{{id, n.id(), at, *MusicalPosition::create(h)}, n.pitch(), n.velocity(), release};
+            out.push_back(event(at, EventKind::On, s));
+            next.sounding.push_back(s);
+            if (!gate) next.nextOnsets[i].reset();
+            if (k == last) break;
+            ++k;
+        }
+    }
+    return ResumedClip{std::move(mapped->player), std::move(out)};
 }
 std::expected<PublishedClip, PublicationError> publishClip(
     const ClipPlayer& player, const Clip& before, const Clip& after, AbsoluteTick at) {
