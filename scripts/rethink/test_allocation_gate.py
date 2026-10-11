@@ -26,6 +26,16 @@ class AllocationGateTests(unittest.TestCase):
             with self.subTest(patch=patch), self.assertRaises(ValueError):
                 validate_fault_reports(self.reports(**patch))
 
+    def test_extra_operation_is_required_without_weakening_old_matrix(self):
+        with self.assertRaises(ValueError):
+            validate_fault_reports(self.reports(), extra_operations=("reposition",))
+        extra = 'ALLOCATION_SWEEP ' + json.dumps({"operation": "reposition", "allocations": 2, "failures": 2,
+                                                 "unchanged": True, "balanced": True, "sentinel": True})
+        self.assertEqual(len(validate_fault_reports(self.reports() + '\n' + extra, ("reposition",))), 19)
+        for omitted in OPERATIONS:
+            with self.subTest(omitted=omitted), self.assertRaises(ValueError):
+                validate_fault_reports(self.reports(omit=omitted) + '\n' + extra, ("reposition",))
+
     def test_duplicate_report_rejected(self):
         text = self.reports()
         with self.assertRaises(ValueError):

@@ -22,8 +22,8 @@ from process import PiStream, RunError, run_process
 from research import prepare_inputs
 
 ROOT = Path(__file__).resolve().parents[2]
-PROTECTED = ("AGENTS.md", ".gitattributes", ".pi/", "scripts/rethink/", "docs/rethink/tasks.json", "docs/rethink/publication-contract.md", "docs/rethink/scheduling-limits-contract.md", "docs/rethink/handoff-contract.md", "docs/rethink/allocation-validation-contract.md")
-PROFILES = {"T009": "commission", "T001": "baseline", "T002": "research", "T003": "core-model", "T004": "core-edit", "T005": "core-play", "T006": "core-conditions", "T007": "core-cross-screen", "T011": "batch-commission", "T012": "batch-commission", "T013": "core-publication", "T014": "core-bounded-play", "T015": "core-handoff", "T016": "core-faults"}
+PROTECTED = ("AGENTS.md", ".gitattributes", ".pi/", "scripts/rethink/", "docs/rethink/tasks.json", "docs/rethink/publication-contract.md", "docs/rethink/scheduling-limits-contract.md", "docs/rethink/handoff-contract.md", "docs/rethink/allocation-validation-contract.md", "docs/rethink/reposition-contract.md")
+PROFILES = {"T009": "commission", "T001": "baseline", "T002": "research", "T003": "core-model", "T004": "core-edit", "T005": "core-play", "T006": "core-conditions", "T007": "core-cross-screen", "T011": "batch-commission", "T012": "batch-commission", "T013": "core-publication", "T014": "core-bounded-play", "T015": "core-handoff", "T016": "core-faults", "T017": "core-reposition"}
 HOST_DEADLINE = ContextVar("host_deadline", default=None)
 ACTIVE_LEASE = ContextVar("active_lease", default=None)
 
@@ -420,6 +420,10 @@ def execute(args):
                 policy = root / "docs/rethink/allocation-validation-contract.md"
                 shutil.copyfile(policy, context / "allocation-policy.md")
                 record["allocation_policy_sha256"] = hashlib.sha256(policy.read_bytes()).hexdigest()
+            if task["id"] == "T017":
+                policy = root / "docs/rethink/reposition-contract.md"
+                shutil.copyfile(policy, context / "reposition-policy.md")
+                record["reposition_policy_sha256"] = hashlib.sha256(policy.read_bytes()).hexdigest()
             if batch_id:
                 atomic_json(context / "batch.json", {**args._batch_context, "base": base})
             if task["id"] == "T002":
@@ -454,6 +458,20 @@ def execute(args):
                                "For T012 inspect the prior commissioning ledger now in this clone and reconcile it with "
                                "previous_runs and the new base; do not invent runtime visibility. Do not run live nested "
                                "supervisors or modify harness/policy/core. Finish promptly for independent review.")
+                if task["id"] == "T017":
+                    prompt += (" Read complete readonly .agent-context/reposition-policy.md P019 and relevant "
+                               "P015/P016/P017/P018 invariants. Implement functional head-only reposition with a "
+                               "distinct checked unwrapped musical destination and one default-zero runtime musical "
+                               "anchor, independent of physical origin/cursor. Update actual scheduler/iteration, "
+                               "checked horizons and publication alignment; preserve all zero-anchor behavior. "
+                               "No chasing or historical full seek claim: source distinctions are in P019. Add new "
+                               "focused tests (old 119 tests/four demos/two allocation tests unchanged), actual "
+                               "CoreRepositionPlay atomic refusal/retry/ownership demo, and new isolated fault test "
+                               "source with real reposition ordinal report. Existing 18 fault cases/observer unchanged. "
+                               "All seven targets pass both ABIs and native sanitizers under trusted core-reposition. "
+                               "Only src/core/, tests/core/, docs/rethink/ outputs; no protected policies/scripts/queue "
+                               "edits. Record commands/results/failures/limits in core-t017.md. Finish promptly and "
+                               "reserve independent review budget. No UI/rows/device/RT/full chase promise.")
                 if task["id"] == "T016":
                     prompt += (" Read complete readonly .agent-context/allocation-policy.md P018 and "
                                "scripts/rethink/allocation_gate.py for the exact required 18 operation labels/report "
@@ -770,6 +788,15 @@ def execute(args):
                           "property edits, stale plan/precondition handling, whole-plan failure and one undo/redo group. "
                           "Challenge sustain/articulation ambiguity and retention of prior tests. Persistence, physical "
                           "UI, independent row loops and publication may remain explicitly deferred. "
+                          "For T017 read complete .agent-context/reposition-policy.md P019; challenge dual-clock "
+                          "types/default anchors, release/new activation/reset semantics and head-only/source limits. "
+                          "Check mapped iteration, checked end/head/finite-release horizons, error precedence and "
+                          "complete unchanged inputs; preserve P015 initial alignment and phase/history/promises. "
+                          "Check P017 guards include new anchor even same physical phase/empty plans, restart zero, "
+                          "bounded/partition/random equivalence, actual refused release offer and no-throw adoption "
+                          "in CoreRepositionPlay, complete trace/state, 19 actual fault reports and all seven normal/"
+                          "sanitized binaries. Reject old-test weakening, negative/fabricated origin, hidden counter "
+                          "wrap/chasing/full historical parity, suppression or RT/device claims. "
                           "For T016 read complete .agent-context/allocation-policy.md P018 and trusted "
                           "allocation_gate.py. Challenge actual new interception/matching deletion, every measured "
                           "ordinal (positive M and real bad_alloc), no assertions/setup/inspection while armed, "

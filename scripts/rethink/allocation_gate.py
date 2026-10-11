@@ -27,7 +27,7 @@ int main(int argc, char** argv) {
 '''
 
 
-def validate_fault_reports(text):
+def validate_fault_reports(text, extra_operations=()):
     reports = [json.loads(value) for value in re.findall(r"ALLOCATION_SWEEP (\{[^\n]+\})", text)]
     seen = set()
     for item in reports:
@@ -44,8 +44,9 @@ def validate_fault_reports(text):
             raise ValueError("allocation fixture skipped observed failure points")
         if not all(item.get(key) is True for key in ("unchanged", "balanced", "sentinel")):
             raise ValueError("missing allocation preservation/balance/success evidence")
-    if OPERATIONS - seen:
-        raise ValueError(f"missing allocation operations: {sorted(OPERATIONS - seen)}")
+    required = OPERATIONS | set(extra_operations)
+    if required - seen:
+        raise ValueError(f"missing allocation operations: {sorted(required - seen)}")
     return reports
 
 
@@ -86,10 +87,13 @@ def checked(argv, root, env=None):
     return result.stdout
 
 
-def gate(root):
+def gate(root, extra_targets=(), extra_operations=()):
+    targets = (*TARGETS, *extra_targets)
+    if len(targets) != len(set(targets)):
+        raise ValueError("duplicate trusted sanitizer targets")
     for bits in (64, 32):
         path = root / f"build-rethink-core-{bits}/Testing/Temporary/LastTest.log"
-        reports = validate_fault_reports(path.read_text(encoding="utf-8"))
+        reports = validate_fault_reports(path.read_text(encoding="utf-8"), extra_operations)
         print(f"Observed allocation sweeps validated for ordinary ABI {bits}: {len(reports)} fixtures", flush=True)
     env = {**os.environ, "ASAN_OPTIONS": "detect_leaks=1:halt_on_error=1",
            "UBSAN_OPTIONS": "halt_on_error=1:print_stacktrace=1", "LSAN_OPTIONS": "exitcode=23"}
@@ -115,13 +119,13 @@ def gate(root):
     validate_compile_sources(root, build, commands, 64)
     validate_sanitizer_flags(commands)
     registration = json.loads(checked(["ctest", "--test-dir", str(build), "--show-only=json-v1"], root))
-    validate_registration(registration, demo=True, extra_tests=TARGETS)
+    validate_registration(registration, demo=True, extra_tests=targets)
     # Direct trusted commands/environment avoid candidate CTest environment overrides.
-    for name in TARGETS:
+    for name in targets:
         dynamic = checked(["readelf", "-d", str(build / name)], root)
         if "libasan.so" not in dynamic or "libubsan.so" not in dynamic:
             raise ValueError(f"sanitizer runtimes not linked: {name}")
         output = checked([str(build / name), *(["-v"] if name in {"CoreTests", "CoreAllocationTests"} else [])], root, env)
         if name == "CoreAllocationTests":
-            validate_fault_reports(output)
+            validate_fault_reports(output, extra_operations)
     print("Native ASan/UBSan/LSan and selected allocation sweeps passed; no exhaustive coverage or device/RT proof.", flush=True)
