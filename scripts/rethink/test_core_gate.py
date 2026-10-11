@@ -89,6 +89,17 @@ class CoreGateTests(unittest.TestCase):
                 validate_registration({"tests": [{"name": n} for n in names if n != missing]},
                                       demo=True, extra_tests=names)
 
+    def test_sample_and_synthesis_profiles_require_every_target(self):
+        from allocation_gate import TARGETS
+        prior = (*TARGETS, 'CoreRepositionPlay', 'CoreResumePlay', 'CoreCodecPlay')
+        for extra in (('CoreSampleClockPlay',), ('CoreSampleClockPlay','CoreRenderPlay')):
+            names = (*prior,*extra)
+            validate_registration({'tests': [{'name': n} for n in names]}, demo=True, extra_tests=names)
+            for missing in names:
+                with self.subTest(extra=extra,missing=missing), self.assertRaises(ValueError):
+                    validate_registration({'tests': [{'name': n} for n in names if n != missing]},
+                                          demo=True, extra_tests=names)
+
     def test_malformed_empty_or_duplicate_registration_rejected(self):
         for tests in (None, [], [{"name": 1}], [{"name": "CoreTests"}] * 2):
             with self.subTest(tests=tests), self.assertRaises(ValueError):
@@ -97,6 +108,10 @@ class CoreGateTests(unittest.TestCase):
     def test_standard_and_internal_includes_pass(self):
         (self.core / "types.hpp").write_text("#include <optional>\n")
         self.source.write_text('#include "types.hpp"\n#include <variant>\n// ModelStack is excluded\n')
+        check_boundary(self.root)
+
+    def test_numeric_math_allowed_without_platform_discovery(self):
+        self.source.write_text('#include <cmath>\ndouble sine(double x) { return std::sin(x); }\n')
         check_boundary(self.root)
 
     def test_platform_global_and_ambient_discovery_rejected(self):

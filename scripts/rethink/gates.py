@@ -33,7 +33,7 @@ def command(argv, root):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("profile", choices=["preflight", "commission", "baseline", "research", "core-model", "core-edit", "core-play", "core-conditions", "core-cross-screen", "core-publication", "core-bounded-play", "core-handoff", "core-faults", "core-reposition", "core-resumption", "core-codec", "batch-commission"])
+    parser.add_argument("profile", choices=["preflight", "commission", "baseline", "research", "core-model", "core-edit", "core-play", "core-conditions", "core-cross-screen", "core-publication", "core-bounded-play", "core-handoff", "core-faults", "core-reposition", "core-resumption", "core-codec", "core-sample-clock", "core-synthesis", "batch-commission"])
     parser.add_argument("--root", type=Path, required=True)
     args = parser.parse_args()
     root = args.root.resolve()
@@ -82,6 +82,17 @@ def main():
         command(["ctest", "--test-dir", "build-rethink-host", "--no-tests=error", "--output-on-failure"], root)
         if not (plan / "baseline-t001.md").is_file():
             raise ValueError("missing broader baseline result ledger")
+    elif args.profile in {"core-sample-clock", "core-synthesis"}:
+        from core_gate import gate
+        from allocation_gate import gate as allocation_gate
+        targets = ("CoreRepositionPlay", "CoreResumePlay", "CoreCodecPlay", "CoreSampleClockPlay")
+        operations = ("reposition", "resume", "encode-clip", "decode-clip", "map-events")
+        if args.profile == "core-synthesis":
+            targets += ("CoreRenderPlay",)
+            operations += ("render-block",)
+        gate(root, "core-t021.md" if args.profile == "core-synthesis" else "core-t020.md", demo=True,
+             extra_tests=("CoreLiveEditPlay", "CoreBoundedPlay", "CoreHandoffPlay", "CoreAllocationTests", *targets))
+        allocation_gate(root, extra_targets=targets, extra_operations=operations)
     elif args.profile in {"core-model", "core-edit", "core-play", "core-conditions", "core-cross-screen", "core-publication", "core-bounded-play", "core-handoff", "core-faults", "core-reposition", "core-resumption", "core-codec"}:
         from core_gate import gate
         ledgers = {"core-model": "core-t003.md", "core-edit": "core-t004.md", "core-play": "core-t005.md", "core-conditions": "core-t006.md", "core-cross-screen": "core-t007.md", "core-publication": "core-t013.md", "core-bounded-play": "core-t014.md", "core-handoff": "core-t015.md", "core-faults": "core-t016.md", "core-reposition": "core-t017.md", "core-resumption": "core-t018.md", "core-codec": "core-t019.md"}

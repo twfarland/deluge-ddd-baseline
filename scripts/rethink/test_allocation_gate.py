@@ -57,6 +57,18 @@ class AllocationGateTests(unittest.TestCase):
             with self.subTest(missing=missing), self.assertRaises(ValueError):
                 validate_fault_reports(self.reports() + '\n' + '\n'.join(extra(n) for n in names if n != missing), names)
 
+    def test_sample_and_synthesis_matrices_require_all_old_and_new_cases(self):
+        prior = ('reposition','resume','encode-clip','decode-clip')
+        def extra(name):
+            return 'ALLOCATION_SWEEP ' + json.dumps({'operation': name,'allocations': 2,'failures': 2,
+                                                    'unchanged': True,'balanced': True,'sentinel': True})
+        for suffix in (('map-events',),('map-events','render-block')):
+            names=(*prior,*suffix)
+            self.assertEqual(len(validate_fault_reports(self.reports()+'\n'+'\n'.join(map(extra,names)), names)),18+len(names))
+            for missing in names:
+                with self.subTest(suffix=suffix,missing=missing), self.assertRaises(ValueError):
+                    validate_fault_reports(self.reports()+'\n'+'\n'.join(extra(n) for n in names if n!=missing),names)
+
     def test_duplicate_report_rejected(self):
         text = self.reports()
         with self.assertRaises(ValueError):

@@ -135,6 +135,10 @@ T018 `core-resumption` uses protected [P020](resumption-contract.md)/read-only r
 
 T019 `core-codec` requires protected [P021](codec-contract.md), copied read-only codec-policy.md/digest: canonical native Clip v1 bytes, nine actual normal/direct-sanitized targets, 22 reports including encode-clip/decode-clip. Preserve all prior test/demo/observer sources. Bounds and factory validation precede allocations; independent golden/malformed/truncation/mutation tests required. Pure native format only, not official import/physical storage durability. Select Ninja, sequential -j2 configurations and no worker broad Git scans.
 
+T019 accepted exact `833d5ba9` after read-only review caught framework assertions inside NEW armed rejection scopes; repair moved assertions after disarm without weakening sweeps. Both receipts retained, repaired fresh gates/re-review accepted. Nine ordinary/direct sanitized targets,149/99746 core, isolated6/1982,22reports/170faults each. Batch `20261011T053527Z-a27e987e`, task `20261011T053527Z-73130517`,1576.922seconds,61requests/1,678,023tokens/reported$0.7932524. Campaign observed/reconciled $1.4792152. [core-t019.md](core-t019.md) records original/unaccepted/repair/trusted evidence separately.
+
+T020/T021 profiles `core-sample-clock`/`core-synthesis` use protected P022/P023, readonly policy copies/digests via SCOPED_TASKS. Ten/eleven ordinary/direct sanitized targets and23/24 required reports preserve every prior target/case. Cmath is deliberately approved numeric-only standard support for sine DSP, not platform discovery. Strong rational clock avoids float/rounding drift; renderer explicitly allocates and checks finite sample/event/voice capacities, phase/envelope/identity semantics and golden/partition/retry evidence. One two-task serial batch may share the remaining campaign cap, exact successor parent and credential scope; no actual billing/RT/device guarantee. Operator preparation caught/fixed a prompt-edit SyntaxError before any paid dispatch; pycompile/offline gates must pass first.
+
 ## Observe/recover
 
 ```sh

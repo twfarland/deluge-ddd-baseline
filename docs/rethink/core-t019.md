@@ -2,9 +2,19 @@
 
 ## Status and scope
 
+**Independently accepted and integrated** exact candidate `833d5ba996ee23ea7cc089ec2b1a2b56dc71ae77`, run `20261011T053527Z-73130517`, batch `20261011T053527Z-a27e987e`. Trusted repaired-candidate fresh 64/32-bit gates each passed **149 tests / 99746 checks, isolated 6 / 1982, 9/9 targets**; all nine direct native sanitized binaries and 22 actual allocation reports /170failures passed. Read-only re-review accepted without findings. Worker-era status below remains historical, not current acceptance.
+
 Worker implementation and narrow review repair complete for re-review; **supervisor owns repaired-candidate gates, review and integration**. Supplied `.agent-context/evidence.json` attributes a successful prior trusted `core-codec` gate to `353e66b4a79b253e8c601212b09ecaec022baf0f`; independent review requested the allocation-scope repair recorded below. Earlier worker evidence is retained as historical evidence, not execution by this repair worker. No commit, publication, flashing or protected-file changes performed. Base reported by `git rev-parse HEAD`: `33c317cb73a2de36f570c28d224fcc81ece701c5`; results below apply to that base plus the uncommitted T019 files, not an accepted candidate revision. No broad Git status/diff scans performed (supervisor owns those checks).
 
 Normative source: complete readonly `.agent-context/codec-policy.md`, P021 (also `codec-contract.md`). CORE-021 is private native authored storage policy, **not official/community song import or historical source equivalence**. No new manual behavior inferred. Composition, performance and device ownership remain distinct.
+
+## Trusted acceptance and retained revision
+
+First candidate `353e66b4` passed gates but was NOT accepted: review caught framework CHECK assertions inside four armed failure scopes in NEW codec_allocation_test.cpp. Repair retained all sweeps, moved codec result capture alone inside scopes and all assertions after disarm. Repaired candidate was freshly gated in both ordinary ABIs and native sanitizers, then separately re-reviewed/accepted. Production codec unchanged by this repair; prior test/demo/observer sources unchanged.
+
+Full logs: `.agent-runs/20261011T053527Z-73130517/attempt-1/gates/{stdout,stderr}.log`; both `attempt-{0,1}/review.json` receipts retained. Ordinary **9/9** and all nine direct native binaries: **149 / 99746 core, 6 /1982 allocation**, no ignored/filtered tests, 22reports/170actualfaults each. Actual enabled tool controls: clean0, UAF23, signed overflow1, leak23 with specific diagnostics; compile graph/flags/pin/linked runtimes passed. Re-review did not rerun commands and saw tail evidence only; parent inspected full log/controls independently. Worker table1974checks is earlier local evidence; repaired trusted final1982supersedes it for acceptance.
+
+Exact original parent/head/policy digest, untouched prior sources, named container absence, scoped credential deletion and JSON lease release verified before checkpoint. Batch task-limit **1576.922seconds**, complete observed **61 requests /1,678,023tokens / reported $0.7932524**, includes original/repaired implementation/reviews; no fresh hidden budget. Campaign cumulative observed/reconciled reported spend **$1.4792152**. Not hard billing/supervising API coverage. Worker command/development failures below remain distinct from trusted execution; no storage/hardware durability inferred.
 
 ## Implementation and contracts
 

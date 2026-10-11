@@ -22,10 +22,12 @@ from process import PiStream, RunError, run_process
 from research import prepare_inputs
 
 ROOT = Path(__file__).resolve().parents[2]
-PROTECTED = ("AGENTS.md", ".gitattributes", ".pi/", "scripts/rethink/", "docs/rethink/tasks.json", "docs/rethink/publication-contract.md", "docs/rethink/scheduling-limits-contract.md", "docs/rethink/handoff-contract.md", "docs/rethink/allocation-validation-contract.md", "docs/rethink/reposition-contract.md", "docs/rethink/resumption-contract.md", "docs/rethink/codec-contract.md")
-PROFILES = {"T009": "commission", "T001": "baseline", "T002": "research", "T003": "core-model", "T004": "core-edit", "T005": "core-play", "T006": "core-conditions", "T007": "core-cross-screen", "T011": "batch-commission", "T012": "batch-commission", "T013": "core-publication", "T014": "core-bounded-play", "T015": "core-handoff", "T016": "core-faults", "T017": "core-reposition", "T018": "core-resumption", "T019": "core-codec"}
+PROTECTED = ("AGENTS.md", ".gitattributes", ".pi/", "scripts/rethink/", "docs/rethink/tasks.json", "docs/rethink/publication-contract.md", "docs/rethink/scheduling-limits-contract.md", "docs/rethink/handoff-contract.md", "docs/rethink/allocation-validation-contract.md", "docs/rethink/reposition-contract.md", "docs/rethink/resumption-contract.md", "docs/rethink/codec-contract.md", "docs/rethink/sample-clock-contract.md", "docs/rethink/synthesis-contract.md")
+PROFILES = {"T009": "commission", "T001": "baseline", "T002": "research", "T003": "core-model", "T004": "core-edit", "T005": "core-play", "T006": "core-conditions", "T007": "core-cross-screen", "T011": "batch-commission", "T012": "batch-commission", "T013": "core-publication", "T014": "core-bounded-play", "T015": "core-handoff", "T016": "core-faults", "T017": "core-reposition", "T018": "core-resumption", "T019": "core-codec", "T020": "core-sample-clock", "T021": "core-synthesis"}
 SCOPED_TASKS = {
     "T019": ("codec-contract.md", "codec-policy.md", "codec_policy_sha256"),
+    "T020": ("sample-clock-contract.md", "sample-clock-policy.md", "sample_clock_policy_sha256"),
+    "T021": ("synthesis-contract.md", "synthesis-policy.md", "synthesis_policy_sha256"),
 }
 HOST_DEADLINE = ContextVar("host_deadline", default=None)
 ACTIVE_LEASE = ContextVar("active_lease", default=None)
@@ -475,14 +477,16 @@ def execute(args):
                                "supervisors or modify harness/policy/core. Finish promptly for independent review.")
                 if task["id"] in SCOPED_TASKS:
                     contract, context_name, _ = SCOPED_TASKS[task["id"]]
-                    prompt += (f" Read complete readonly .agent-context/{context_name}; it is normative for this "
-                               "task. Implement only the small authored native codec, explicit finite limits and "
-                               "canonical wire/validation rules. Preserve every old source/test/demo/observer; append "
-                               "new tests, actual CoreCodecPlay and isolated encode-clip/decode-clip allocation cases. "
-                               "All nine ordinary/native-sanitized targets and 22 reports required. Use literal independent "
-                               "golden bytes and malformed/truncation/mutation corpus, no unsafe casts or official import "
-                               "claim. Only src/core/, tests/core/, docs/rethink/ outputs; no protected changes. Record "
-                               "commands/results/failures/limits in core-t019.md. Select Ninja and sequential -j2 builds; "
+                    prompt += (f" Read COMPLETE readonly .agent-context/{context_name}; it is normative for this "
+                               "task, including exact API semantics/limits/precedence/evidence and new target/report/ledger "
+                               "names. Implement ONLY that small boundary, no global/services/UI/device discovery. "
+                               "Preserve EVERY old source/test/demo/observer; add NEW focused tests, actual end-to-end "
+                               "self-checking demo and isolated positive-M ordinal allocation test source. All prior "
+                               "normal/native-sanitized targets/reports stay mandatory; include this task's new ones. "
+                               "Use independent numeric/wire goldens, full owned state and input preservation/retry "
+                               "comparisons; do not imply historical/audible/hardware/RT parity. Only src/core/, "
+                               "tests/core/, docs/rethink/ outputs; no protected changes. Record actual commands/results/"
+                               "failures/limits in the specified ledger. Select Ninja and sequential -j2 builds; "
                                "avoid concurrent builds of all configurations or broad Git scans. Finish for review.")
                 if task["id"] == "T018":
                     prompt += (" Read COMPLETE readonly .agent-context/resumption-policy.md P020. Add bounded "
@@ -827,6 +831,14 @@ def execute(args):
                           "property edits, stale plan/precondition handling, whole-plan failure and one undo/redo group. "
                           "Challenge sustain/articulation ambiguity and retention of prior tests. Persistence, physical "
                           "UI, independent row loops and publication may remain explicitly deferred. "
+                          "For T020/T021 read complete readonly sample-clock-policy.md/synthesis-policy.md for "
+                          "the actual task. Challenge rational representable-result arithmetic, origin/error/"
+                          "quantization order, strong parameter types and complete event identities; sine/ADSR "
+                          "discrete goldens/phase/retirement, duplicate/missing/mismatch and atomic private progress, "
+                          "incremental voice/frame/event bounds, owned results/partition/retry equivalence. Verify "
+                          "actual native-to-performance-to-sample-to-render demo, no discovery, old sources "
+                          "unchanged, all ten/eleven normal/native-sanitized targets and 23/24 actual fault reports. "
+                          "No audio/RT/device/official parity inference. "
                           "For T019 read complete .agent-context/codec-policy.md P021: inspect actual endian/"
                           "signed/wire arithmetic, canonical variants and bounded preallocation, factory validation, "
                           "error precedence, all truncations/mutation/golden independent bytes and owning lifetimes. "

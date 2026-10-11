@@ -6,7 +6,7 @@ import re
 import subprocess
 
 CPPUTEST_REVISION = "eccbc2190c672e598c1dd2bf5e4295f5ba27aad1"
-STANDARD_HEADERS = set("algorithm array bit cassert climits compare concepts cstddef cstdint exception expected initializer_list iterator limits memory new numeric optional span stdexcept string string_view tuple type_traits utility variant vector".split())
+STANDARD_HEADERS = set("algorithm array bit cassert climits cmath compare concepts cstddef cstdint exception expected initializer_list iterator limits memory new numeric optional span stdexcept string string_view tuple type_traits utility variant vector".split())
 SOURCE_SUFFIXES = {".h", ".hpp", ".cpp", ".cc", ".cxx", ".c"}
 
 
