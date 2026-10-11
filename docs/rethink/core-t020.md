@@ -1,5 +1,11 @@
 # T020 — explicit rational sample clock (worker evidence)
 
+## Current independent acceptance
+
+**Accepted/integrated** exact `1eb9e0c3834af0df1e87f7a52f93145b8f5c8550`, run `20261011T061510Z-2145d84f`, first child of batch `20261011T061510Z-3660c5de`, exact base `0eb54f6a7dc14495794893a313661da22e24c4ad`. Fresh trusted ordinary64/32 gates each passed **156 core tests /109983 checks, isolated7 /2010,10/10targets**; all ten direct native ASan/UBSan/LSan binaries passed,23reports/171actualfaults per configuration. Actual clean/UAF/overflow/leak controls and compile source/flags/runtime checks passed. Read-only review accepted without findings, did not rerun tests and saw only tail control evidence; parent inspected full raw log. Original nine-target/22-case sources unchanged. Root verified exact original parent/ancestor/policy digest and all campaign named container/scoped-copy/lease absence. Logs/receipt: `.agent-runs/20261011T061510Z-2145d84f/attempt-0/{gates/stdout.log,review.json}`.
+
+T020 observed settled usage **32requests /961423tokens /reported$0.4533788**. Its exact accepted head was the successor's original base, not inferred promotion. Batch2674.125seconds stopped at two-task limit after T021 exhausted its repair and source review still required revision; T021 was NOT integrated. Batch complete usage78requests/2,374,511tokens/$1.1104172 includes both children, not T020 alone. Worker-era pending wording below is preserved as historical stage evidence, superseded only by independently recorded results above. Host mapping is not audio/RT/device proof.
+
 ## Status and scope
 
 Implemented ONLY P022 / CORE-022 from the complete readonly

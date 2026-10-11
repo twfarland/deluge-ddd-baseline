@@ -177,7 +177,7 @@
     {
       "id": "T020",
       "title": "Map physical ticks to explicit rational sample time without drift",
-      "status": "pending",
+      "status": "integrated",
       "depends_on": ["T019"],
       "deliverables": ["Checked sample clock and owned SampleEvent mapping", "Independent exact arithmetic and boundary tests", "CoreSampleClockPlay and map-events fault case", "core-t020.md"],
       "acceptance": ["Protected P022 followed", "All prior source tests demos and observer unchanged", "Explicit strong sample rate frame tempo and tick scale", "Checked rational mapping admits representable result despite intermediate overflow", "No float per-tick drift or compiler-only integer extension", "Finite event bound ordering identity metadata and collision order preserved", "Ten targets fresh two ABI and native sanitizers", "23 actual fault reports", "No device swing tempo engine audio or RT claim"],
@@ -186,7 +186,7 @@
     {
       "id": "T021",
       "title": "Render bounded offline mono sine voices with explicit discrete ADSR",
-      "status": "pending",
+      "status": "blocked",
       "depends_on": ["T020"],
       "deliverables": ["Checked immutable sine envelope patch", "Functional owned bounded renderer", "Independent numeric partition identity and error tests", "CoreRenderPlay and render-block fault case", "core-t021.md"],
       "acceptance": ["Protected P023 followed", "All previous tests demos and observer sources unchanged", "No services global clock device file discovery", "Exact scoped sample/event/envelope/phase/retirement semantics", "Full identity pairing pitch velocity duplicate missing errors", "Finite frame event and retained-voice caps atomic errors and retry", "PCM and complete runtime partition equivalent within declared tolerance", "Actual native composition performance sample mapping render demo", "Eleven ordinary/native sanitized targets and24fault reports", "No audible official parity allocation-free RT or hardware claim"],
