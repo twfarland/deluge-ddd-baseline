@@ -18,7 +18,7 @@ Add a functional operation, provisionally `adoptPreparedPlayback(current, prepar
 
 Neither successful nor failed adoption mutates current or the plan. No unchecked public replacement getter/factory that bypasses the before-state guard. The shell obtains the checked replacement and an owned batch, completes any potentially throwing allocation/construction before offering output, then adopts the replacement and advances ticket offset only when the offered batch is accepted.
 
-A nonempty successfully adopted advance makes the old plan stale for that new current player. Repeated empty/no-op plans may remain semantically valid and emit/consume nothing. Equal restored complete values are deliberately accepted. This is not a global replay/one-shot token, nor a lock against a different thread changing state between validation and shell adoption. The application must own exclusive player/sink access; do not continue old/new players against one sink.
+A nonempty successfully adopted advance makes the old plan stale for that new current player. Repeated empty/no-op plans may remain semantically valid and emit/consume nothing. Equal restored complete values are deliberately accepted. This is not a global replay/one-shot token, nor a lock against a different thread changing state between validation and shell adoption. The application must own exclusive player/sink/script-offset access; do not continue old/new players against one sink.
 
 ## Shell refusal/retry protocol
 
