@@ -22,8 +22,8 @@ from process import PiStream, RunError, run_process
 from research import prepare_inputs
 
 ROOT = Path(__file__).resolve().parents[2]
-PROTECTED = ("AGENTS.md", ".gitattributes", ".pi/", "scripts/rethink/", "docs/rethink/tasks.json", "docs/rethink/publication-contract.md", "docs/rethink/scheduling-limits-contract.md")
-PROFILES = {"T009": "commission", "T001": "baseline", "T002": "research", "T003": "core-model", "T004": "core-edit", "T005": "core-play", "T006": "core-conditions", "T007": "core-cross-screen", "T011": "batch-commission", "T012": "batch-commission", "T013": "core-publication", "T014": "core-bounded-play"}
+PROTECTED = ("AGENTS.md", ".gitattributes", ".pi/", "scripts/rethink/", "docs/rethink/tasks.json", "docs/rethink/publication-contract.md", "docs/rethink/scheduling-limits-contract.md", "docs/rethink/handoff-contract.md")
+PROFILES = {"T009": "commission", "T001": "baseline", "T002": "research", "T003": "core-model", "T004": "core-edit", "T005": "core-play", "T006": "core-conditions", "T007": "core-cross-screen", "T011": "batch-commission", "T012": "batch-commission", "T013": "core-publication", "T014": "core-bounded-play", "T015": "core-handoff"}
 HOST_DEADLINE = ContextVar("host_deadline", default=None)
 ACTIVE_LEASE = ContextVar("active_lease", default=None)
 
@@ -412,6 +412,10 @@ def execute(args):
                 policy = root / "docs/rethink/scheduling-limits-contract.md"
                 shutil.copyfile(policy, context / "scheduling-limits-policy.md")
                 record["scheduling_limits_policy_sha256"] = hashlib.sha256(policy.read_bytes()).hexdigest()
+            if task["id"] == "T015":
+                policy = root / "docs/rethink/handoff-contract.md"
+                shutil.copyfile(policy, context / "handoff-policy.md")
+                record["handoff_policy_sha256"] = hashlib.sha256(policy.read_bytes()).hexdigest()
             if batch_id:
                 atomic_json(context / "batch.json", {**args._batch_context, "base": base})
             if task["id"] == "T002":
@@ -446,6 +450,22 @@ def execute(args):
                                "For T012 inspect the prior commissioning ledger now in this clone and reconcile it with "
                                "previous_runs and the new base; do not invent runtime visibility. Do not run live nested "
                                "supervisors or modify harness/policy/core. Finish promptly for independent review.")
+                if task["id"] == "T015":
+                    prompt += (" Implement functional bounded preparation and checked playback adoption under the "
+                               "complete readonly .agent-context/handoff-policy.md P017. Read current performance, "
+                               "bounded tests and P015/P016 selectively; reuse the actual bounded engine on an owned "
+                               "copy, no duplicate scheduler/framework. Prepared plan owns immutable complete before "
+                               "snapshot/runtime, replacement and actual batch/consumption; copy-only/rvalue copies "
+                               "must avoid invalid moved-from plans. Adoption validates complete current values and "
+                               "returns an owned proposal WITHOUT mutating current or exposing unchecked replacement. "
+                               "Only modify src/core/, tests/core/, docs/rethink/; preserve all 105 prior tests and "
+                               "THREE demos unchanged; no protected contracts/queue/scripts edits. Add focused "
+                               "lifetime/cap/error/staleness/ABA/equivalence tests and real CoreHandoffPlay executable "
+                               "with probabilistic tickets, atomic nonthrowing shell refusal/retry and ownership swap. "
+                               "Fresh 64/32-bit gates require CoreTests plus all FOUR demos. Record exact commands, "
+                               "invariants/results/limits in docs/rethink/core-t015.md. No generic failing-sink "
+                               "transaction, concurrent/one-shot ownership, allocation-free RT or hardware claims. "
+                               "Use pinned CppUTest, no third framework; implement promptly and reserve review budget.")
                 if task["id"] == "T014":
                     prompt += (" Implement bounded forward scheduling/backpressure under the complete readonly "
                                ".agent-context/scheduling-limits-policy.md P016 contract. Read existing performance "
@@ -730,6 +750,14 @@ def execute(args):
                           "property edits, stale plan/precondition handling, whole-plan failure and one undo/redo group. "
                           "Challenge sustain/articulation ambiguity and retention of prior tests. Persistence, physical "
                           "UI, independent row loops and publication may remain explicitly deferred. "
+                          "For T015 read .agent-context/handoff-policy.md; challenge immutable owned preparation "
+                          "through the actual bounded engine, full before-snapshot/runtime adoption guards, "
+                          "history/ownership/phase/ticket preservation, copy/rvalue coherence, typed error propagation "
+                          "and input immutability, same-cursor publication staleness/semantic ABA, partition/direct "
+                          "equivalence, empty/no-op versus nonempty replay, and actual probabilistic refusal/retry "
+                          "in CoreHandoffPlay. Confirm all throwing work precedes that particular atomic nonthrowing "
+                          "sink offer and ownership/offset adoption. Do not accept arbitrary sink rollback, concurrent "
+                          "ownership, globally one-shot plans or device/RT guarantees. "
                           "For T014 read .agent-context/scheduling-limits-policy.md and challenge incremental cap "
                           "enforcement (not unbounded post-filtering), failed-condition due-tick accounting, zero/exact "
                           "bounds, preexisting oversized sounding, same-tick Off/On slot reuse, staged error atomicity "

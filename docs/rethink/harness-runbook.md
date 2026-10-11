@@ -117,6 +117,10 @@ T014 uses `core-bounded-play` and protected [P016](scheduling-limits-contract.md
 
 T014 passed its first implementation/review in batch `20261011T010124Z-e31269c2`, run `20261011T010124Z-115c4629`, exact candidate `b578b687d991c99ac4c3bbbc47713663ba7d8897`. Trusted fresh two-ABI gates each ran **105 tests / 6201 checks and all three demos (4/4 CTest entries)**; read-only review accepted without findings. The batch stopped at one task after 1024.906 seconds: 28 requests / 818,410 observed tokens / reported cost $0.4270552. Profile preparation passed 93 Python tests on Windows/Linux. See [core-t014.md](core-t014.md) for error precedence, actual backpressure/retry evidence and limits.
 
+## Prepared playback handoff
+
+T015 uses `core-handoff` and protected [P017](handoff-contract.md), copied to read-only `.agent-context/handoff-policy.md` with a recorded digest. It requires CoreTests and all FOUR demos, including CoreHandoffPlay, in fresh two-ABI gates. Use the one-task batch pattern above for the ready supported task. Private immutable preparation must reuse bounded scheduling; adoption must check complete authored/runtime values without mutation. The shell demo must make its particular refusal/acceptance atomic and nonthrowing, with allocation/construction before offer and nonthrowing ownership adoption afterwards. No arbitrary sink, concurrent/one-shot or device/RT guarantee follows.
+
 ## Observe/recover
 
 ```sh
