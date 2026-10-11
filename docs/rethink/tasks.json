@@ -159,11 +159,20 @@
     {
       "id": "T018",
       "title": "Resume bounded Always tails and drones with unique musical occurrence identity",
-      "status": "pending",
+      "status": "integrated",
       "depends_on": ["T017"],
       "deliverables": ["Functional bounded resume API and limits", "Optional resumed occurrence identity", "New focused and isolated fault tests", "CoreResumePlay and core-t018.md"],
       "acceptance": ["Protected P020 followed", "All existing test demo and observer sources unchanged", "Eligible overlapping finite and sustained Always occurrences resume without past-loop traversal", "Conditional candidates explicitly reject without invented history or tickets", "Event sounding occurrence caps incremental and errors atomic", "Complete old Offs precede unique resumed Ons with checked remaining deadlines", "Future schedule publication adoption and release pairing preserve occurrence metadata", "Real atomic sink refusal retry and nonthrowing ownership demo", "Eight targets pass two ABIs and native sanitizers", "20 actual ordinal reports including resume", "No full historical conditional media chase RT or hardware claims"],
       "scenarios": ["CORE-004", "CORE-015", "CORE-016", "CORE-017", "CORE-018", "CORE-019", "CORE-020"]
+    },
+    {
+      "id": "T019",
+      "title": "Encode and decode bounded native authored Clip v1",
+      "status": "pending",
+      "depends_on": ["T018"],
+      "deliverables": ["Pure bounded canonical native codec", "Independent golden malformed and mutation tests", "CoreCodecPlay and isolated encode decode allocation cases", "core-t019.md"],
+      "acceptance": ["Protected P021 followed", "Old test demo observer sources unchanged", "Fixed endian signed widths canonical tags and exact complete authored order/values", "Finite byte/note bounds and structural length checks before allocation", "Factories validate decoded scalar and aggregate states", "Errors preserve input no partial owned values", "Literal golden bytes truncations mutation and 32-bit length guards tested", "Nine targets two ABIs and native sanitizers pass", "22 actual fault reports required", "No official import runtime/editor persistence durability RT or hardware claim"],
+      "scenarios": ["CORE-021"]
     }
   ]
 }

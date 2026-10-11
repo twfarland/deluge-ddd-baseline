@@ -22,8 +22,11 @@ from process import PiStream, RunError, run_process
 from research import prepare_inputs
 
 ROOT = Path(__file__).resolve().parents[2]
-PROTECTED = ("AGENTS.md", ".gitattributes", ".pi/", "scripts/rethink/", "docs/rethink/tasks.json", "docs/rethink/publication-contract.md", "docs/rethink/scheduling-limits-contract.md", "docs/rethink/handoff-contract.md", "docs/rethink/allocation-validation-contract.md", "docs/rethink/reposition-contract.md", "docs/rethink/resumption-contract.md")
-PROFILES = {"T009": "commission", "T001": "baseline", "T002": "research", "T003": "core-model", "T004": "core-edit", "T005": "core-play", "T006": "core-conditions", "T007": "core-cross-screen", "T011": "batch-commission", "T012": "batch-commission", "T013": "core-publication", "T014": "core-bounded-play", "T015": "core-handoff", "T016": "core-faults", "T017": "core-reposition", "T018": "core-resumption"}
+PROTECTED = ("AGENTS.md", ".gitattributes", ".pi/", "scripts/rethink/", "docs/rethink/tasks.json", "docs/rethink/publication-contract.md", "docs/rethink/scheduling-limits-contract.md", "docs/rethink/handoff-contract.md", "docs/rethink/allocation-validation-contract.md", "docs/rethink/reposition-contract.md", "docs/rethink/resumption-contract.md", "docs/rethink/codec-contract.md")
+PROFILES = {"T009": "commission", "T001": "baseline", "T002": "research", "T003": "core-model", "T004": "core-edit", "T005": "core-play", "T006": "core-conditions", "T007": "core-cross-screen", "T011": "batch-commission", "T012": "batch-commission", "T013": "core-publication", "T014": "core-bounded-play", "T015": "core-handoff", "T016": "core-faults", "T017": "core-reposition", "T018": "core-resumption", "T019": "core-codec"}
+SCOPED_TASKS = {
+    "T019": ("codec-contract.md", "codec-policy.md", "codec_policy_sha256"),
+}
 HOST_DEADLINE = ContextVar("host_deadline", default=None)
 ACTIVE_LEASE = ContextVar("active_lease", default=None)
 
@@ -428,6 +431,11 @@ def execute(args):
                 policy = root / "docs/rethink/resumption-contract.md"
                 shutil.copyfile(policy, context / "resumption-policy.md")
                 record["resumption_policy_sha256"] = hashlib.sha256(policy.read_bytes()).hexdigest()
+            if task["id"] in SCOPED_TASKS:
+                contract, context_name, digest_key = SCOPED_TASKS[task["id"]]
+                policy = root / "docs/rethink" / contract
+                shutil.copyfile(policy, context / context_name)
+                record[digest_key] = hashlib.sha256(policy.read_bytes()).hexdigest()
             if batch_id:
                 atomic_json(context / "batch.json", {**args._batch_context, "base": base})
             if task["id"] == "T002":
@@ -465,6 +473,17 @@ def execute(args):
                                "For T012 inspect the prior commissioning ledger now in this clone and reconcile it with "
                                "previous_runs and the new base; do not invent runtime visibility. Do not run live nested "
                                "supervisors or modify harness/policy/core. Finish promptly for independent review.")
+                if task["id"] in SCOPED_TASKS:
+                    contract, context_name, _ = SCOPED_TASKS[task["id"]]
+                    prompt += (f" Read complete readonly .agent-context/{context_name}; it is normative for this "
+                               "task. Implement only the small authored native codec, explicit finite limits and "
+                               "canonical wire/validation rules. Preserve every old source/test/demo/observer; append "
+                               "new tests, actual CoreCodecPlay and isolated encode-clip/decode-clip allocation cases. "
+                               "All nine ordinary/native-sanitized targets and 22 reports required. Use literal independent "
+                               "golden bytes and malformed/truncation/mutation corpus, no unsafe casts or official import "
+                               "claim. Only src/core/, tests/core/, docs/rethink/ outputs; no protected changes. Record "
+                               "commands/results/failures/limits in core-t019.md. Select Ninja and sequential -j2 builds; "
+                               "avoid concurrent builds of all configurations or broad Git scans. Finish for review.")
                 if task["id"] == "T018":
                     prompt += (" Read COMPLETE readonly .agent-context/resumption-policy.md P020. Add bounded "
                                "functional Always late-note resumption, preserving P019 head-only API. Enumerate "
@@ -808,6 +827,12 @@ def execute(args):
                           "property edits, stale plan/precondition handling, whole-plan failure and one undo/redo group. "
                           "Challenge sustain/articulation ambiguity and retention of prior tests. Persistence, physical "
                           "UI, independent row loops and publication may remain explicitly deferred. "
+                          "For T019 read complete .agent-context/codec-policy.md P021: inspect actual endian/"
+                          "signed/wire arithmetic, canonical variants and bounded preallocation, factory validation, "
+                          "error precedence, all truncations/mutation/golden independent bytes and owning lifetimes. "
+                          "No runtime/editor/patch persistence or filesystem in codec. Challenge 32-bit count overflow, "
+                          "input immutability, native playback demo, 22 actual fault reports and nine normal/sanitized "
+                          "targets. Reject official import/durability/CRC/exhaustive/RT claims or old-source weakening. "
                           "For T018 read complete .agent-context/resumption-policy.md P020: challenge eligible "
                           "past-head arithmetic and huge-position/overlap bounded enumeration, zero/exact caps/"
                           "precedence, conditional rejection, unique optional occurrence identities/default old "
