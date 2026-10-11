@@ -202,4 +202,46 @@ std::expected<std::vector<TimedEvent>, PlaybackError> ClipPlayer::restart(Absolu
     state_ = std::move(fresh->state_);
     return out;
 }
+std::expected<PublishedClip, PublicationError> publishClip(
+    const ClipPlayer& player, const Clip& before, const Clip& after, AbsoluteTick at) {
+    // Precedence is cursor, identity, complete semantic snapshot, active, length,
+    // then checked future-head arithmetic. All work is private until returned.
+    if (at != player.state_.cursor) return std::unexpected(PublicationError::InvalidCursor);
+    if (before.id() != player.clip_.id() || after.id() != player.clip_.id())
+        return std::unexpected(PublicationError::WrongClip);
+    if (before != player.clip_) return std::unexpected(PublicationError::StaleClip);
+    if (!player.state_.active) return std::unexpected(PublicationError::Stopped);
+    if (after.loopLength() != player.clip_.loopLength())
+        return std::unexpected(PublicationError::LoopResize);
+    auto next = player.state_;
+    std::vector<TimedEvent> out;
+    std::erase_if(next.sounding, [&](const SoundingEvent& s) {
+        auto note = std::find_if(after.notes().begin(), after.notes().end(),
+                                [&](const Note& n) { return n.id() == s.identity.note; });
+        const bool release = note == after.notes().end() || note->pitch() != s.pitch ||
+            std::holds_alternative<FiniteGate>(note->articulation()) != s.release.has_value() ||
+            s.release == at;
+        if (release) out.push_back(event(at, EventKind::Off, s));
+        return release;
+    });
+    next.nextOnsets.clear();
+    for (const auto& n : after.notes()) {
+        auto initial = add(next.origin, n.onset().value());
+        if (!initial) return std::unexpected(PublicationError::TimeOverflow);
+        const bool suppressed = std::any_of(next.sounding.begin(), next.sounding.end(),
+            [&](const SoundingEvent& s) { return s.identity.note == n.id() && !s.release; });
+        if (suppressed) { next.nextOnsets.push_back(std::nullopt); continue; }
+        auto onset = initial;
+        if (initial->value() < at.value()) {
+            const auto length = after.loopLength().value();
+            const auto distance = at.value() - initial->value();
+            // ceil(distance/length), without overflowing distance + length - 1.
+            const auto loops = distance / length + (distance % length != 0);
+            if (loops > (UINT64_MAX - initial->value()) / length) onset.reset();
+            else onset = *AbsoluteTick::create(initial->value() + loops * length);
+        }
+        next.nextOnsets.push_back(onset);
+    }
+    return PublishedClip{ClipPlayer(after, std::move(next)), std::move(out)};
+}
 } // namespace deluge::core

@@ -67,6 +67,12 @@ struct PlaybackState final {
     bool operator==(const PlaybackState&) const = default;
 };
 
+enum class PublicationError { InvalidCursor, WrongClip, StaleClip, Stopped, LoopResize, TimeOverflow };
+struct PublishedClip;
+class ClipPlayer;
+std::expected<PublishedClip, PublicationError> publishClip(
+    const ClipPlayer&, const Clip& expectedBefore, const Clip& after, AbsoluteTick at);
+
 class ClipPlayer final {
 public:
     static std::expected<ClipPlayer, PlaybackError> activate(const Clip&, ActivationId, AbsoluteTick origin);
@@ -85,9 +91,15 @@ public:
     // the new activation are emitted by the next nonempty schedule, not restart.
     std::expected<std::vector<TimedEvent>, PlaybackError> restart(AbsoluteTick at, ActivationId);
     PlaybackState state() const { return state_; }
+    Clip snapshot() const { return clip_; } // owned authored inspection
 private:
+    friend std::expected<PublishedClip, PublicationError> publishClip(
+        const ClipPlayer&, const Clip&, const Clip&, AbsoluteTick);
     ClipPlayer(const Clip& clip, PlaybackState state) : clip_(clip), state_(std::move(state)) {}
     Clip clip_; // private independent immutable authored snapshot
     PlaybackState state_;
 };
+// Shell adopts player and applies releases exactly once, retiring the old player.
+// Inputs remain unchanged, including on allocation exceptions. No condition draws.
+struct PublishedClip final { ClipPlayer player; std::vector<TimedEvent> releases; };
 } // namespace deluge::core
