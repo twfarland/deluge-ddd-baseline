@@ -8,6 +8,21 @@ std::optional<AbsoluteTick> add(AbsoluteTick tick, std::uint32_t amount) {
     if (UINT64_MAX - tick.value() < amount) return std::nullopt;
     return *AbsoluteTick::create(tick.value() + amount);
 }
+std::optional<MusicalPosition> musicalAt(const PlaybackState& state, AbsoluteTick at) {
+    const auto elapsed = at.value() - state.origin.value();
+    if (elapsed > UINT64_MAX - state.musicalOrigin.value()) return std::nullopt;
+    return *MusicalPosition::create(state.musicalOrigin.value() + elapsed);
+}
+std::uint32_t firstOffset(const PlaybackState& state, const Note& note, std::uint32_t length) {
+    const auto phase = state.musicalOrigin.value() % length;
+    const auto head = note.onset().value();
+    return static_cast<std::uint32_t>(head >= phase ? head - phase : length - (phase - head));
+}
+std::optional<AbsoluteTick> nextHead(const PlaybackState& state, AbsoluteTick due, std::uint32_t length) {
+    auto physical = add(due, length);
+    if (!physical || !musicalAt(state, *physical)) return std::nullopt;
+    return physical;
+}
 bool identityLess(const EventIdentity& a, const EventIdentity& b) {
     if (a.note != b.note) return a.note.value() < b.note.value();
     return a.onset.value() < b.onset.value();
@@ -140,6 +155,7 @@ std::expected<ScheduledBatch, PlaybackError> ClipPlayer::scheduleImpl(
     if (limits && state_.sounding.size() > limits->sounding)
         return std::unexpected(PlaybackError::SoundingLimit);
     if (begin == end) return ScheduledBatch{{}, 0};
+    if (!musicalAt(state_, end)) return std::unexpected(PlaybackError::TimeOverflow);
     std::size_t consumed = 0;
     std::size_t dueTicks = 0;
     auto next = state_;
@@ -176,22 +192,23 @@ std::expected<ScheduledBatch, PlaybackError> ClipPlayer::scheduleImpl(
         std::vector<ConditionOnset> group;
         for (auto i : onsets) group.push_back({notes[i].pitch(), notes[i].id(), notes[i].condition()});
         auto evaluation = evaluateConditions(group, *due,
-            (due->value() - next.origin.value()) / clip_.loopLength().value(), next.history, tickets.subspan(consumed));
+            musicalAt(next, *due)->value() / clip_.loopLength().value(), next.history, tickets.subspan(consumed));
         if (!evaluation) return std::unexpected(evaluation.error());
         consumed += evaluation->ticketsConsumed;
         next.history = evaluation->history;
         for (std::size_t member = 0; member < onsets.size(); ++member) {
             auto i = onsets[member];
-            next.nextOnsets[i] = add(*due, clip_.loopLength().value());
+            next.nextOnsets[i] = nextHead(next, *due, clip_.loopLength().value());
             if (!evaluation->passed[member]) continue;
             const auto& n = notes[i];
             std::optional<AbsoluteTick> release;
             const auto articulation = n.articulation();
             if (const auto* gate = std::get_if<FiniteGate>(&articulation)) {
                 release = add(*due, gate->duration.value());
-                if (!release) return std::unexpected(PlaybackError::TimeOverflow);
-                // No representable subsequent onset is a horizon, not wraparound.
-                next.nextOnsets[i] = add(*due, clip_.loopLength().value());
+                if (!release || !musicalAt(next, *release))
+                    return std::unexpected(PlaybackError::TimeOverflow);
+                // Both clocks must represent a subsequent head.
+                next.nextOnsets[i] = nextHead(next, *due, clip_.loopLength().value());
             } else next.nextOnsets[i] = std::nullopt;
             SoundingEvent s{{next.activation, n.id(), *due}, n.pitch(), n.velocity(), release};
             // Releases above have already freed retained ownership slots.
@@ -230,6 +247,21 @@ std::expected<std::vector<TimedEvent>, PlaybackError> ClipPlayer::restart(Absolu
     state_ = std::move(fresh->state_);
     return out;
 }
+std::expected<RepositionedClip, RepositionError> repositionClip(
+    const ClipPlayer& current, AbsoluteTick at, MusicalPosition destination, ActivationId id) {
+    if (at != current.state_.cursor) return std::unexpected(RepositionError::InvalidCursor);
+    if (id.value() <= current.state_.activation.value())
+        return std::unexpected(RepositionError::ActivationNotIncreasing);
+    PlaybackState next{id, at, at, true, {}, {}, {}, destination};
+    for (const auto& note : current.clip_.notes()) {
+        auto head = add(at, firstOffset(next, note, current.clip_.loopLength().value()));
+        if (!head) return std::unexpected(RepositionError::TimeOverflow);
+        if (!musicalAt(next, *head)) head.reset();
+        next.nextOnsets.push_back(head);
+    }
+    auto out = releases(current.state_, at);
+    return RepositionedClip{ClipPlayer(current.clip_, std::move(next)), std::move(out)};
+}
 std::expected<PublishedClip, PublicationError> publishClip(
     const ClipPlayer& player, const Clip& before, const Clip& after, AbsoluteTick at) {
     // Precedence is cursor, identity, complete semantic snapshot, active, length,
@@ -254,7 +286,7 @@ std::expected<PublishedClip, PublicationError> publishClip(
     });
     next.nextOnsets.clear();
     for (const auto& n : after.notes()) {
-        auto initial = add(next.origin, n.onset().value());
+        auto initial = add(next.origin, firstOffset(next, n, after.loopLength().value()));
         if (!initial) return std::unexpected(PublicationError::TimeOverflow);
         const bool suppressed = std::any_of(next.sounding.begin(), next.sounding.end(),
             [&](const SoundingEvent& s) { return s.identity.note == n.id() && !s.release; });
@@ -268,6 +300,7 @@ std::expected<PublishedClip, PublicationError> publishClip(
             if (loops > (UINT64_MAX - initial->value()) / length) onset.reset();
             else onset = *AbsoluteTick::create(initial->value() + loops * length);
         }
+        if (onset && !musicalAt(next, *onset)) onset.reset();
         next.nextOnsets.push_back(onset);
     }
     return PublishedClip{ClipPlayer(after, std::move(next)), std::move(out)};

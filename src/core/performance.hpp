@@ -7,6 +7,8 @@
 namespace deluge::core {
 struct AbsoluteTickTag;
 struct ActivationIdTag;
+struct MusicalPositionTag;
+using MusicalPosition = CheckedValue<MusicalPositionTag, std::uint64_t, 0, UINT64_MAX>;
 using AbsoluteTick = CheckedValue<AbsoluteTickTag, std::uint64_t, 0, UINT64_MAX>;
 using ActivationId = CheckedValue<ActivationIdTag, std::uint64_t, 1, UINT64_MAX>;
 enum class PlaybackError { TimeOverflow, InvalidWindow, Stopped, ActivationNotIncreasing,
@@ -72,12 +74,17 @@ struct PlaybackState final {
     std::vector<std::optional<AbsoluteTick>> nextOnsets; // authored note order
     std::vector<SoundingEvent> sounding; // sorted pitched lane / identity order
     ConditionHistory history{};
+    MusicalPosition musicalOrigin = *MusicalPosition::create(0);
     bool operator==(const PlaybackState&) const = default;
 };
 
 enum class PublicationError { InvalidCursor, WrongClip, StaleClip, Stopped, LoopResize, TimeOverflow };
 struct PublishedClip;
+struct RepositionedClip;
+enum class RepositionError { InvalidCursor, ActivationNotIncreasing, TimeOverflow };
 class ClipPlayer;
+std::expected<RepositionedClip, RepositionError> repositionClip(
+    const ClipPlayer&, AbsoluteTick at, MusicalPosition destination, ActivationId newActivation);
 std::expected<PublishedClip, PublicationError> publishClip(
     const ClipPlayer&, const Clip& expectedBefore, const Clip& after, AbsoluteTick at);
 
@@ -109,6 +116,8 @@ public:
 private:
     friend std::expected<PublishedClip, PublicationError> publishClip(
         const ClipPlayer&, const Clip&, const Clip&, AbsoluteTick);
+    friend std::expected<RepositionedClip, RepositionError> repositionClip(
+        const ClipPlayer&, AbsoluteTick, MusicalPosition, ActivationId);
     ClipPlayer(const Clip& clip, PlaybackState state) : clip_(clip), state_(std::move(state)) {}
     std::expected<ScheduledBatch, PlaybackError> scheduleImpl(
         AbsoluteTick begin, AbsoluteTick end, std::span<const int> tickets,
@@ -119,4 +128,7 @@ private:
 // Shell adopts player and applies releases exactly once, retiring the old player.
 // Inputs remain unchanged, including on allocation exceptions. No condition draws.
 struct PublishedClip final { ClipPlayer player; std::vector<TimedEvent> releases; };
+// Owned head-only proposal; shell accepts releases before retiring old ownership.
+// No chase, tickets, immediate On, sink transaction or RT guarantee.
+struct RepositionedClip final { ClipPlayer player; std::vector<TimedEvent> releases; };
 } // namespace deluge::core
