@@ -488,6 +488,19 @@ def execute(args):
                                "tests/core/, docs/rethink/ outputs; no protected changes. Record actual commands/results/"
                                "failures/limits in the specified ledger. Select Ninja and sequential -j2 builds; "
                                "avoid concurrent builds of all configurations or broad Git scans. Finish for review.")
+                if task["id"] == "T021":
+                    prompt += (" Source review blocked a retained candidate for quadratic event identity scans and "
+                               "repeated vector erasure during simultaneous retirement. P023 O(frames*voices+events) "
+                               "must be met, not weakened in ledger. Use bounded-width identity indexing and stable "
+                               "constant-time unlink/retirement staging (e.g. fixed-width radix-index current/event "
+                               "IDs once, event-to-slot lookup and temporary indexed linked active order). Preserve "
+                               "original voice mix/inspection order and partition identity/state. Do not substitute "
+                               "unordered_map expected-only complexity or O(log n)/linear lookup while claiming strict "
+                               "linear work. Keep helpers private/small, no generic allocation framework; transient "
+                               "storage remains allocating/finite-input-size and must be disclosed. Add dense same-frame "
+                               "and simultaneous multi-voice retirement tests, preserving ALL old tests. Run focused "
+                               "native then fresh other ABI/sanitized sequentially. The old candidate is NOT accepted. "
+                               "Record old gate numbers-header failure and source review finding/repair honestly.")
                 if task["id"] == "T018":
                     prompt += (" Read COMPLETE readonly .agent-context/resumption-policy.md P020. Add bounded "
                                "functional Always late-note resumption, preserving P019 head-only API. Enumerate "
