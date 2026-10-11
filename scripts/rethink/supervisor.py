@@ -22,8 +22,8 @@ from process import PiStream, RunError, run_process
 from research import prepare_inputs
 
 ROOT = Path(__file__).resolve().parents[2]
-PROTECTED = ("AGENTS.md", ".gitattributes", ".pi/", "scripts/rethink/", "docs/rethink/tasks.json", "docs/rethink/publication-contract.md")
-PROFILES = {"T009": "commission", "T001": "baseline", "T002": "research", "T003": "core-model", "T004": "core-edit", "T005": "core-play", "T006": "core-conditions", "T007": "core-cross-screen", "T011": "batch-commission", "T012": "batch-commission", "T013": "core-publication"}
+PROTECTED = ("AGENTS.md", ".gitattributes", ".pi/", "scripts/rethink/", "docs/rethink/tasks.json", "docs/rethink/publication-contract.md", "docs/rethink/scheduling-limits-contract.md")
+PROFILES = {"T009": "commission", "T001": "baseline", "T002": "research", "T003": "core-model", "T004": "core-edit", "T005": "core-play", "T006": "core-conditions", "T007": "core-cross-screen", "T011": "batch-commission", "T012": "batch-commission", "T013": "core-publication", "T014": "core-bounded-play"}
 HOST_DEADLINE = ContextVar("host_deadline", default=None)
 ACTIVE_LEASE = ContextVar("active_lease", default=None)
 
@@ -408,6 +408,10 @@ def execute(args):
                 policy = root / "docs/rethink/publication-contract.md"
                 shutil.copyfile(policy, context / "publication-policy.md")
                 record["publication_policy_sha256"] = hashlib.sha256(policy.read_bytes()).hexdigest()
+            if task["id"] == "T014":
+                policy = root / "docs/rethink/scheduling-limits-contract.md"
+                shutil.copyfile(policy, context / "scheduling-limits-policy.md")
+                record["scheduling_limits_policy_sha256"] = hashlib.sha256(policy.read_bytes()).hexdigest()
             if batch_id:
                 atomic_json(context / "batch.json", {**args._batch_context, "base": base})
             if task["id"] == "T002":
@@ -442,6 +446,20 @@ def execute(args):
                                "For T012 inspect the prior commissioning ledger now in this clone and reconcile it with "
                                "previous_runs and the new base; do not invent runtime visibility. Do not run live nested "
                                "supervisors or modify harness/policy/core. Finish promptly for independent review.")
+                if task["id"] == "T014":
+                    prompt += (" Implement bounded forward scheduling/backpressure under the complete readonly "
+                               ".agent-context/scheduling-limits-policy.md P016 contract. Read existing performance "
+                               "implementation/tests and P015 selectively. Add explicit per-call event, retained "
+                               "sounding and due-tick limits, zero valid, with typed atomic failures. Enforce during "
+                               "processing, not after a fully unbounded batch; failed conditional groups count work. "
+                               "Preserve existing unbounded host conveniences and every prior test/demo unchanged. "
+                               "Only modify src/core/, tests/core/, docs/rethink/; do not change protected contracts, "
+                               "queue, scripts or policy. Add focused limit/equivalence/retry/publication tests and "
+                               "real CoreBoundedPlay executable/CTest. Trusted fresh 64/32-bit gates require CoreTests "
+                               "and all THREE demos. Use pinned CppUTest, no new framework. Record exact commands, "
+                               "precedence/invariants/results/limits in docs/rethink/core-t014.md; update coverage "
+                               "honestly. No bounded stop/publication, sink transaction, allocation-free RT or hardware "
+                               "claims. Build promptly and reserve independent review budget.")
                 if task["id"] == "T013":
                     prompt += (" Implement only cursor-boundary active snapshot publication/reconciliation. Read the "
                                "readonly .agent-context/publication-policy.md in full; it is the protected normative P015 "
@@ -712,6 +730,13 @@ def execute(args):
                           "property edits, stale plan/precondition handling, whole-plan failure and one undo/redo group. "
                           "Challenge sustain/articulation ambiguity and retention of prior tests. Persistence, physical "
                           "UI, independent row loops and publication may remain explicitly deferred. "
+                          "For T014 read .agent-context/scheduling-limits-policy.md and challenge incremental cap "
+                          "enforcement (not unbounded post-filtering), failed-condition due-tick accounting, zero/exact "
+                          "bounds, preexisting oversized sounding, same-tick Off/On slot reuse, staged error atomicity "
+                          "including draws, unchanged legacy conveniences/demos, bounded/unbounded and prefix-retry "
+                          "equivalence with publication/history, and actual shell backpressure in CoreBoundedPlay. "
+                          "Do not accept allocation-free RT, globally bounded CPU, bounded other commands or external "
+                          "sink transaction claims without evidence. "
                           "For T013 read .agent-context/publication-policy.md and challenge its actual implementation: "
                           "functional input/output ownership and allocation-failure atomicity, complete expected snapshot "
                           "guards, exact cursor and unsupported resize, preserved origin/activation/history/iteration, "

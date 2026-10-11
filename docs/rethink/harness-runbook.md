@@ -111,6 +111,10 @@ Use an outer deadline longer than the whole work limit plus cleanup. At commissi
 
 T013 passed on its first implementation/review in batch `20261011T001155Z-87902cad`, run `20261011T001155Z-f7805ab3`, exact candidate `be5325e3d1d1c979e2c4cfb17aa1e10aef847aa5`. Trusted fresh GCC14 Debug two-ABI gates each ran **87 tests / 5788 checks** and both self-checking demos (**3/3 CTest entries**); independent review accepted without findings. The batch stopped at one task after 885.344 seconds: 25 requests / 747,162 observed tokens / reported cost $0.3918152. The profile/harness suite passed 92 tests on Windows/Linux before launch. See [core-t013.md](core-t013.md) for actual ownership/policy/trace evidence and remaining hardware/RT limits.
 
+## Bounded scheduling
+
+T014 uses `core-bounded-play` and protected [P016](scheduling-limits-contract.md), copied to read-only `.agent-context/scheduling-limits-policy.md` with a recorded digest. The profile requires fresh two-ABI CoreTests plus CoreEditPlay, CoreLiveEditPlay and CoreBoundedPlay; held-out registration fixtures reject omission of any entry. Use the one-task batch command above when T014 is ready. Incremental event/sounding/due-tick caps must preserve error atomicity and condition/publication semantics; stop/restart/publication, allocation-free RT and external sink transactions are not certified by this slice.
+
 ## Observe/recover
 
 ```sh

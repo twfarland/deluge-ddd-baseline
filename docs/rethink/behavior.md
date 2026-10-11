@@ -38,6 +38,7 @@ Entries below describe full behavioral scenarios, not blanket acceptance claims.
 | CORE-013 | View navigation alone preserves active mode; stopped start uses view plus clip-entry context; explicit launches/scheduled transitions can override mode | Both manuals PDF 171 / printed 165, synchronising playback; historical PlaybackHandler corroborates; P013 retains original override semantics beyond community restart summary |
 | CORE-014 | Original authored condition is one of always/fresh percent/latched percent/N-of-M, not combined probability+iteration+fill | Both manuals PDF 70–71 / printed 64–65 and historical single-byte branches; community register identifies fill c1.0, not-fill c1.1 and combined/custom iteration c1.3; P014 defers them |
 | CORE-015 | Active snapshot publication at cursor preserves phase/history, reconciles sounding ownership and schedules new heads only at future eligible occurrences | [P015 publication contract](publication-contract.md); explicit reversible fork policy, not verified exact official live-edit parity; T013 host coverage below, independently accepted at `be5325e3` |
+| CORE-016 | Caller-bounded scheduling exhausts event/sounding/due-tick capacity atomically, including silent condition groups; successful prefix retries preserve trace/history | [P016 scheduling-limits contract](scheduling-limits-contract.md); explicit host backpressure fork policy, not RT/device proof; T014 pending |
 
 ## T004 editing coverage (worker evidence; acceptance pending)
 

@@ -36,6 +36,15 @@ class CoreGateTests(unittest.TestCase):
                 validate_registration({"tests": [{"name": name} for name in names if name != missing]},
                                       demo=True, extra_tests=("CoreLiveEditPlay",))
 
+    def test_bounded_profile_requires_every_demo_and_tests(self):
+        names = ["CoreTests", "CoreEditPlay", "CoreLiveEditPlay", "CoreBoundedPlay"]
+        extras = ("CoreLiveEditPlay", "CoreBoundedPlay")
+        validate_registration({"tests": [{"name": n} for n in names]}, demo=True, extra_tests=extras)
+        for missing in names:
+            with self.subTest(missing=missing), self.assertRaises(ValueError):
+                validate_registration({"tests": [{"name": n} for n in names if n != missing]},
+                                      demo=True, extra_tests=extras)
+
     def test_malformed_empty_or_duplicate_registration_rejected(self):
         for tests in (None, [], [{"name": 1}], [{"name": "CoreTests"}] * 2):
             with self.subTest(tests=tests), self.assertRaises(ValueError):

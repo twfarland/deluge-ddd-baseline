@@ -119,6 +119,15 @@
       "deliverables": ["Functional owned playback publication API", "Sounding and pending-onset reconciliation", "Publication/partition/history/overflow tests", "CoreLiveEditPlay executable and CTest entry", "core-t013.md"],
       "acceptance": ["Protected P015 contract followed without weakening", "Cursor/clip/stale/resize guards reject atomically", "Removed/pitch/kind/due voices release once with original identity", "Retained finite deadlines and sustained suppression survive property edits", "Phase history and activation preserved without random draws or retroactive onsets", "Identical publication boundaries are invariant to schedule partitions", "CoreTests CoreEditPlay and CoreLiveEditPlay pass in both ABIs", "No false seek mute device RT allocation or historical-parity claims"],
       "scenarios": ["CORE-001", "CORE-004", "CORE-007", "CORE-008", "CORE-009", "CORE-014", "CORE-015"]
+    },
+    {
+      "id": "T014",
+      "title": "Bound scheduling events sounding ownership and due-tick work",
+      "status": "pending",
+      "depends_on": ["T006", "T013", "T010"],
+      "deliverables": ["Explicit bounded scheduling API", "Typed atomic cap failures", "Limit retry equivalence and backpressure tests", "CoreBoundedPlay executable and CTest entry", "core-t014.md"],
+      "acceptance": ["Protected P016 followed without weakening", "Event sounding and due-tick caps enforced incrementally including silent conditions", "Failure exposes no output consumption or runtime mutation", "Zero exact oversized-state and simultaneous Off On cases tested", "Successful bounded scheduling equals unbounded and prefix retries", "Prior 87 tests and both demos unchanged", "CoreTests and all three demos pass in both ABIs", "No false allocation-free RT CPU or external sink atomicity claim"],
+      "scenarios": ["CORE-004", "CORE-007", "CORE-008", "CORE-009", "CORE-015", "CORE-016"]
     }
   ]
 }
