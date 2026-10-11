@@ -22,8 +22,8 @@ from process import PiStream, RunError, run_process
 from research import prepare_inputs
 
 ROOT = Path(__file__).resolve().parents[2]
-PROTECTED = ("AGENTS.md", ".gitattributes", ".pi/", "scripts/rethink/", "docs/rethink/tasks.json", "docs/rethink/publication-contract.md", "docs/rethink/scheduling-limits-contract.md", "docs/rethink/handoff-contract.md")
-PROFILES = {"T009": "commission", "T001": "baseline", "T002": "research", "T003": "core-model", "T004": "core-edit", "T005": "core-play", "T006": "core-conditions", "T007": "core-cross-screen", "T011": "batch-commission", "T012": "batch-commission", "T013": "core-publication", "T014": "core-bounded-play", "T015": "core-handoff"}
+PROTECTED = ("AGENTS.md", ".gitattributes", ".pi/", "scripts/rethink/", "docs/rethink/tasks.json", "docs/rethink/publication-contract.md", "docs/rethink/scheduling-limits-contract.md", "docs/rethink/handoff-contract.md", "docs/rethink/allocation-validation-contract.md")
+PROFILES = {"T009": "commission", "T001": "baseline", "T002": "research", "T003": "core-model", "T004": "core-edit", "T005": "core-play", "T006": "core-conditions", "T007": "core-cross-screen", "T011": "batch-commission", "T012": "batch-commission", "T013": "core-publication", "T014": "core-bounded-play", "T015": "core-handoff", "T016": "core-faults"}
 HOST_DEADLINE = ContextVar("host_deadline", default=None)
 ACTIVE_LEASE = ContextVar("active_lease", default=None)
 
@@ -416,6 +416,10 @@ def execute(args):
                 policy = root / "docs/rethink/handoff-contract.md"
                 shutil.copyfile(policy, context / "handoff-policy.md")
                 record["handoff_policy_sha256"] = hashlib.sha256(policy.read_bytes()).hexdigest()
+            if task["id"] == "T016":
+                policy = root / "docs/rethink/allocation-validation-contract.md"
+                shutil.copyfile(policy, context / "allocation-policy.md")
+                record["allocation_policy_sha256"] = hashlib.sha256(policy.read_bytes()).hexdigest()
             if batch_id:
                 atomic_json(context / "batch.json", {**args._batch_context, "base": base})
             if task["id"] == "T002":
@@ -450,6 +454,22 @@ def execute(args):
                                "For T012 inspect the prior commissioning ledger now in this clone and reconcile it with "
                                "previous_runs and the new base; do not invent runtime visibility. Do not run live nested "
                                "supervisors or modify harness/policy/core. Finish promptly for independent review.")
+                if task["id"] == "T016":
+                    prompt += (" Read complete readonly .agent-context/allocation-policy.md P018 and "
+                               "scripts/rethink/allocation_gate.py for the exact required 18 operation labels/report "
+                               "schema and independent native sanitizer gate. Add isolated pinned-CppUTest "
+                               "CoreAllocationTests with real test-only new failure interception and scoped exhaustive "
+                               "observed-ordinal sweeps, complete preserved-input/balance comparisons and successful "
+                               "M+1 sentinel/control equivalence. Do not alter all 119 existing tests/four demo sources, "
+                               "protected contracts/scripts/queue or production allocators. If core defect reproduced, "
+                               "make the smallest justified repair and report it. Read pinned framework config: "
+                               "CPPUTEST_MEM_LEAK_DETECTION_DISABLED ON disables its global new replacements. "
+                               "Run ordinary 64/32-bit and native ASan/UBSan/LSan builds (all six targets); no "
+                               "suppressions or detect_leaks=0. Trusted compiler controls are already commissioned. "
+                               "Keep injector bookkeeping allocation-free and ASan-compatible (no intrusive headers). "
+                               "Only src/core/, tests/core/, docs/rethink/ are writable task outputs. Record exact "
+                               "counts/results/failures/limits in docs/rethink/core-t016.md; supervisor acceptance "
+                               "is pending. Finish promptly for independent review; no device/RT/all-path proof.")
                 if task["id"] == "T015":
                     prompt += (" Implement functional bounded preparation and checked playback adoption under the "
                                "complete readonly .agent-context/handoff-policy.md P017. Read current performance, "
@@ -750,6 +770,14 @@ def execute(args):
                           "property edits, stale plan/precondition handling, whole-plan failure and one undo/redo group. "
                           "Challenge sustain/articulation ambiguity and retention of prior tests. Persistence, physical "
                           "UI, independent row loops and publication may remain explicitly deferred. "
+                          "For T016 read complete .agent-context/allocation-policy.md P018 and trusted "
+                          "allocation_gate.py. Challenge actual new interception/matching deletion, every measured "
+                          "ordinal (positive M and real bad_alloc), no assertions/setup/inspection while armed, "
+                          "RAII reset, complete before-state/plan/ticket preservation, live block balance, meaningful "
+                          "retry/M+1 control equivalence, required 18 operation matrix and real printed assertions. "
+                          "Verify test-only isolated linking, ASan-compatible allocation boundaries, actual sanitized "
+                          "source flags/runtime/control diagnostics and all six actual binaries. Reject suppressions, "
+                          "skips/old-test weakening or exhaustive/RT/device claims; quantify selected-fixture limits. "
                           "For T015 read .agent-context/handoff-policy.md; challenge immutable owned preparation "
                           "through the actual bounded engine, full before-snapshot/runtime adoption guards, "
                           "history/ownership/phase/ticket preservation, copy/rvalue coherence, typed error propagation "

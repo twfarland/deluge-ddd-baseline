@@ -137,6 +137,15 @@
       "deliverables": ["Immutable owned prepared playback", "Complete snapshot runtime adoption guards", "Preparation error lifetime staleness ABA and equivalence tests", "CoreHandoffPlay executable and CTest entry", "core-t015.md"],
       "acceptance": ["Protected P017 followed without weakening", "Preparation and adoption leave current untouched", "Actual bounded engine reused and errors consumption preserved", "Private coherent copy-only plan with owned outputs", "Complete authored runtime guards reject stale proposals", "Atomic shell refusal retry and nonthrowing adoption demonstrated", "105 prior tests and three demos unchanged", "CoreTests and all four demos pass in both ABIs", "No generic sink concurrent exactly-once RT or hardware claims"],
       "scenarios": ["CORE-007", "CORE-008", "CORE-015", "CORE-016", "CORE-017"]
+    },
+    {
+      "id": "T016",
+      "title": "Validate owning APIs with allocation-failure sweeps and native sanitizers",
+      "status": "pending",
+      "depends_on": ["T015", "T010"],
+      "deliverables": ["Isolated pinned-CppUTest CoreAllocationTests", "Test-only allocation observer and failure scopes", "Complete selected-fixture ordinal sweeps and retry controls", "core-t016.md"],
+      "acceptance": ["Protected P018 followed without weakening", "119 prior tests and four demo sources unchanged", "18 meaningful operation fixtures observe real positive allocations", "Every observed ordinal throws and preserves complete caller state with cleanup balance", "M+1 retry sentinel equals actual successful control", "Fault hooks confined to isolated test binary and ASan-compatible", "Six required targets pass fresh ordinary 64/32-bit builds", "All six binaries pass native ASan UBSan LSan without suppressions", "Worker versus trusted evidence separate with selected-fixture limits", "No exhaustive coverage allocation-free RT or device claims"],
+      "scenarios": ["CORE-018"]
     }
   ]
 }

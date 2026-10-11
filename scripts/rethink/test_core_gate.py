@@ -54,6 +54,14 @@ class CoreGateTests(unittest.TestCase):
                 validate_registration({"tests": [{"name": n} for n in names if n != missing]},
                                       demo=True, extra_tests=extras)
 
+    def test_fault_profile_requires_all_six_real_registrations(self):
+        from allocation_gate import TARGETS
+        validate_registration({"tests": [{"name": n} for n in TARGETS]}, demo=True, extra_tests=TARGETS)
+        for missing in TARGETS:
+            with self.subTest(missing=missing), self.assertRaises(ValueError):
+                validate_registration({"tests": [{"name": n} for n in TARGETS if n != missing]},
+                                      demo=True, extra_tests=TARGETS)
+
     def test_malformed_empty_or_duplicate_registration_rejected(self):
         for tests in (None, [], [{"name": 1}], [{"name": "CoreTests"}] * 2):
             with self.subTest(tests=tests), self.assertRaises(ValueError):

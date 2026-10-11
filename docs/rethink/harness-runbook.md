@@ -123,6 +123,8 @@ T015 uses `core-handoff` and protected [P017](handoff-contract.md), copied to re
 
 T015 passed its first implementation/review in batch `20261011T014926Z-d5b0c8da`, task run `20261011T014926Z-dc331f85`, exact candidate `a9efa3b5b7c4f43de452764b33bc2f3052ca5a2e`. Trusted fresh two-ABI gates each ran **119 tests / 6895 checks and all four demos (5/5 CTest entries)**; read-only review accepted without findings. The batch stopped after one task in 1201.031 seconds: 34 requests / 1,164,483 observed tokens / reported cost $0.499526. Profile preparation passed 94 Python tests on Windows/Linux. [core-t015.md](core-t015.md) records actual refusal/retry/ownership/history evidence, worker development failures, and unverified fault-injection/device limits.
 
+T016 uses `core-faults` and protected [P018](allocation-validation-contract.md), copied read-only to `.agent-context/allocation-policy.md` with its digest recorded. All SIX CTest entries are mandatory in fresh normal two-ABI builds, with actual 18-operation allocation report validation. Additional native 64-bit ASan/UBSan/LSan compile-graph/runtime checks and direct trusted binary executions follow real clean/UAF/overflow/leak compiler controls. The injector is confined to a separate pinned-CppUTest binary; no production allocator framework or changes to existing 119 tests/four demo sources. Review must challenge measured regions, every ordinal, state/balance/retry evidence, compatibility and selected-fixture limits. Operator sanitizer preflight passed in the existing image; initial isolated tmpfs lacked exec and was explicitly corrected before interpreting probe results. Do not disable sanitizers or leak detection to commission this profile.
+
 ## Observe/recover
 
 ```sh

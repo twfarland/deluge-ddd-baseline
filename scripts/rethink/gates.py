@@ -33,7 +33,7 @@ def command(argv, root):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("profile", choices=["preflight", "commission", "baseline", "research", "core-model", "core-edit", "core-play", "core-conditions", "core-cross-screen", "core-publication", "core-bounded-play", "core-handoff", "batch-commission"])
+    parser.add_argument("profile", choices=["preflight", "commission", "baseline", "research", "core-model", "core-edit", "core-play", "core-conditions", "core-cross-screen", "core-publication", "core-bounded-play", "core-handoff", "core-faults", "batch-commission"])
     parser.add_argument("--root", type=Path, required=True)
     args = parser.parse_args()
     root = args.root.resolve()
@@ -82,13 +82,17 @@ def main():
         command(["ctest", "--test-dir", "build-rethink-host", "--no-tests=error", "--output-on-failure"], root)
         if not (plan / "baseline-t001.md").is_file():
             raise ValueError("missing broader baseline result ledger")
-    elif args.profile in {"core-model", "core-edit", "core-play", "core-conditions", "core-cross-screen", "core-publication", "core-bounded-play", "core-handoff"}:
+    elif args.profile in {"core-model", "core-edit", "core-play", "core-conditions", "core-cross-screen", "core-publication", "core-bounded-play", "core-handoff", "core-faults"}:
         from core_gate import gate
-        ledgers = {"core-model": "core-t003.md", "core-edit": "core-t004.md", "core-play": "core-t005.md", "core-conditions": "core-t006.md", "core-cross-screen": "core-t007.md", "core-publication": "core-t013.md", "core-bounded-play": "core-t014.md", "core-handoff": "core-t015.md"}
-        gate(root, ledgers[args.profile], demo=args.profile in {"core-play", "core-conditions", "core-cross-screen", "core-publication", "core-bounded-play", "core-handoff"},
-             extra_tests=("CoreLiveEditPlay", "CoreBoundedPlay", "CoreHandoffPlay") if args.profile == "core-handoff" else
+        ledgers = {"core-model": "core-t003.md", "core-edit": "core-t004.md", "core-play": "core-t005.md", "core-conditions": "core-t006.md", "core-cross-screen": "core-t007.md", "core-publication": "core-t013.md", "core-bounded-play": "core-t014.md", "core-handoff": "core-t015.md", "core-faults": "core-t016.md"}
+        gate(root, ledgers[args.profile], demo=args.profile in {"core-play", "core-conditions", "core-cross-screen", "core-publication", "core-bounded-play", "core-handoff", "core-faults"},
+             extra_tests=("CoreLiveEditPlay", "CoreBoundedPlay", "CoreHandoffPlay", "CoreAllocationTests") if args.profile == "core-faults" else
+                         ("CoreLiveEditPlay", "CoreBoundedPlay", "CoreHandoffPlay") if args.profile == "core-handoff" else
                          ("CoreLiveEditPlay", "CoreBoundedPlay") if args.profile == "core-bounded-play" else
                          ("CoreLiveEditPlay",) if args.profile == "core-publication" else ())
+        if args.profile == "core-faults":
+            from allocation_gate import gate as allocation_gate
+            allocation_gate(root)
     elif args.profile == "batch-commission":
         from batch_gate import gate
         gate(root)
