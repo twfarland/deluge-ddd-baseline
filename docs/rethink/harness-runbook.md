@@ -96,6 +96,19 @@ T006 uses `core-conditions`, requires `docs/rethink/core-t006.md`, and retains b
 
 T007 uses `core-cross-screen`, requires `docs/rethink/core-t007.md`, and retains both core test/demo registrations in the two-ABI gate. Use the command above with `--task T007`; for foreground execution ensure the outer tool deadline exceeds all configured stages/repairs (8100 seconds covers the current limits). Review verifies P006 capture/clip binding/modulo planning, stale preconditions, explicit identities, properties, atomic rejection and grouped undo. Persistence, physical UI, independent row loops and publication remain separately scoped.
 
+## Active snapshot publication
+
+T013 uses `core-publication` and the protected [P015 contract](publication-contract.md), copied into read-only `.agent-context/publication-policy.md` with its digest recorded. It requires fresh 64/32-bit CoreTests, unchanged CoreEditPlay and the additional self-checking CoreLiveEditPlay CTest entry; source review challenges runtime ownership/history/phase, boundary releases, aligned future onsets and immutable error/success inputs. `docs/rethink/core-t013.md` is the worker/result ledger. No resize/seek/mute/device/RT claim is included.
+
+```sh
+python scripts/rethink/supervisor.py batch \
+  --provider YOUR_PROVIDER --model YOUR_MODEL --thinking medium \
+  --max-tasks 1 --max-seconds 7200 --timeout 1200 --gate-timeout 900 \
+  --max-requests 80 --max-tokens 4000000 --max-cost 10 --repairs 1 --integrate
+```
+
+Use an outer deadline longer than the whole work limit plus cleanup. This now schedules the sole ready supported T013 task; it does not authorize policy edits or flashing.
+
 ## Observe/recover
 
 ```sh

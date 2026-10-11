@@ -28,6 +28,14 @@ class CoreGateTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             validate_registration({"tests": [{"name": "CoreTests"}]}, demo=True)
 
+    def test_publication_profile_requires_both_actual_demos(self):
+        names = ["CoreTests", "CoreEditPlay", "CoreLiveEditPlay"]
+        validate_registration({"tests": [{"name": name} for name in names]}, demo=True, extra_tests=("CoreLiveEditPlay",))
+        for missing in names:
+            with self.subTest(missing=missing), self.assertRaises(ValueError):
+                validate_registration({"tests": [{"name": name} for name in names if name != missing]},
+                                      demo=True, extra_tests=("CoreLiveEditPlay",))
+
     def test_malformed_empty_or_duplicate_registration_rejected(self):
         for tests in (None, [], [{"name": 1}], [{"name": "CoreTests"}] * 2):
             with self.subTest(tests=tests), self.assertRaises(ValueError):

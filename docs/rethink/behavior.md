@@ -37,6 +37,7 @@ Entries below describe full behavioral scenarios, not blanket acceptance claims.
 | CORE-012 | Head/tail/held-extension gestures are distinct; held step selection auditions only while stopped; dedicated audition works while running | Both manuals PDF 46–48, 54 / printed 40–42, 48; stopped-only step audition corroborated by historical InstrumentClipView::getVelocityForAudition; P012 separates sequenced late-start from audition |
 | CORE-013 | View navigation alone preserves active mode; stopped start uses view plus clip-entry context; explicit launches/scheduled transitions can override mode | Both manuals PDF 171 / printed 165, synchronising playback; historical PlaybackHandler corroborates; P013 retains original override semantics beyond community restart summary |
 | CORE-014 | Original authored condition is one of always/fresh percent/latched percent/N-of-M, not combined probability+iteration+fill | Both manuals PDF 70–71 / printed 64–65 and historical single-byte branches; community register identifies fill c1.0, not-fill c1.1 and combined/custom iteration c1.3; P014 defers them |
+| CORE-015 | Active snapshot publication at cursor preserves phase/history, reconciles sounding ownership and schedules new heads only at future eligible occurrences | [P015 publication contract](publication-contract.md); explicit reversible fork policy, not verified exact official live-edit parity; T013 pending |
 
 ## T004 editing coverage (worker evidence; acceptance pending)
 

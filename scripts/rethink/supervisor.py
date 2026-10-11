@@ -22,8 +22,8 @@ from process import PiStream, RunError, run_process
 from research import prepare_inputs
 
 ROOT = Path(__file__).resolve().parents[2]
-PROTECTED = ("AGENTS.md", ".gitattributes", ".pi/", "scripts/rethink/", "docs/rethink/tasks.json")
-PROFILES = {"T009": "commission", "T001": "baseline", "T002": "research", "T003": "core-model", "T004": "core-edit", "T005": "core-play", "T006": "core-conditions", "T007": "core-cross-screen", "T011": "batch-commission", "T012": "batch-commission"}
+PROTECTED = ("AGENTS.md", ".gitattributes", ".pi/", "scripts/rethink/", "docs/rethink/tasks.json", "docs/rethink/publication-contract.md")
+PROFILES = {"T009": "commission", "T001": "baseline", "T002": "research", "T003": "core-model", "T004": "core-edit", "T005": "core-play", "T006": "core-conditions", "T007": "core-cross-screen", "T011": "batch-commission", "T012": "batch-commission", "T013": "core-publication"}
 HOST_DEADLINE = ContextVar("host_deadline", default=None)
 ACTIVE_LEASE = ContextVar("active_lease", default=None)
 
@@ -404,6 +404,10 @@ def execute(args):
             context = workspace / ".agent-context"
             context.mkdir()
             atomic_json(context / "task.json", task)
+            if task["id"] == "T013":
+                policy = root / "docs/rethink/publication-contract.md"
+                shutil.copyfile(policy, context / "publication-policy.md")
+                record["publication_policy_sha256"] = hashlib.sha256(policy.read_bytes()).hexdigest()
             if batch_id:
                 atomic_json(context / "batch.json", {**args._batch_context, "base": base})
             if task["id"] == "T002":
@@ -438,6 +442,23 @@ def execute(args):
                                "For T012 inspect the prior commissioning ledger now in this clone and reconcile it with "
                                "previous_runs and the new base; do not invent runtime visibility. Do not run live nested "
                                "supervisors or modify harness/policy/core. Finish promptly for independent review.")
+                if task["id"] == "T013":
+                    prompt += (" Implement only cursor-boundary active snapshot publication/reconciliation. Read the "
+                               "readonly .agent-context/publication-policy.md in full; it is the protected normative P015 "
+                               "contract, not a demand for exact historical parity. Read existing performance/editing APIs, "
+                               "tests and core-t005/t006/t007 ledgers selectively. Prefer a functional operation returning "
+                               "an owned replacement player and release batch; keep immutable Clip nonassignable and "
+                               "avoid shared ownership, a command framework or global discovery. No ticket draws or "
+                               "history/activation/phase reset during publication. Follow the explicit finite-deadline, "
+                               "sustain-suppression, cursor-due-release, checked future-onset/horizon and rejection policies. "
+                               "Only modify src/core/, tests/core/, docs/rethink/; do not change the protected publication "
+                               "contract, queue, scripts or other policy. Preserve every prior core test and keep "
+                               "CoreEditPlay unchanged. Add publication tests and a real self-checking CoreLiveEditPlay "
+                               "executable/CTest entry; both demos and CoreTests are mandatory in fresh 64/32-bit gates. "
+                               "Use existing pinned CppUTest, no third framework. Record exact commands, policy/invariants "
+                               "and limits in docs/rethink/core-t013.md; update behavior/architecture only for actual "
+                               "coverage. Build promptly in ignored dirs or /tmp and reserve independent review budget. "
+                               "Seek, resize, mute/rows, audio/device wiring, persistence and bounded RT remain deferred.")
                 if task["id"] == "T007":
                     prompt += (" Implement captured cross-screen editing scope and atomic repeated edit planning under P006. "
                                "Read P006/P012 in sequencing-research.md/contract JSON and relevant composition/editing APIs "
@@ -691,6 +712,14 @@ def execute(args):
                           "property edits, stale plan/precondition handling, whole-plan failure and one undo/redo group. "
                           "Challenge sustain/articulation ambiguity and retention of prior tests. Persistence, physical "
                           "UI, independent row loops and publication may remain explicitly deferred. "
+                          "For T013 read .agent-context/publication-policy.md and challenge its actual implementation: "
+                          "functional input/output ownership and allocation-failure atomicity, complete expected snapshot "
+                          "guards, exact cursor and unsupported resize, preserved origin/activation/history/iteration, "
+                          "old finite deadlines/velocities/identities, retained sustain suppression, due-at-cursor release "
+                          "ordering/no duplicates, conditional inserted sustain retry, checked aligned pending onsets and "
+                          "horizon, stop/restart on the new snapshot, and identical trace/state across schedule partitions "
+                          "with the same publication sequence. Verify retained CoreEditPlay and real CoreLiveEditPlay, "
+                          "not canned outputs. No muted/seek/device/RT/full historical-parity claim is justified. "
                           "For T011/T012 independently inspect batch.py, changed supervisor lifecycle/budget/recovery, "
                           "test_batch.py and commissioning context/ledgers. Challenge shared caps, blocked/dependency "
                           "scheduling, exclusive lease, exact-parent integration, missing-usage failure and crash recovery. "

@@ -14,6 +14,8 @@ Create a CMake target isolated from legacy hardware/GUI. Implement note/clip/loo
 
 M1 is not a synth, full arranger, or bootable replacement. Its architecture and semantics should already support those additions without universal context objects.
 
+T003–T007's initial host kernel and T010–T012's bounded serial harness are integrated. T013 extends M1 with functional cursor-boundary live snapshot publication before device realization: [P015 contract](publication-contract.md). It preserves phase/history, reconciles old sounding ownership and aligns future onsets without seek/resize/row/device scope. CoreLiveEditPlay must exercise an actual edit/publication/undo trace while retaining the earlier CoreEditPlay. Physical block-boundary swapping and real-time capacities remain M4, not implied by portable publication.
+
 ### M2 — offline synthesis and official persistence import
 
 Reuse selected proven DSP through explicit patch/voice/render interfaces. Import representative official songs/presets through DTO validation. Resolve clip-versus-track patch parameter ownership with evidence. Offline renders and source-linked fixtures are the acceptance evidence.
