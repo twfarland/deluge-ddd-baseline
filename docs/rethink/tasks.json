@@ -123,7 +123,7 @@
     {
       "id": "T014",
       "title": "Bound scheduling events sounding ownership and due-tick work",
-      "status": "pending",
+      "status": "integrated",
       "depends_on": ["T006", "T013", "T010"],
       "deliverables": ["Explicit bounded scheduling API", "Typed atomic cap failures", "Limit retry equivalence and backpressure tests", "CoreBoundedPlay executable and CTest entry", "core-t014.md"],
       "acceptance": ["Protected P016 followed without weakening", "Event sounding and due-tick caps enforced incrementally including silent conditions", "Failure exposes no output consumption or runtime mutation", "Zero exact oversized-state and simultaneous Off On cases tested", "Successful bounded scheduling equals unbounded and prefix retries", "Prior 87 tests and both demos unchanged", "CoreTests and all three demos pass in both ABIs", "No false allocation-free RT CPU or external sink atomicity claim"],

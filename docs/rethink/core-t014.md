@@ -1,6 +1,6 @@
 # T014 — bounded forward scheduling and shell backpressure
 
-Status: **implemented, worker-local evidence only; supervisor gates/review/integration pending**. Base revision `2f196f9ca0effa6d5bf3439ed0aa580dc1a4c58a` plus uncommitted T014 changes. No commit/publish/flash performed. Fresh worker GCC14 Debug 64/32-bit build directories registered/passed **CoreTests and all THREE demos, 4/4 CTest entries per ABI**. Final CoreTests: **105 tests / 6201 checks**, 0 ignored/filtered, including all 87 prior tests unchanged and 18 new tests. This is not trusted acceptance or independent review.
+Status: **independently accepted and integrated** at exact candidate `b578b687d991c99ac4c3bbbc47713663ba7d8897`, task run `20261011T010124Z-115c4629`, bounded batch `20261011T010124Z-e31269c2`. Trusted fresh GCC14 Debug 64/32-bit gates each passed **105 tests / 6201 checks**, 0 ignored/filtered, and all THREE demos (**4/4 CTest entries**). Separate read-only review accepted without findings. Worker evidence below remains separate: base `2f196f9ca0effa6d5bf3439ed0aa580dc1a4c58a` plus then-uncommitted T014 changes. The worker did not commit/publish/flash; the supervisor created and fast-forwarded the exact validated candidate. All 87 prior tests and both prior demos remain unchanged; 18 new tests and CoreBoundedPlay are additional.
 
 Read the complete readonly `.agent-context/scheduling-limits-policy.md` P016, task context, AGENTS.md, rethink README/scope/architecture/behavior, existing performance implementation, performance/condition fixtures and tests selectively, and P015 publication contract/ledger/demo selectively. Protected contracts, queue, scripts, policy and agent context are unchanged. Only `src/core/`, `tests/core/`, `docs/rethink/` are changed.
 
@@ -125,6 +125,16 @@ git status --short
 ```
 
 Worker self-inspection checked local staging, counter arithmetic, validation/error precedence, no unbounded pre-run, release-before-On capacity reuse, owned outputs and permitted file scope. This is **not independent review**. Supervisor still requires trusted fresh GCC14 Debug 64/32-bit gates registering/running CoreTests and all THREE demos, plus separate review at its exact candidate revision. No trusted receipt has been inferred or fabricated.
+
+## Trusted execution, independent review and integration
+
+The supervisor independently executed mounted `/trusted/gates.py core-bounded-play --root /workspace` at exact candidate `b578b687d991c99ac4c3bbbc47713663ba7d8897`, exit 0. Boundary/include/actual compile-source checks, immutable CppUTest pin, fresh 64/32-bit C++23 probes and mandatory actual registration of all four targets passed. Each fresh ABI configure/build/verbose CTest exited 0: **105 tests / 6201 checks**, 0 ignored/filtered, and CoreEditPlay/CoreLiveEditPlay/CoreBoundedPlay, **4/4 entries**. Complete logs: `.agent-runs/20261011T010124Z-115c4629/attempt-0/gates/{stdout,stderr}.log`.
+
+Read-only review inspected protected P016, task/evidence/gate records, complete diff, actual scheduler/header/tests, recording-sink executable and prior demos. It accepted without findings. It specifically challenged incremental enforcement, silent condition work, oversize entry, Off/On reuse, atomic staging/draws, equivalence and retries with publication/history. It did not run commands; allocation-failure atomicity was assessed structurally, not fault-injected. Receipt: the same run's `attempt-0/review.json`.
+
+The parent verified clean exact HEAD/original parent and fast-forwarded `rethink/core-first`; no rebase, merged candidate or inferred acceptance. The batch stopped at its one-task limit after **1024.906 seconds**, no active child, complete observed usage: **28 requests / 818,410 tokens / reported cost $0.4270552**. No repair was needed. Reported pricing is not a hard billing guarantee. Normal container absence/scoped-copy deletion/released JSON lease are separately verified; crash/overnight/device durability is not implied.
+
+Protected-profile preparation passed **93 Python tests on Windows and Linux**, including held-out rejection of any missing required CTest target. Planning: 14 tasks / 16 scenario specifications, not executable coverage. Legacy regression/firmware/device targets were not silently rerun by this core increment.
 
 ## Explicit limitations
 

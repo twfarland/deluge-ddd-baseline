@@ -113,7 +113,9 @@ T013 passed on its first implementation/review in batch `20261011T001155Z-87902c
 
 ## Bounded scheduling
 
-T014 uses `core-bounded-play` and protected [P016](scheduling-limits-contract.md), copied to read-only `.agent-context/scheduling-limits-policy.md` with a recorded digest. The profile requires fresh two-ABI CoreTests plus CoreEditPlay, CoreLiveEditPlay and CoreBoundedPlay; held-out registration fixtures reject omission of any entry. Use the one-task batch command above when T014 is ready. Incremental event/sounding/due-tick caps must preserve error atomicity and condition/publication semantics; stop/restart/publication, allocation-free RT and external sink transactions are not certified by this slice.
+T014 uses `core-bounded-play` and protected [P016](scheduling-limits-contract.md), copied to read-only `.agent-context/scheduling-limits-policy.md` with a recorded digest. The profile requires fresh two-ABI CoreTests plus CoreEditPlay, CoreLiveEditPlay and CoreBoundedPlay; held-out registration fixtures reject omission of any entry. T014 is now integrated and will not automatically rerun; the one-task batch command above remains the pattern for future explicitly queued supported tasks. Incremental event/sounding/due-tick caps must preserve error atomicity and condition/publication semantics; stop/restart/publication, allocation-free RT and external sink transactions are not certified by this slice.
+
+T014 passed its first implementation/review in batch `20261011T010124Z-e31269c2`, run `20261011T010124Z-115c4629`, exact candidate `b578b687d991c99ac4c3bbbc47713663ba7d8897`. Trusted fresh two-ABI gates each ran **105 tests / 6201 checks and all three demos (4/4 CTest entries)**; read-only review accepted without findings. The batch stopped at one task after 1024.906 seconds: 28 requests / 818,410 observed tokens / reported cost $0.4270552. Profile preparation passed 93 Python tests on Windows/Linux. See [core-t014.md](core-t014.md) for error precedence, actual backpressure/retry evidence and limits.
 
 ## Observe/recover
 
