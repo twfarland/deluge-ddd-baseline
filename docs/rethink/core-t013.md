@@ -1,6 +1,6 @@
 # T013 — cursor-boundary active snapshot publication
 
-Status: implemented, worker-tested; **supervisor gates, independent review and integration pending**. Base revision `d6efa3e9486bd8fa80aa15fd9c5f9cbcc4b9cc7d` plus uncommitted T013 files. Only portable cursor-boundary publication/reconciliation is implemented. No commit, publishing, flashing or protected policy/harness changes.
+Status: independently accepted and integrated at exact candidate `be5325e3d1d1c979e2c4cfb17aa1e10aef847aa5`, task run `20261011T001155Z-f7805ab3`, bounded batch `20261011T001155Z-87902cad`. Trusted fresh GCC14 Debug builds passed **87 tests / 5788 checks plus both demos in each 64/32-bit ABI (3/3 CTest entries)**; separate read-only review accepted without findings. Worker evidence below remains separate. Worker base `d6efa3e9486bd8fa80aa15fd9c5f9cbcc4b9cc7d` plus then-uncommitted T013 files. Only portable cursor-boundary publication/reconciliation is implemented. The worker did not commit, publish, flash or modify protected policy/harness; the supervisor created and fast-forwarded the validated candidate.
 
 ## A014 — functional owned publication under P015
 
@@ -67,6 +67,16 @@ git diff --check
 ```
 
 Final worker diff inspection checked local staging/exception atomicity, release order/short-circuit missing-note access, sustain suppression, ceil/multiply horizon arithmetic and permitted file scope. This is **not independent review**; time/budget remains for supervisor review.
+
+## Trusted execution, review and integration
+
+The supervisor independently ran mounted `/trusted/gates.py core-publication --root /workspace` against exact candidate `be5325e3d1d1c979e2c4cfb17aa1e10aef847aa5`, with exit 0. Boundary/include/compile-source checks, fresh 64/32-bit C++23 probes, immutable CppUTest pin, and actual registration of CoreTests/CoreEditPlay/CoreLiveEditPlay passed. Fresh two-ABI configure/build/verbose CTest each exited 0; each reported **87 tests / 5788 checks**, 0 ignored/filtered, the retained six-event demo and the actual eight-event live-edit demo: **3/3 CTest entries**. Complete logs: `.agent-runs/20261011T001155Z-f7805ab3/attempt-0/gates/{stdout,stderr}.log`.
+
+Independent read-only review inspected the protected P015 policy, complete diff, implementation/tests, composition ownership/equality, unchanged CoreEditPlay and CoreLiveEditPlay. It accepted without findings. It assessed allocation-exception atomicity from const inputs/private owned staging, not allocation-failure injection. It did not execute commands, and relied on separately trusted execution evidence. Review receipt: the same run's `attempt-0/review.json`.
+
+The parent verified clean exact candidate HEAD and original base, then fast-forwarded `rethink/core-first`; no rebase/merge or inferred acceptance. The one-task batch stopped at its task limit after **885.344 seconds**, with no active child and complete observed usage: **25 requests / 747,162 tokens / reported cost $0.3918152**. Pricing is telemetry, not a billing guarantee. No repair was needed. Final normal container absence/scoped credential deletion and released JSON lease are separately checked; crash/overnight durability is not claimed.
+
+Before launch, the protected profile/harness suite passed **92 tests on Windows and Linux**. Planning registered 13 tasks / 15 scenario specifications, not executable coverage. This core increment does not silently rerun legacy/firmware/device targets.
 
 ## Explicit limits
 

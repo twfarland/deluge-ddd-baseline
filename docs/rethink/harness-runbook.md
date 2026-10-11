@@ -107,7 +107,9 @@ python scripts/rethink/supervisor.py batch \
   --max-requests 80 --max-tokens 4000000 --max-cost 10 --repairs 1 --integrate
 ```
 
-Use an outer deadline longer than the whole work limit plus cleanup. This now schedules the sole ready supported T013 task; it does not authorize policy edits or flashing.
+Use an outer deadline longer than the whole work limit plus cleanup. At commissioning this selected the sole ready supported T013 task. T013 is now integrated and will not rerun; subsequent batch work requires an explicitly queued supported task. This does not authorize policy edits or flashing.
+
+T013 passed on its first implementation/review in batch `20261011T001155Z-87902cad`, run `20261011T001155Z-f7805ab3`, exact candidate `be5325e3d1d1c979e2c4cfb17aa1e10aef847aa5`. Trusted fresh GCC14 Debug two-ABI gates each ran **87 tests / 5788 checks** and both self-checking demos (**3/3 CTest entries**); independent review accepted without findings. The batch stopped at one task after 885.344 seconds: 25 requests / 747,162 observed tokens / reported cost $0.3918152. The profile/harness suite passed 92 tests on Windows/Linux before launch. See [core-t013.md](core-t013.md) for actual ownership/policy/trace evidence and remaining hardware/RT limits.
 
 ## Observe/recover
 

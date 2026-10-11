@@ -14,7 +14,7 @@ Create a CMake target isolated from legacy hardware/GUI. Implement note/clip/loo
 
 M1 is not a synth, full arranger, or bootable replacement. Its architecture and semantics should already support those additions without universal context objects.
 
-T003–T007's initial host kernel and T010–T012's bounded serial harness are integrated. T013 extends M1 with functional cursor-boundary live snapshot publication before device realization: [P015 contract](publication-contract.md). It preserves phase/history, reconciles old sounding ownership and aligns future onsets without seek/resize/row/device scope. CoreLiveEditPlay must exercise an actual edit/publication/undo trace while retaining the earlier CoreEditPlay. Physical block-boundary swapping and real-time capacities remain M4, not implied by portable publication.
+T003–T007's initial host kernel and T010–T012's bounded serial harness are integrated. T013 extends M1 with functional cursor-boundary live snapshot publication before device realization: [P015 contract](publication-contract.md). It preserves phase/history, reconciles old sounding ownership and aligns future onsets without seek/resize/row/device scope. T013 is now independently accepted at `be5325e3`: 87 tests / 5788 checks per ABI and both demos. CoreLiveEditPlay exercises an actual edit/publication/undo trace while retaining the earlier CoreEditPlay. Next scope should establish bounded event/output backpressure and failure semantics before claiming device readiness. Physical block-boundary swapping and real-time capacities remain M4, not implied by portable publication.
 
 ### M2 — offline synthesis and official persistence import
 

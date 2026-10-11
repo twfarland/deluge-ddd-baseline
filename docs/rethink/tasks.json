@@ -114,7 +114,7 @@
     {
       "id": "T013",
       "title": "Publish active authored snapshots and reconcile sounding ownership",
-      "status": "pending",
+      "status": "integrated",
       "depends_on": ["T004", "T005", "T006", "T007", "T010"],
       "deliverables": ["Functional owned playback publication API", "Sounding and pending-onset reconciliation", "Publication/partition/history/overflow tests", "CoreLiveEditPlay executable and CTest entry", "core-t013.md"],
       "acceptance": ["Protected P015 contract followed without weakening", "Cursor/clip/stale/resize guards reject atomically", "Removed/pitch/kind/due voices release once with original identity", "Retained finite deadlines and sustained suppression survive property edits", "Phase history and activation preserved without random draws or retroactive onsets", "Identical publication boundaries are invariant to schedule partitions", "CoreTests CoreEditPlay and CoreLiveEditPlay pass in both ABIs", "No false seek mute device RT allocation or historical-parity claims"],
