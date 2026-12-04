@@ -186,7 +186,7 @@
     {
       "id": "T021",
       "title": "Render bounded offline mono sine voices with explicit discrete ADSR",
-      "status": "pending",
+      "status": "integrated",
       "depends_on": ["T020"],
       "deliverables": ["Checked immutable sine envelope patch", "Functional owned bounded renderer", "Independent numeric partition identity and error tests", "CoreRenderPlay and render-block fault case", "core-t021.md"],
       "acceptance": ["Protected P023 followed", "All previous tests demos and observer sources unchanged", "No services global clock device file discovery", "Exact scoped sample/event/envelope/phase/retirement semantics", "Full identity pairing pitch velocity duplicate missing errors", "Finite frame event and retained-voice caps atomic errors and retry", "PCM and complete runtime partition equivalent within declared tolerance", "Actual native composition performance sample mapping render demo", "Eleven ordinary/native sanitized targets and24fault reports", "No audible official parity allocation-free RT or hardware claim"],
