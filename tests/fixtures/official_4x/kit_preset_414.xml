@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<kit firmwareVersion="4.1.4" earliestCompatibleFirmware="4.1.0">
+    <soundSources>
+        <sound name="Kick">
+            <osc1 type="sine" />
+            <defaultParams env1Attack="1" env1Decay="20" env1Sustain="0" env1Release="10" />
+        </sound>
+        <sound name="Hat">
+            <osc1 type="noise" />
+            <defaultParams env1Attack="0" env1Decay="12" env1Sustain="0" env1Release="8" />
+        </sound>
+    </soundSources>
+</kit>

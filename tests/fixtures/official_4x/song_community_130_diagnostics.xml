@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<song firmwareVersion="c1.3.0" earliestCompatibleFirmware="4.1.0" sessionLayout="1">
+    <gridLayout enabled="1" />
+    <instruments>
+        <sound name="CommLead">
+            <osc1 type="square" />
+            <defaultParams env1Attack="5" env1Decay="20" env1Sustain="600" env1Release="15" />
+        </sound>
+    </instruments>
+    <sections>
+        <section id="0" numRepeats="-1" />
+    </sections>
+    <sessionClips>
+        <instrumentClip inKeyMode="1" length="24" section="0" instrumentPresetName="CommLead">
+            <noteRows>
+                <noteRow y="60" noteDataWithLift="0x00000000000000066440140000000C00000006644040" noteDataWithSplitProb="0x0000000000000006644014000000" />
+            </noteRows>
+        </instrumentClip>
+    </sessionClips>
+</song>

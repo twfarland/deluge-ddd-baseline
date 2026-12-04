@@ -164,4 +164,6 @@ Domain code performs no filesystem/display/clock reads. Time and randomness are 
   - *Consequences:* `src/core` retains pure value semantics for authored Composition/Editing, while Performance/Audio gain an explicit caller-owned fixed-capacity RT step API alongside host conveniences. M2–M4 tasks are larger but still bounded and independently gated.
   - *Validating experiments:* `T022` ARM build + footprint report; `T023` zero-allocation steady-state proof via `allocation_observer`; `T025`+`T026` importing and offline-rendering a real official 4.x song clip through an adapted legacy DSP path.
 
+- A023: **Clip-versus-track patch parameter ownership ([T025](core-t025.md)).** Track owns the canonical base patch definition from `<instruments>/<sound>` or `<kit>/<soundSources>`. Clip-level `<params>`/`<modKnobs>` overrides in `<instrumentClip>` are preserved as an explicit optional clip-level override layer and diagnosed via `ClipPatchOverridePresent` rather than mutating the Track base patch.
+
 Future decisions should state context, decision, alternatives, consequences and validating experiment. Revising an ADR is allowed; silently contradicting it is not.

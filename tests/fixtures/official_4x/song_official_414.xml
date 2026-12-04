@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<song firmwareVersion="4.1.4" earliestCompatibleFirmware="4.1.0" rootNote="0">
+    <instruments>
+        <sound name="Lead1">
+            <osc1 type="saw" />
+            <defaultParams env1Attack="16" env1Decay="32" env1Sustain="700" env1Release="24" />
+        </sound>
+        <kit name="Kit1" />
+    </instruments>
+    <sections>
+        <section id="0" numRepeats="-1" />
+        <section id="1" numRepeats="2" />
+    </sections>
+    <sessionClips>
+        <instrumentClip inKeyMode="1" length="24" section="0" instrumentPresetName="Lead1">
+            <params env1Release="48" />
+            <noteRows>
+                <noteRow y="60" noteDataWithLift="0x000000000000000C644014" />
+                <noteRow y="48" noteDataWithLift="0x0000000000000018504014" />
+                <noteRow y="64" noteDataWithLift="0x0000000C0000000660400A" />
+                <noteRow y="67" noteDataWithLift="0x000000120000000660408A" />
+            </noteRows>
+        </instrumentClip>
+        <instrumentClip inKeyMode="1" length="24" section="1" instrumentPresetName="Lead1">
+            <noteRows>
+                <noteRow y="72" noteDataWithLift="0x000000000000000C704014" />
+            </noteRows>
+        </instrumentClip>
+        <instrumentClip inKeyMode="0" length="24" section="0" instrumentPresetName="Kit1">
+            <noteRows>
+                <noteRow y="36" length="24" noteDataWithLift="0x0000000000000006784014" />
+                <noteRow y="42" length="18" noteDataWithLift="0x00000000000000065A4016" />
+            </noteRows>
+        </instrumentClip>
+    </sessionClips>
+</song>

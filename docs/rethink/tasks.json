@@ -222,7 +222,7 @@
     {
       "id": "T025",
       "title": "Build official 4.x XML song/preset importer and verified fixture corpus",
-      "status": "pending",
+      "status": "integrated",
       "depends_on": ["T024"],
       "deliverables": ["src/adapters/persistence XML DTO parser and domain translator", "Representative official 4.x song and synth/kit preset fixture corpus with provenance", "Clip-versus-track patch parameter ownership decision record", "Explicit diagnostics for unsupported community fields"],
       "acceptance": ["Imported official fixtures produce validated Project/Track/Clip aggregates", "Synth/kit presets exclude note patterns while songs preserve them (CORE-002)", "Unsupported community fields emit explicit diagnostics rather than silently mutating song meaning", "No filesystem discovery inside src/core; byte-span/stream boundary stays in adapter"],

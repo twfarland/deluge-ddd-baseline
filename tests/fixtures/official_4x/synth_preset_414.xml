@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<sound firmwareVersion="4.1.4" earliestCompatibleFirmware="4.1.0" name="WarmSaw">
+    <osc1 type="saw" />
+    <defaultParams env1Attack="10" env1Decay="40" env1Sustain="800" env1Release="30" />
+</sound>
