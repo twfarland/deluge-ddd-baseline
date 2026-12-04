@@ -1,0 +1,10 @@
+# Layered ARMv7-A cross-compilation and QEMU user-mode verification image (T022).
+# Builds on deluge-rethink:local (Ubuntu 24.04 + GCC 14).
+FROM deluge-rethink:local
+USER root
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    gcc-14-arm-linux-gnueabihf g++-14-arm-linux-gnueabihf \
+    binutils-arm-linux-gnueabihf qemu-user \
+    && rm -rf /var/lib/apt/lists/*
+USER agent
+WORKDIR /workspace

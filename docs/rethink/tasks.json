@@ -195,7 +195,7 @@
     {
       "id": "T022",
       "title": "Unblock ARM cross-compilation for src/core and record firmware toolchain baseline",
-      "status": "pending",
+      "status": "integrated",
       "depends_on": ["T020"],
       "deliverables": ["Reproducible ARMv7-A cross-compile configuration for src/core", "Object-size and static-footprint report", "Updated legacy firmware/QEMU build ledger"],
       "acceptance": ["src/core compiles cleanly for ARMv7-A with -Werror and zero legacy includes", "Binary section sizes (.text/.rodata/.bss) recorded with exact compiler flags", "Legacy DBT firmware build and QEMU status executed or honestly marked blocked with exact remediation", "No hardware timing or flashing claim"],
