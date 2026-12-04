@@ -204,7 +204,7 @@
     {
       "id": "T023",
       "title": "Establish zero-allocation steady-state RT step boundary over caller-owned buffers",
-      "status": "pending",
+      "status": "integrated",
       "depends_on": ["T021"],
       "deliverables": ["Fixed-capacity/caller-buffer RT step API for schedule, sample mapping, and block render", "Zero-allocation steady-state verification in isolated allocation_observer tests", "Equivalence tests against host functional APIs"],
       "acceptance": ["Steady-state audio-block step performs exactly 0 dynamic heap allocations verified by allocation_observer", "Output event traces and PCM match existing host functional APIs across partitioned windows", "All prior core, allocation, and sanitizer targets remain green", "Explicitly documents remaining non-RT setup/publication boundaries; no hardware ISR timing claim"],
