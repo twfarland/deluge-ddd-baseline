@@ -348,6 +348,44 @@ std::expected<RtScheduleResult, PlaybackError> RtClipPlayer::scheduleInto(
     return RtScheduleResult{eventCount, consumed};
 }
 
+std::expected<std::size_t, PlaybackError> RtClipPlayer::stopInto(
+    AbsoluteTick at, std::span<TimedEvent> releaseBuffer) {
+    if (at != cursor_) return std::unexpected(PlaybackError::InvalidWindow);
+    if (sounding_.size() > releaseBuffer.size()) return std::unexpected(PlaybackError::EventLimit);
+    const std::size_t count = sounding_.size();
+    for (std::size_t i = 0; i < count; ++i) {
+        releaseBuffer[i] = makeEvent(at, EventKind::Off, sounding_[i]);
+    }
+    sounding_.clear();
+    for (auto& onset : nextOnsets_) onset.reset();
+    active_ = false;
+    history_ = {};
+    return count;
+}
+
+std::expected<void, PlaybackError> RtClipPlayer::activateInPlace(
+    ActivationId newActivation, AbsoluteTick origin) {
+    if (newActivation.value() <= activation_.value()) {
+        return std::unexpected(PlaybackError::ActivationNotIncreasing);
+    }
+    const auto notes = clip_.notes();
+    for (std::size_t i = 0; i < notes.size(); ++i) {
+        auto onset = addTicks(origin, notes[i].onset().value());
+        if (!onset) return std::unexpected(PlaybackError::TimeOverflow);
+        stagedNextOnsets_[i] = onset;
+    }
+    std::swap(nextOnsets_, stagedNextOnsets_);
+    sounding_.clear();
+    stagedSounding_.clear();
+    activation_ = newActivation;
+    origin_ = origin;
+    cursor_ = origin;
+    musicalOrigin_ = *MusicalPosition::create(0);
+    active_ = true;
+    history_ = {};
+    return {};
+}
+
 std::expected<std::size_t, SampleClockError> mapSampleEventsInto(
     const SampleClock& clock,
     std::span<const TimedEvent> events,

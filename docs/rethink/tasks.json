@@ -213,7 +213,7 @@
     {
       "id": "T024",
       "title": "Extend core to multi-track Project, Kit rows with independent loops, and Section launch",
-      "status": "pending",
+      "status": "integrated",
       "depends_on": ["T023"],
       "deliverables": ["Project, Track, Synth/Kit clip alternatives, and Section aggregates in src/core", "Multi-track RT-bounded performance scheduler with independent Kit row loops", "Multi-track edit/undo/launch integration executable and tests"],
       "acceptance": ["No ModelStack, currentSong, or legacy includes in src/core", "Independent Kit row loop lengths and N-of-M iteration work deterministically", "Section launch and view-vs-playback independence follow P013/CORE-013", "Steady-state multi-track step preserves zero-allocation RT contract", "All 64/32-bit and sanitizer gates pass"],

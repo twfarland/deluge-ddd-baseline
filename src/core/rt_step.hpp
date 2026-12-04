@@ -41,6 +41,16 @@ public:
         std::span<TimedEvent> eventBuffer,
         SchedulingLimits limits);
 
+    // Steady-state RT stop/deactivate: 0 dynamic heap allocations.
+    // Emits Off for all sounding events into `releaseBuffer` and deactivates.
+    std::expected<std::size_t, PlaybackError> stopInto(
+        AbsoluteTick at, std::span<TimedEvent> releaseBuffer);
+
+    // Steady-state RT re-activation: 0 dynamic heap allocations.
+    // Must be stopped (or inactive); activates at `origin` with increasing `newActivation`.
+    std::expected<void, PlaybackError> activateInPlace(
+        ActivationId newActivation, AbsoluteTick origin);
+
     ActivationId activation() const noexcept { return activation_; }
     AbsoluteTick origin() const noexcept { return origin_; }
     AbsoluteTick cursor() const noexcept { return cursor_; }
