@@ -75,6 +75,28 @@ private:
         }
     }
 
+    static bool appendUtf8(std::string& out, std::uint32_t cp) {
+        if (cp == 0 || cp > 0x10FFFFu || (cp >= 0xD800u && cp <= 0xDFFFu)) {
+            return false;
+        }
+        if (cp <= 0x7Fu) {
+            out.push_back(static_cast<char>(cp));
+        } else if (cp <= 0x7FFu) {
+            out.push_back(static_cast<char>(0xC0u | (cp >> 6)));
+            out.push_back(static_cast<char>(0x80u | (cp & 0x3Fu)));
+        } else if (cp <= 0xFFFFu) {
+            out.push_back(static_cast<char>(0xE0u | (cp >> 12)));
+            out.push_back(static_cast<char>(0x80u | ((cp >> 6) & 0x3Fu)));
+            out.push_back(static_cast<char>(0x80u | (cp & 0x3Fu)));
+        } else {
+            out.push_back(static_cast<char>(0xF0u | (cp >> 18)));
+            out.push_back(static_cast<char>(0x80u | ((cp >> 12) & 0x3Fu)));
+            out.push_back(static_cast<char>(0x80u | ((cp >> 6) & 0x3Fu)));
+            out.push_back(static_cast<char>(0x80u | (cp & 0x3Fu)));
+        }
+        return true;
+    }
+
     static std::expected<std::string, ImportError> decodeAttrEntities(std::string_view raw) {
         std::string out;
         out.reserve(raw.size());
@@ -91,7 +113,21 @@ private:
             else if (ent == "gt") out.push_back('>');
             else if (ent == "quot") out.push_back('"');
             else if (ent == "apos") out.push_back('\'');
-            else return std::unexpected(ImportError::MalformedXml);
+            else if (ent.size() >= 2 && ent[0] == '#') {
+                std::uint32_t cp = 0;
+                const bool isHex = (ent[1] == 'x' || ent[1] == 'X');
+                const auto digits = isHex ? ent.substr(2) : ent.substr(1);
+                if (digits.empty()) return std::unexpected(ImportError::MalformedXml);
+                const int base = isHex ? 16 : 10;
+                const auto* first = digits.data();
+                const auto* last = digits.data() + digits.size();
+                auto [ptr, ec] = std::from_chars(first, last, cp, base);
+                if (ec != std::errc{} || ptr != last || !appendUtf8(out, cp)) {
+                    return std::unexpected(ImportError::MalformedXml);
+                }
+            } else {
+                return std::unexpected(ImportError::MalformedXml);
+            }
             i = semi;
         }
         return out;
@@ -555,11 +591,65 @@ std::expected<ImportedSong, ImportError> importOfficialSongXml(std::string_view 
     auto project = core::Project::create(tracks, sections);
     if (!project) return std::unexpected(ImportError::DomainValidationFailed);
 
+    if (root->firstChild("arrangementOnlyTracks")) {
+        diagnostics.push_back({
+            DiagnosticSeverity::Warning,
+            DiagnosticCode::UnsupportedArrangementOnlyTrack,
+            "arrangementOnlyTracks",
+            "Legacy arrangementOnlyTracks element detected; explicit <arrangement> regions are supported"});
+    }
+
+    std::optional<core::Arrangement> arrangement;
+    if (const auto* arrNode = root->firstChild("arrangement")) {
+        std::vector<core::ArrangementRegion> regions;
+        std::uint32_t autoRegionId = 1;
+        for (const auto& regNode : arrNode->children) {
+            if (regNode.name != "region") continue;
+            const auto rawId = regNode.attr("id")
+                                   ? parseInt<std::uint32_t>(*regNode.attr("id"))
+                                   : std::optional<std::uint32_t>(autoRegionId++);
+            const auto rawTrack = parseInt<std::uint32_t>(regNode.attr("trackId").value_or(""));
+            const auto rawClip = parseInt<std::uint32_t>(regNode.attr("clipId").value_or(""));
+            const auto rawStart = parseInt<std::uint64_t>(regNode.attr("start").value_or(""));
+            const auto rawLen = parseInt<std::uint32_t>(regNode.attr("length").value_or(""));
+            if (!rawId || !rawTrack || !rawClip || !rawStart || !rawLen) {
+                return std::unexpected(ImportError::InvalidAttributeValue);
+            }
+            auto rid = core::RegionId::create(*rawId);
+            auto tid = core::TrackId::create(*rawTrack);
+            auto cid = core::ClipId::create(*rawClip);
+            auto start = core::AbsoluteTick::create(*rawStart);
+            auto len = core::TickDuration::create(*rawLen);
+            if (!rid || !tid || !cid || !start || !len) {
+                return std::unexpected(ImportError::DomainValidationFailed);
+            }
+            // Verify referenced track/clip actually exists in project.
+            bool refValid = false;
+            for (const auto& tr : project->tracks()) {
+                if (tr.id() == *tid) {
+                    for (const auto& cd : tr.clips()) {
+                        if (core::clipIdOf(cd) == *cid) {
+                            refValid = true;
+                            break;
+                        }
+                    }
+                    break;
+                }
+            }
+            if (!refValid) return std::unexpected(ImportError::DomainValidationFailed);
+            regions.push_back(core::ArrangementRegion{*rid, *tid, *cid, *start, *len});
+        }
+        auto builtArr = core::Arrangement::create(regions);
+        if (!builtArr) return std::unexpected(ImportError::DomainValidationFailed);
+        arrangement = std::move(*builtArr);
+    }
+
     return ImportedSong{
         std::move(firmwareVersion),
         std::move(*project),
         std::move(trackPatches),
-        std::move(diagnostics)};
+        std::move(diagnostics),
+        std::move(arrangement)};
 }
 
 std::expected<ImportedSynthPreset, ImportError> importOfficialSynthPresetXml(std::string_view xmlBytes) {

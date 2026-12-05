@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include "arranger.hpp"
 #include "project.hpp"
 #include <cstdint>
 #include <expected>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -27,7 +29,8 @@ enum class DiagnosticCode {
     UnsupportedCommunityNoteFormat,
     UnsupportedConditionByte,
     IgnoredPresetNoteData,
-    ClipPatchOverridePresent
+    ClipPatchOverridePresent,
+    UnsupportedArrangementOnlyTrack
 };
 
 struct ImportDiagnostic final {
@@ -54,6 +57,7 @@ struct ImportedSong final {
     core::Project project;
     std::vector<ImportedPatchSummary> trackPatches;
     std::vector<ImportDiagnostic> diagnostics;
+    std::optional<core::Arrangement> arrangement{};
 };
 
 // CORE-002: Synth and Kit presets intentionally exclude note patterns.

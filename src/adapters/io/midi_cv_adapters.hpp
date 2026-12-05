@@ -33,6 +33,7 @@ enum class MidiMessageKind : std::uint8_t {
     ControlChange = 0xB0,
     ClockPulse = 0xF8,
     Start = 0xFA,
+    Continue = 0xFB,
     Stop = 0xFC
 };
 

@@ -863,6 +863,117 @@
         "CORE-025",
         "CORE-033"
       ]
+    },
+    {
+      "id": "T034",
+      "title": "Complete official 4.x XML persistence with song/preset exporter, numeric entities, and arrangement round-trip",
+      "status": "integrated",
+      "depends_on": [
+        "T025",
+        "T028",
+        "T033"
+      ],
+      "deliverables": [
+        "Official 4.x XML song and synth/kit preset exporter (official_xml_exporter.{hpp,cpp})",
+        "Numeric XML character reference decoding (&#...; / &#x...;) and arrangement region import/export",
+        "Round-trip, escaping, CORE-002 preset note exclusion, and cap/malformed tests"
+      ],
+      "acceptance": [
+        "Song export -> import roundtrips Project (SynthClips, KitClips/KitRows, all 35 N-of-M iterations, Fresh/Latched, SustainedLoop, Sections) and Arrangement",
+        "Synth and Kit preset export strictly excludes note patterns (CORE-002)",
+        "Numeric character references decode to valid UTF-8 and reject invalid/surrogate/zero codepoints",
+        "All output byte caps and malformed inputs fail atomically without filesystem globals"
+      ],
+      "scenarios": [
+        "CORE-002",
+        "CORE-009",
+        "CORE-014",
+        "CORE-026",
+        "CORE-034"
+      ]
+    },
+    {
+      "id": "T035",
+      "title": "Implement bidirectional MIDI/MPE/Clock input adapters and LiveRecorder bridge",
+      "status": "integrated",
+      "depends_on": [
+        "T028",
+        "T032"
+      ],
+      "deliverables": [
+        "MidiMpeInputAdapter decoding Standard/Omni/MPE NoteOn, vel-0 NoteOff, per-note bend/pressure/CC74, and transport realtime messages",
+        "ExternalClockSync mapping 24-PPQN pulses to exact rational TicksPerQuarter without float drift",
+        "LiveRecorder bridge feeding decoded MIDI input into atomic reversible NoteChangeSet commits"
+      ],
+      "acceptance": [
+        "MIDI NoteOn with velocity 0 normalizes cleanly to NoteOff",
+        "MPE per-note pitch bend, channel pressure, and CC74 associate strictly with the active note on that member channel",
+        "ExternalClockSync preserves exact tick timing across divisions without drift or overflow",
+        "Decoded MIDI notes record into Clip via LiveRecorder with single-undo reversibility"
+      ],
+      "scenarios": [
+        "CORE-028",
+        "CORE-032",
+        "CORE-035"
+      ]
+    },
+    {
+      "id": "T036",
+      "title": "Complete OLED and classic 7-segment numeric semantic UI flows across Session, Arranger, Clip, and Kit views",
+      "status": "integrated",
+      "depends_on": [
+        "T029",
+        "T030",
+        "T031",
+        "T032"
+      ],
+      "deliverables": [
+        "P012 quick-tap vs hold threshold and modification-cancellation interpreter",
+        "Session view and Arranger view semantic pad/LED grids, gesture interpreters, and P013 mode-transition actions",
+        "Clip/Kit tool and parameter-edit action dispatch with OLED and classic 4-char 7-segment numeric display models"
+      ],
+      "acceptance": [
+        "Quick unmodified head tap <= threshold deletes on release; hold > threshold or parameter modification cancels deletion (P012)",
+        "Session and Arranger view navigation preserves playback mode while explicit launch/override emits P013 actions",
+        "Both OLED and 4-char 7-segment numeric models render Session, Arranger, Clip, Kit, Mute, Multiply, CrossScreen, and Record states",
+        "Zero display/selection state enters src/core Composition aggregates"
+      ],
+      "scenarios": [
+        "CORE-001",
+        "CORE-003",
+        "CORE-006",
+        "CORE-012",
+        "CORE-013",
+        "CORE-029",
+        "CORE-036"
+      ]
+    },
+    {
+      "id": "T037",
+      "title": "Build end-to-end Layer 2 integration executable and verify full 64/32/ASan/ARMv7-A gates",
+      "status": "integrated",
+      "depends_on": [
+        "T034",
+        "T035",
+        "T036"
+      ],
+      "deliverables": [
+        "CoreLayer2Play executable and CTest target exercising MIDI input -> LiveRecorder -> UI flows -> XML export/import -> RT scheduler -> MIDI/CV outputs",
+        "Layer 2 unit/regression test suite (layer2_completion_test.cpp)",
+        "Layer 2 completion ledger (docs/rethink/core-layer2-complete.md)"
+      ],
+      "acceptance": [
+        "CoreLayer2Play passes deterministically on 64-bit, 32-bit, ASan/UBSan/LSan, and ARMv7-A/qemu-arm",
+        "All 17 CTest entries pass across 64/32-bit and ARMv7-A/qemu-arm (16/16 under ASan -E CoreAllocationTests)",
+        "Plan consistency check, 110 harness tests, and 0 forbidden legacy include boundary scan pass",
+        "Physical hardware timing and bare-metal DBT linking remain honestly labeled hardware-unverified/blocked"
+      ],
+      "scenarios": [
+        "CORE-034",
+        "CORE-035",
+        "CORE-036",
+        "CORE-037"
+      ]
     }
   ]
 }

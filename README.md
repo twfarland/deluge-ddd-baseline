@@ -37,13 +37,13 @@ src/deluge/               Untouched legacy firmware tree (reference / adapter or
 
 ## Current Progress
 
-All **33 / 33** tasks in the initial + Layer 1 queue (`T001`–`T033`) are `integrated`. Against the full goal of a bootable, playable official-4.x-class replacement baseline (**~45–50% overall**):
+All **37 / 37** tasks across Layers 1 and 2 (`T001`–`T037`) are `integrated`. Against the full goal of a bootable, playable official-4.x-class replacement baseline (**~60% overall**):
 
 | Layer | Progress | Summary |
 |---|---:|---|
-| **Layer 1 — DDD Core & Sequencing (`src/core`)** | **100%** | Complete zero-legacy C++23 domain core (`102.5 KiB` `-Os` / `168.5 KiB` `-O3`, `0 B` `.bss` on ARMv7-A Cortex-A9/NEON). Passes 64-bit, 32-bit, ASan/UBSan/LSan, zero-alloc RT checks, and ARMv7-A/`qemu-arm` (`16/16` CTest). See [core-layer1-complete.md](docs/rethink/core-layer1-complete.md). |
-| **Layer 2 — Persistence, I/O & Semantic UI (`src/adapters`)** | **~50%** | Official 4.x XML importer, MIDI/MPE/CV outputs, and initial OLED/numeric UI adapters done. Next: XML exporter, bidirectional MIDI/MPE input, full Session/Arranger/Clip/Kit UI flows. |
-| **Layer 3 — Audio DSP, Effects & Sample Media (`src/audio`)** | **~15–20%** | Explicit `src/audio` contract + bit-exact Q31 subtractive/SVF/ADSR proof done. Full 4.x modulation matrix, FM, wavetable, effects, and SD sample streaming remain. |
+| **Layer 1 — DDD Core & Sequencing (`src/core`)** | **100%** | Complete zero-legacy C++23 domain core (`102.5 KiB` `-Os` / `168.5 KiB` `-O3`, `0 B` `.bss` on ARMv7-A Cortex-A9/NEON). Passes 64-bit, 32-bit, ASan/UBSan/LSan, zero-alloc RT checks, and ARMv7-A/`qemu-arm`. See [core-layer1-complete.md](docs/rethink/core-layer1-complete.md). |
+| **Layer 2 — Persistence, I/O & Semantic UI (`src/adapters`)** | **100%** | Complete official 4.x XML song/preset importer & exporter (`CORE-002` preset exclusion, `<arrangement>` round-trip, numeric entities), bidirectional MIDI/MPE/CV/24-PPQN clock adapters + `LiveRecorder` bridge, and full OLED + classic 7-segment numeric Session/Arranger/Clip/Kit UI flows (`17/17` CTest including `CoreLayer2Play`). See [core-layer2-complete.md](docs/rethink/core-layer2-complete.md). |
+| **Layer 3 — Audio DSP, Effects & Sample Media (`src/audio`)** | **~15–20%** | Explicit `src/audio` contract + bit-exact Q31 subtractive/SVF/ADSR proof done. Next: full 4.x modulation matrix, FM, wavetable, effects, and SD sample streaming/time-stretch. |
 | **Layer 4 — Bare-Metal RZ/A1L Bring-Up & Legacy Deletion** | **~5–10%** | ARMv7-A/QEMU user-mode execution verified; bare-metal `arm-none-eabi-g++` (DBT v22) linking, physical hardware bench timing (`hardware-unverified`), and deleting superseded `src/deluge/` paths remain. |
 
 ## Verification

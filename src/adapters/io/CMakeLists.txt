@@ -2,7 +2,7 @@
 cmake_minimum_required(VERSION 3.24)
 project(DelugeIoAdapters LANGUAGES CXX)
 
-add_library(deluge_io_adapters STATIC midi_cv_adapters.cpp)
+add_library(deluge_io_adapters STATIC midi_cv_adapters.cpp midi_input_adapter.cpp)
 target_include_directories(deluge_io_adapters PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(deluge_io_adapters PUBLIC deluge_core)
 target_compile_features(deluge_io_adapters PUBLIC cxx_std_23)
