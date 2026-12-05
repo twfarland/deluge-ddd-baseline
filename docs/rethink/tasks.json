@@ -231,7 +231,7 @@
     {
       "id": "T026",
       "title": "Bridge one proven legacy DSP path behind src/audio and render an imported official clip",
-      "status": "pending",
+      "status": "integrated",
       "depends_on": ["T025"],
       "deliverables": ["src/audio explicit patch/voice/render interfaces", "src/adapters/dsp wrapper around one proven legacy synthesis or sample voice path", "End-to-end offline demo: official XML import -> RT schedule -> adapted DSP -> PCM"],
       "acceptance": ["src/core remains completely isolated from legacy headers and globals", "Adapted DSP renders caller-owned buffers deterministically on host", "Imported official 4.x clip renders repeatable non-silent PCM with explicit golden/tolerance checks", "No hardware DMA/audio-out timing claim"],
