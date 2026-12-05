@@ -249,7 +249,7 @@
     {
       "id": "T028",
       "title": "Implement Arranger timeline, MIDI/MPE/CV adapter contracts, and audio-clip media boundary",
-      "status": "pending",
+      "status": "integrated",
       "depends_on": ["T024"],
       "deliverables": ["Arrangement regions and Session/Arranger transition scheduling", "Explicit MIDI/MPE/CV/clock adapter contracts with recording fixtures", "Sample asset identity and audio-clip/recording media boundary contracts"],
       "acceptance": ["Session and Arranger remain exclusive playback alternatives independent of UI view", "MIDI/MPE/CV adapters consume scheduled core events deterministically without hardware globals", "Audio clip playback/recording separates authored region from cached sample media", "All host and sanitizer gates pass"],
