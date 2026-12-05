@@ -974,6 +974,128 @@
         "CORE-036",
         "CORE-037"
       ]
+    },
+    {
+      "id": "T038",
+      "title": "Implement official 4.x subtractive synth engine with dual osc/ADSR/LFO, modulation matrix, and stereo output",
+      "status": "pending",
+      "depends_on": [
+        "T026",
+        "T037"
+      ],
+      "deliverables": [
+        "SubtractiveVoiceEngine (dual osc + pulse width + detune + seeded noise, Env1/Env2, LFO1/LFO2, LP/HP/BP SVF, stereo pan)",
+        "Fixed-capacity ModulationMatrix (Source -> Destination with checked depth)",
+        "Zero-allocation steady-state stereo renderBlock verified via allocation_observer and partition-invariance tests"
+      ],
+      "acceptance": [
+        "Zero dynamic heap allocations in steady-state stereo renderBlock verified by allocation_observer",
+        "All modulation routings (Env2/LFO1/LFO2/Velocity/MPE -> Pitch/Cutoff/Resonance/Volume/Pan) produce bounded finite stereo output",
+        "Segmented vs unsplit stereo renders match within tolerance and preserve exact voice state",
+        "Zero legacy/global/RNG discovery inside src/audio"
+      ],
+      "scenarios": [
+        "CORE-038"
+      ]
+    },
+    {
+      "id": "T039",
+      "title": "Implement original 4.x 2-operator FM and multi-frame Wavetable synthesis engines",
+      "status": "pending",
+      "depends_on": [
+        "T038"
+      ],
+      "deliverables": [
+        "OriginalFmVoiceEngine (Carrier + Modulator1/Modulator2 ratios, feedback, operator envelopes; excludes DX7)",
+        "WavetableVoiceEngine (immutable multi-frame wavetable asset with bilinear sample/frame morph interpolation)",
+        "Zero-allocation stereo rendering, partition invariance, and numeric stability tests"
+      ],
+      "acceptance": [
+        "Both FM and Wavetable engines render deterministically into caller-owned stereo buffers with 0 steady-state allocations",
+        "FM feedback and extreme modulation depths remain finite and bounded without NaN/Inf across MIDI pitches 0..127",
+        "Wavetable frame morphing smoothly interpolates across tables and rejects invalid table dimensions atomically",
+        "No community DX7 surface enters src/audio"
+      ],
+      "scenarios": [
+        "CORE-039"
+      ]
+    },
+    {
+      "id": "T040",
+      "title": "Implement zero-allocation official 4.x stereo FX rack and multi-track master mixer",
+      "status": "pending",
+      "depends_on": [
+        "T038"
+      ],
+      "deliverables": [
+        "Pre-allocated stereo FX processors: Delay (ping-pong/analog), ModFx (Chorus/Flanger/Phaser), Reverb, 2-band EQ, Saturation/Bitcrush, non-automatable Stutter",
+        "StereoMasterMixer summing bounded track buses with send FX and output limiter",
+        "Zero-allocation allocation_observer tests and impulse/decay/stability verification"
+      ],
+      "acceptance": [
+        "All FX processors and StereoMasterMixer perform 0 dynamic heap allocations during steady-state processBlock",
+        "Delay, Reverb, ModFx, EQ, Saturation, and Stutter produce bounded finite stereo output with clean reset",
+        "Stutter remains explicitly non-automatable per CORE-010",
+        "Partitioned vs unsplit FX processing produces identical output"
+      ],
+      "scenarios": [
+        "CORE-010",
+        "CORE-040"
+      ]
+    },
+    {
+      "id": "T041",
+      "title": "Implement bounded cluster sample cache, multisample/Kit sample voice, OLA time-stretch, and Audio Clip looper",
+      "status": "pending",
+      "depends_on": [
+        "T028",
+        "T038"
+      ],
+      "deliverables": [
+        "ClusterSampleCache implementing SampleFrameReader with fixed-capacity LRU cluster residency (src/adapters/media)",
+        "SampleVoiceEngine supporting multisample key-zones, pitch transposition, and ONCE/CUT/LOOP/STRETCH modes (P004)",
+        "Deterministic OLA time-stretch processor and AudioClipLooper / resampling AudioCaptureSink"
+      ],
+      "acceptance": [
+        "ClusterSampleCache enforces fixed cluster limits deterministically with 0 FatFs/filesystem globals",
+        "SampleVoiceEngine honors P004 CUT/ONCE/LOOP/STRETCH modes and performs 0 steady-state allocations",
+        "OLA time-stretch decouples playback speed from pitch deterministically with bounded finite output",
+        "AudioCaptureSink records/resamples into bounded storage and commits a valid AudioClipRegion that loops in sync"
+      ],
+      "scenarios": [
+        "CORE-004",
+        "CORE-028",
+        "CORE-041"
+      ]
+    },
+    {
+      "id": "T042",
+      "title": "Build end-to-end Layer 3 audio integration executable (CoreLayer3Play) and verify full 64/32/ASan/ARMv7-A gates",
+      "status": "pending",
+      "depends_on": [
+        "T038",
+        "T039",
+        "T040",
+        "T041"
+      ],
+      "deliverables": [
+        "CoreLayer3Play executable and 18th CTest target rendering a full multi-track Subtractive + FM + Wavetable + Multisample + AudioClip + Stereo FX mix",
+        "Layer 3 unit/regression and zero-allocation test suites (layer3_completion_test.cpp, layer3_allocation_test.cpp)",
+        "Layer 3 completion ledger (docs/rethink/core-layer3-complete.md) with ARMv7-A footprint report"
+      ],
+      "acceptance": [
+        "CoreLayer3Play renders repeatable finite stereo PCM with 0 steady-state heap allocations",
+        "All 18 CTest entries pass across 64-bit Debug, 32-bit Debug, and ARMv7-A/qemu-arm (17/17 under ASan -E CoreAllocationTests)",
+        "Plan check, 110 harness tests, and 0 forbidden legacy include scan pass",
+        "Hardware DMA/DAC audio-out timing remains honestly labeled hardware-unverified"
+      ],
+      "scenarios": [
+        "CORE-038",
+        "CORE-039",
+        "CORE-040",
+        "CORE-041",
+        "CORE-042"
+      ]
     }
   ]
 }
