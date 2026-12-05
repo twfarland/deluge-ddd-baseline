@@ -978,7 +978,7 @@
     {
       "id": "T038",
       "title": "Implement official 4.x subtractive synth engine with dual osc/ADSR/LFO, modulation matrix, and stereo output",
-      "status": "pending",
+      "status": "integrated",
       "depends_on": [
         "T026",
         "T037"
@@ -1001,7 +1001,7 @@
     {
       "id": "T039",
       "title": "Implement original 4.x 2-operator FM and multi-frame Wavetable synthesis engines",
-      "status": "pending",
+      "status": "integrated",
       "depends_on": [
         "T038"
       ],
@@ -1023,7 +1023,7 @@
     {
       "id": "T040",
       "title": "Implement zero-allocation official 4.x stereo FX rack and multi-track master mixer",
-      "status": "pending",
+      "status": "integrated",
       "depends_on": [
         "T038"
       ],
@@ -1046,7 +1046,7 @@
     {
       "id": "T041",
       "title": "Implement bounded cluster sample cache, multisample/Kit sample voice, OLA time-stretch, and Audio Clip looper",
-      "status": "pending",
+      "status": "integrated",
       "depends_on": [
         "T028",
         "T038"
@@ -1071,7 +1071,7 @@
     {
       "id": "T042",
       "title": "Build end-to-end Layer 3 audio integration executable (CoreLayer3Play) and verify full 64/32/ASan/ARMv7-A gates",
-      "status": "pending",
+      "status": "integrated",
       "depends_on": [
         "T038",
         "T039",

@@ -1,0 +1,180 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+
+#include "patch.hpp"
+#include "voice_engine.hpp"
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <expected>
+#include <span>
+#include <vector>
+
+namespace deluge::audio {
+
+struct StereoBufferView final {
+    std::span<float> left;
+    std::span<float> right;
+};
+
+enum class MultiModeFilterKind : std::uint8_t {
+    Off = 0,
+    LowPass = 1,
+    HighPass = 2,
+    BandPass = 3
+};
+
+struct OscillatorSpec final {
+    Waveform waveform{Waveform::Saw};
+    float pulseWidth{0.5f};        // [0.05, 0.95]
+    std::int8_t transposeSemi{0};  // [-48, +48]
+    float detuneCents{0.0f};       // [-50, +50]
+    float level{1.0f};             // [0.0, 1.0]
+    bool operator==(const OscillatorSpec&) const = default;
+};
+
+struct LfoSpec final {
+    Waveform waveform{Waveform::Sine};
+    float rateHz{2.0f}; // [0.01, 50.0]
+    bool operator==(const LfoSpec&) const = default;
+};
+
+enum class ModSource : std::uint8_t {
+    Env2 = 0,
+    Lfo1 = 1,
+    Lfo2 = 2,
+    Velocity = 3,
+    Aftertouch = 4,
+    Slide = 5
+};
+
+enum class ModDest : std::uint8_t {
+    PitchSemitones = 0,
+    Osc2PitchSemitones = 1,
+    OscMix = 2,
+    Cutoff = 3,
+    Resonance = 4,
+    Volume = 5,
+    Pan = 6
+};
+
+struct ModRoute final {
+    ModSource source;
+    ModDest dest;
+    float depth; // [-1.0, +1.0]
+    bool operator==(const ModRoute&) const = default;
+};
+
+constexpr std::size_t kMaxModRoutes = 16;
+
+struct SubtractivePatchSpec final {
+    OscillatorSpec osc1{};
+    OscillatorSpec osc2{Waveform::Square, 0.5f, 0, 7.0f, 0.5f};
+    bool osc2Sync{false};
+    float noiseLevel{0.0f}; // [0.0, 1.0]
+    std::uint32_t noiseSeed{0x12345678u};
+    EnvelopeSpec ampEnv{16, 48, 0.7f, 64};
+    EnvelopeSpec modEnv{8, 64, 0.2f, 32};
+    LfoSpec lfo1{Waveform::Sine, 1.5f};
+    LfoSpec lfo2{Waveform::Triangle, 4.0f};
+    MultiModeFilterKind filterKind{MultiModeFilterKind::LowPass};
+    float cutoffNormalized{0.75f};    // [0.0, 1.0]
+    float resonanceNormalized{0.15f}; // [0.0, 0.95]
+    float pan{0.0f};                  // [-1.0, +1.0]
+    float masterGain{0.7f};           // [0.0, 1.0]
+    std::array<ModRoute, kMaxModRoutes> modRoutes{};
+    std::size_t modRouteCount{0};
+};
+
+enum class SubtractivePatchError {
+    InvalidParameter,
+    TooManyModRoutes,
+    UnsupportedEnum
+};
+
+class SubtractivePatch final {
+public:
+    static std::expected<SubtractivePatch, SubtractivePatchError> create(const SubtractivePatchSpec& spec);
+    const SubtractivePatchSpec& spec() const noexcept { return spec_; }
+
+private:
+    explicit SubtractivePatch(const SubtractivePatchSpec& spec) noexcept : spec_(spec) {}
+    SubtractivePatchSpec spec_;
+};
+
+// Official 4.x subtractive stereo voice engine:
+// Pre-allocates voice pool + rollback snapshots in `create()`; steady-state
+// `renderStereoBlock` and `setVoiceExpression` perform 0 dynamic heap allocations.
+class SubtractiveVoiceEngine final {
+public:
+    static std::expected<SubtractiveVoiceEngine, EngineError> create(
+        core::SampleRate sampleRate,
+        SubtractivePatch patch,
+        std::size_t maxVoices,
+        core::SampleFrame origin);
+
+    std::expected<RenderBlockResult, EngineError> renderStereoBlock(
+        core::SampleFrame begin,
+        core::SampleFrame end,
+        std::span<const core::SampleEvent> events,
+        StereoBufferView stereoOut);
+
+    // Steady-state RT expression update (0 allocations). Returns false if voice not found.
+    bool setVoiceExpression(
+        const core::EventIdentity& id,
+        float aftertouch01,
+        float slide01) noexcept;
+
+    void reset(core::SampleFrame origin) noexcept;
+    core::SampleRate sampleRate() const noexcept { return sampleRate_; }
+    core::SampleFrame cursor() const noexcept { return cursor_; }
+    std::size_t activeVoiceCount() const noexcept;
+    std::size_t maxVoices() const noexcept { return voices_.size(); }
+
+private:
+    enum class EnvStage : std::uint8_t { Idle = 0, Attack = 1, Decay = 2, Sustain = 3, Release = 4 };
+
+    struct EnvState final {
+        EnvStage stage{EnvStage::Idle};
+        std::uint32_t stageFrame{0};
+        float level{0.0f};
+        float releaseStart{0.0f};
+    };
+
+    struct VoiceSlot final {
+        bool active{false};
+        core::EventIdentity identity{
+            *core::ActivationId::create(1),
+            *core::NoteId::create(1),
+            *core::AbsoluteTick::create(0)};
+        core::Pitch pitch{*core::Pitch::create(60)};
+        core::Velocity velocity{*core::Velocity::create(100)};
+        float velocityNorm{0.0f};
+        float aftertouch{0.0f};
+        float slide{0.5f};
+        double osc1Phase{0.0};
+        double osc2Phase{0.0};
+        double lfo2Phase{0.0};
+        EnvState ampEnv{};
+        EnvState modEnv{};
+        float svfIc1eq{0.0f};
+        float svfIc2eq{0.0f};
+    };
+
+    SubtractiveVoiceEngine(core::SampleRate sr, SubtractivePatch patch,
+                           std::size_t maxVoices, core::SampleFrame origin);
+
+    static float sampleWave(Waveform w, double phase01, float pulseWidth) noexcept;
+    static float stepEnv(EnvState& st, const EnvelopeSpec& spec) noexcept;
+    static void triggerRelease(EnvState& st, const EnvelopeSpec& spec) noexcept;
+
+    core::SampleRate sampleRate_;
+    SubtractivePatch patch_;
+    core::SampleFrame cursor_;
+    double lfo1Phase_{0.0};
+    std::uint32_t rngState_{0x12345678u};
+    std::vector<VoiceSlot> voices_;
+    std::vector<VoiceSlot> backupVoices_;
+};
+
+} // namespace deluge::audio

@@ -37,13 +37,13 @@ src/deluge/               Untouched legacy firmware tree (reference / adapter or
 
 ## Current Progress
 
-All **37 / 37** tasks across Layers 1 and 2 (`T001`–`T037`) are `integrated`. Against the full goal of a bootable, playable official-4.x-class replacement baseline (**~60% overall**):
+All **42 / 42** tasks across Layers 1, 2, and 3 (`T001`–`T042`) are `integrated`. Against the full goal of a bootable, playable official-4.x-class replacement baseline (**~75–80% overall**):
 
 | Layer | Progress | Summary |
 |---|---:|---|
 | **Layer 1 — DDD Core & Sequencing (`src/core`)** | **100%** | Complete zero-legacy C++23 domain core (`102.5 KiB` `-Os` / `168.5 KiB` `-O3`, `0 B` `.bss` on ARMv7-A Cortex-A9/NEON). Passes 64-bit, 32-bit, ASan/UBSan/LSan, zero-alloc RT checks, and ARMv7-A/`qemu-arm`. See [core-layer1-complete.md](docs/rethink/core-layer1-complete.md). |
-| **Layer 2 — Persistence, I/O & Semantic UI (`src/adapters`)** | **100%** | Complete official 4.x XML song/preset importer & exporter (`CORE-002` preset exclusion, `<arrangement>` round-trip, numeric entities), bidirectional MIDI/MPE/CV/24-PPQN clock adapters + `LiveRecorder` bridge, and full OLED + classic 7-segment numeric Session/Arranger/Clip/Kit UI flows (`17/17` CTest including `CoreLayer2Play`). See [core-layer2-complete.md](docs/rethink/core-layer2-complete.md). |
-| **Layer 3 — Audio DSP, Effects & Sample Media (`src/audio`)** | **~15–20%** | Explicit `src/audio` contract + bit-exact Q31 subtractive/SVF/ADSR proof done. Next: full 4.x modulation matrix, FM, wavetable, effects, and SD sample streaming/time-stretch. |
+| **Layer 2 — Persistence, I/O & Semantic UI (`src/adapters`)** | **100%** | Complete official 4.x XML song/preset importer & exporter (`CORE-002` preset exclusion, `<arrangement>` round-trip, numeric entities), bidirectional MIDI/MPE/CV/24-PPQN clock adapters + `LiveRecorder` bridge, and full OLED + classic 7-segment numeric Session/Arranger/Clip/Kit UI flows. See [core-layer2-complete.md](docs/rethink/core-layer2-complete.md). |
+| **Layer 3 — Audio DSP, Effects & Sample Media (`src/audio`, `src/adapters/media`)** | **100%** | Complete zero-allocation stereo Subtractive (dual osc/ADSR/LFO + 16-route ModMatrix + TPT SVF), original 4.x 2-op FM (no DX7), multi-frame Wavetable, Stereo FX rack (PingPong/Analog/Digital Delay, Chorus/Flanger/Phaser, Reverb, 2-band EQ/Sat/Bitcrush/Decimate, non-automatable Stutter), StereoMasterMixer, LRU `ClusterSampleCache`, Multisample/Kit (`Cut`/`Once`/`Loop`/OLA `Stretch`), and `AudioClipLooper` (`26.0 KiB` + `3.4 KiB` `-Os`, `0 B` `.bss`, `18/18` CTest including `CoreLayer3Play`). See [core-layer3-complete.md](docs/rethink/core-layer3-complete.md). |
 | **Layer 4 — Bare-Metal RZ/A1L Bring-Up & Legacy Deletion** | **~5–10%** | ARMv7-A/QEMU user-mode execution verified; bare-metal `arm-none-eabi-g++` (DBT v22) linking, physical hardware bench timing (`hardware-unverified`), and deleting superseded `src/deluge/` paths remain. |
 
 ## Verification
