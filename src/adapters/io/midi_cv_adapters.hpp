@@ -16,6 +16,7 @@ enum class IoAdapterError {
     InvalidMpeZone,
     PitchOutOfMidiRange,
     MemberChannelExhausted,
+    DuplicateVoiceIdentity,
     UnknownVoiceIdentity,
     InvalidCalibration,
     InvalidWindow

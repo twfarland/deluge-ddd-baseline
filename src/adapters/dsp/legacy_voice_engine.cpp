@@ -244,9 +244,12 @@ std::expected<void, audio::EngineError> LegacyFixedPointVoiceEngine::applyEvent(
         return {};
     }
 
-    // EventKind::NoteOff
+    // EventKind::Off
     for (auto& slot : slots) {
         if (sameIdentity(slot, ev)) {
+            if (slot.stage == EnvStage::Release) {
+                return std::unexpected(audio::EngineError::DuplicateVoiceOff);
+            }
             if (patch_.envelope().releaseFrames == 0U) {
                 slot.active = false;
                 slot.stage = EnvStage::Idle;

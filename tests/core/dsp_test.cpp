@@ -237,3 +237,50 @@ TEST(T026_LegacyDspAdapter, ImportedOfficial414ClipRendersRepeatableNonSilentPcm
     CHECK_TRUE(peak <= 1.0f);
     CHECK_TRUE(rms > 0.01);
 }
+
+TEST(T026_LegacyDspAdapter, RejectsDuplicateOffOnReleasingVoiceInvalidEnumsAndExtremeSvfStability) {
+    // Reject invalid Waveform / FilterKind enum values.
+    auto badWf = PatchDefinition::create(static_cast<Waveform>(99), EnvelopeSpec{}, FilterSpec{}, 0.5f);
+    CHECK_FALSE(badWf.has_value());
+    CHECK_EQUAL(static_cast<int>(PatchError::UnsupportedWaveform), static_cast<int>(badWf.error()));
+    auto badFlt = PatchDefinition::create(Waveform::Sine, EnvelopeSpec{},
+                                          FilterSpec{static_cast<FilterKind>(99), 0.5f, 0.1f}, 0.5f);
+    CHECK_FALSE(badFlt.has_value());
+
+    // Duplicate Off on an already-releasing voice must reject atomically with DuplicateVoiceOff.
+    auto patch = PatchDefinition::create(
+        Waveform::Saw, EnvelopeSpec{4, 8, 0.8f, 32}, FilterSpec{FilterKind::LowPassSvf, 1.0f, 0.95f}, 1.0f).value();
+    auto engine = LegacyFixedPointVoiceEngine::create(
+        SampleRate::create(44100).value(), patch, SampleFrame::create(0).value(), 8).value();
+    const std::array<SampleEvent, 2> onAndOff = {
+        makeEvent(0, EventKind::On, 1, 60, 127),
+        makeEvent(10, EventKind::Off, 1, 60, 127),
+    };
+    std::vector<float> buf(32, 0.0f);
+    CHECK_TRUE(engine.renderBlock(SampleFrame::create(0).value(), SampleFrame::create(20).value(), onAndOff, buf).has_value());
+    CHECK_EQUAL(1U, engine.activeVoiceCount()); // still releasing (releaseFrames = 32)
+
+    const std::array<SampleEvent, 1> dupOff = {
+        makeEvent(22, EventKind::Off, 1, 60, 127),
+    };
+    auto dupRes = engine.renderBlock(SampleFrame::create(20).value(), SampleFrame::create(30).value(), dupOff, buf);
+    CHECK_FALSE(dupRes.has_value());
+    CHECK_EQUAL(static_cast<int>(EngineError::DuplicateVoiceOff), static_cast<int>(dupRes.error()));
+    CHECK_EQUAL(20U, engine.cursor().value()); // atomic rollback preserved cursor
+
+    // Extreme SVF stability across pitches 0..127 with 8 simultaneous saturated voices.
+    auto stressEng = LegacyFixedPointVoiceEngine::create(
+        SampleRate::create(44100).value(), patch, SampleFrame::create(0).value(), 8).value();
+    std::vector<SampleEvent> chord;
+    const std::array<int, 8> extremePitches = {0, 12, 36, 60, 84, 108, 120, 127};
+    for (std::size_t i = 0; i < extremePitches.size(); ++i) {
+        chord.push_back(makeEvent(0, EventKind::On, static_cast<std::uint32_t>(i + 1), extremePitches[i], 127));
+    }
+    std::vector<float> stressOut(512, 0.0f);
+    CHECK_TRUE(stressEng.renderBlock(
+        SampleFrame::create(0).value(), SampleFrame::create(512).value(), chord, stressOut).has_value());
+    for (float s : stressOut) {
+        CHECK_TRUE(std::isfinite(s));
+        CHECK_TRUE(s >= -1.0f && s <= 1.0f);
+    }
+}

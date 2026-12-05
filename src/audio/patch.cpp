@@ -18,6 +18,23 @@ std::expected<PatchDefinition, PatchError> PatchDefinition::create(
     EnvelopeSpec envelope,
     FilterSpec filter,
     float masterGain) {
+    switch (waveform) {
+    case Waveform::Sine:
+    case Waveform::Saw:
+    case Waveform::Square:
+    case Waveform::Triangle:
+        break;
+    default:
+        return std::unexpected(PatchError::UnsupportedWaveform);
+    }
+    switch (filter.kind) {
+    case FilterKind::Off:
+    case FilterKind::LowPassSvf:
+    case FilterKind::BandPassSvf:
+        break;
+    default:
+        return std::unexpected(PatchError::InvalidCutoff);
+    }
     if (!isFiniteInRange(envelope.sustainLevel, 0.0f, 1.0f)) {
         return std::unexpected(PatchError::InvalidSustainLevel);
     }

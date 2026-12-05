@@ -90,7 +90,7 @@ bool TransportModeController::commitTransitionIfDue(AbsoluteTick atTick) noexcep
 
 namespace {
 
-const Clip* findSynthClip(const Project& project, TrackId trackId, ClipId clipId) noexcept {
+const ClipDefinition* findClipDefinition(const Project& project, TrackId trackId, ClipId clipId) noexcept {
     for (const auto& track : project.tracks()) {
         if (track.id() != trackId) {
             continue;
@@ -98,12 +98,73 @@ const Clip* findSynthClip(const Project& project, TrackId trackId, ClipId clipId
         for (const auto& clipAlt : track.clips()) {
             if (const auto* sc = std::get_if<SynthClip>(&clipAlt)) {
                 if (sc->clip.id() == clipId) {
-                    return &sc->clip;
+                    return &clipAlt;
+                }
+            } else if (const auto* kc = std::get_if<KitClip>(&clipAlt)) {
+                if (kc->id() == clipId) {
+                    return &clipAlt;
                 }
             }
         }
     }
     return nullptr;
+}
+
+std::expected<void, ArrangementError> scheduleSingleClipInRegion(
+    const Clip& clip,
+    const ArrangementRegion& region,
+    std::optional<DrumRowId> drumRow,
+    AbsoluteTick begin,
+    AbsoluteTick end,
+    std::span<const int> tickets,
+    std::size_t& ticketOffset,
+    std::vector<TrackTimedEvent>& out) {
+    const std::uint64_t regStart = region.start.value();
+    const std::uint64_t regEnd = regStart + region.length.value();
+
+    // Skip regions completely outside [begin, end) (except release right at regEnd if begin <= regEnd < end).
+    if (begin == end || regEnd < begin.value() || regStart >= end.value()) {
+        return {};
+    }
+
+    const std::uint64_t activeEnd = std::min(end.value(), regEnd);
+    auto activation = ActivationId::create(region.id.value());
+    if (!activation) {
+        return std::unexpected(ArrangementError::PlaybackError);
+    }
+    auto player = ClipPlayer::activate(clip, *activation, region.start);
+    if (!player) {
+        return std::unexpected(ArrangementError::PlaybackError);
+    }
+
+    // Advance from region.start to activeEnd (we emit only events in [begin, end)).
+    auto sched = player->schedule(
+        region.start,
+        AbsoluteTick::create(activeEnd).value(),
+        tickets.subspan(std::min(ticketOffset, tickets.size())));
+    if (!sched) {
+        return std::unexpected(ArrangementError::PlaybackError);
+    }
+    ticketOffset += sched->ticketsConsumed;
+
+    for (const auto& ev : sched->events) {
+        if (ev.tick.value() >= begin.value() && ev.tick.value() < end.value()) {
+            out.push_back(TrackTimedEvent{region.trackId, region.clipId, drumRow, ev});
+        }
+    }
+
+    // If region ends inside [begin, end), emit explicit release Offs at regEnd.
+    if (regEnd >= begin.value() && regEnd < end.value()) {
+        auto stopTick = AbsoluteTick::create(regEnd).value();
+        auto stopped = player->stop(stopTick);
+        if (!stopped) {
+            return std::unexpected(ArrangementError::PlaybackError);
+        }
+        for (const auto& ev : *stopped) {
+            out.push_back(TrackTimedEvent{region.trackId, region.clipId, drumRow, ev});
+        }
+    }
+    return {};
 }
 
 } // namespace
@@ -122,59 +183,33 @@ std::expected<std::vector<TrackTimedEvent>, ArrangementError> scheduleArrangemen
     std::size_t ticketOffset = 0;
 
     for (const auto& region : arrangement.regions()) {
-        const Clip* clip = findSynthClip(project, region.trackId, region.clipId);
-        if (clip == nullptr) {
+        const ClipDefinition* clipDef = findClipDefinition(project, region.trackId, region.clipId);
+        if (clipDef == nullptr) {
             return std::unexpected(ArrangementError::UnknownTrackOrClip);
         }
 
-        const std::uint64_t regStart = region.start.value();
-        const std::uint64_t regEnd = regStart + region.length.value();
-
-        // Skip regions completely outside [begin, end) (except release right at regEnd if begin <= regEnd < end).
-        if (regEnd < begin.value() || regStart >= end.value()) {
-            continue;
-        }
-
-        const std::uint64_t activeEnd = std::min(end.value(), regEnd);
-        auto activation = ActivationId::create(region.id.value());
-        if (!activation) {
-            return std::unexpected(ArrangementError::PlaybackError);
-        }
-        auto player = ClipPlayer::activate(*clip, *activation, region.start);
-        if (!player) {
-            return std::unexpected(ArrangementError::PlaybackError);
-        }
-
-        // Advance from region.start to activeEnd (we emit only events in [begin, end)).
-        auto sched = player->schedule(
-            region.start,
-            AbsoluteTick::create(activeEnd).value(),
-            tickets.subspan(std::min(ticketOffset, tickets.size())));
-        if (!sched) {
-            return std::unexpected(ArrangementError::PlaybackError);
-        }
-        ticketOffset += sched->ticketsConsumed;
-
-        for (const auto& ev : sched->events) {
-            if (ev.tick.value() >= begin.value() && ev.tick.value() < end.value()) {
-                out.push_back(TrackTimedEvent{region.trackId, region.clipId, std::nullopt, ev});
+        if (const auto* sc = std::get_if<SynthClip>(clipDef)) {
+            auto r = scheduleSingleClipInRegion(
+                sc->clip, region, std::nullopt, begin, end, tickets, ticketOffset, out);
+            if (!r) {
+                return std::unexpected(r.error());
             }
-        }
-
-        // If region ends inside [begin, end), emit explicit release Offs at regEnd.
-        if (regEnd >= begin.value() && regEnd < end.value()) {
-            auto stopTick = AbsoluteTick::create(regEnd).value();
-            auto stopped = player->stop(stopTick);
-            if (!stopped) {
-                return std::unexpected(ArrangementError::PlaybackError);
-            }
-            for (const auto& ev : *stopped) {
-                out.push_back(TrackTimedEvent{region.trackId, region.clipId, std::nullopt, ev});
+        } else if (const auto* kc = std::get_if<KitClip>(clipDef)) {
+            for (const auto& row : kc->rows()) {
+                auto rowClip = Clip::create(kc->id(), row.loopLength(), row.notes());
+                if (!rowClip) {
+                    return std::unexpected(ArrangementError::PlaybackError);
+                }
+                auto r = scheduleSingleClipInRegion(
+                    *rowClip, region, row.id(), begin, end, tickets, ticketOffset, out);
+                if (!r) {
+                    return std::unexpected(r.error());
+                }
             }
         }
     }
 
-    std::sort(out.begin(), out.end(), [](const TrackTimedEvent& a, const TrackTimedEvent& b) {
+    std::stable_sort(out.begin(), out.end(), [](const TrackTimedEvent& a, const TrackTimedEvent& b) {
         if (a.event.tick.value() != b.event.tick.value()) {
             return a.event.tick.value() < b.event.tick.value();
         }
@@ -184,7 +219,21 @@ std::expected<std::vector<TrackTimedEvent>, ArrangementError> scheduleArrangemen
         if (a.track.value() != b.track.value()) {
             return a.track.value() < b.track.value();
         }
-        return a.event.identity.note.value() < b.event.identity.note.value();
+        if (a.clip.value() != b.clip.value()) {
+            return a.clip.value() < b.clip.value();
+        }
+        const std::uint32_t rowA = a.drumRow.has_value() ? a.drumRow->value() : 0U;
+        const std::uint32_t rowB = b.drumRow.has_value() ? b.drumRow->value() : 0U;
+        if (rowA != rowB) {
+            return rowA < rowB;
+        }
+        if (a.event.identity.activation.value() != b.event.identity.activation.value()) {
+            return a.event.identity.activation.value() < b.event.identity.activation.value();
+        }
+        if (a.event.identity.note.value() != b.event.identity.note.value()) {
+            return a.event.identity.note.value() < b.event.identity.note.value();
+        }
+        return a.event.identity.onset.value() < b.event.identity.onset.value();
     });
 
     return out;

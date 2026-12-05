@@ -30,6 +30,7 @@ struct ClipGridViewState final {
     bool crossScreenEnabled{false};
     std::optional<PadCoord> heldHeadPad{};
     std::optional<core::NoteId> selectedNote{};
+    std::optional<core::Pitch> activeStepAudition{};
     bool operator==(const ClipGridViewState&) const = default;
 };
 

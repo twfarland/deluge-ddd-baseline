@@ -4,6 +4,7 @@
 #include "musical_tools.hpp"
 
 #include <array>
+#include <limits>
 #include <numeric>
 #include <vector>
 
@@ -198,4 +199,46 @@ TEST(T027_MusicalTools, OriginalScalesAndDeterministicArpeggiator) {
     auto shortRnd = generateArpSequence(ArpConfig{ArpMode::Random, 1}, triad, 5, tickets);
     CHECK_FALSE(shortRnd.has_value());
     CHECK_EQUAL(static_cast<int>(MusicalToolError::TicketShortage), static_cast<int>(shortRnd.error()));
+}
+
+TEST(T027_MusicalTools, BoundaryOverflowAndMultiOctaveArpDeduplication) {
+    // Regression: inWrappedHalfOpen must not overflow uint32_t on large loopLength + target + span.
+    const std::uint32_t bigLoop = 3000000000U;
+    const std::array<AutomationNode, 2> bigNodes = {
+        AutomationNode{*TickPosition::create(1000000000U), 111, true},
+        AutomationNode{*TickPosition::create(2500000000U), 222, true},
+    };
+    const auto bigLane = *AutomationLane::create(AutomationParamId::LpfFreq, *TickDuration::create(bigLoop), bigNodes);
+    AutomationClipboard bigClipb{
+        AutomationParamId::LpfFreq,
+        *TickDuration::create(2500000000U),
+        {AutomationNode{*TickPosition::create(0), 999, true}}};
+    auto pastedBig = pasteAutomationRegion(bigLane, bigClipb, *TickPosition::create(2000000000U));
+    CHECK_TRUE(pastedBig.has_value());
+    // Wrapped [2.0B, 4.5B) covers [2.0B, 3.0B) U [0, 1.5B), replacing BOTH 1.0B and 2.5B nodes!
+    CHECK_EQUAL(1U, pastedBig->after.nodes().size());
+    CHECK_EQUAL(2000000000U, pastedBig->after.nodes()[0].position.value());
+    CHECK_EQUAL(999, pastedBig->after.nodes()[0].value);
+
+    // Regression: scaleDegreeToPitch must not trigger signed 32-bit overflow UB on INT32_MAX octave.
+    auto hugeOct = scaleDegreeToPitch(Scale{0, ScalePreset::Major}, std::numeric_limits<std::int32_t>::max(), 7);
+    CHECK_FALSE(hugeOct.has_value());
+    CHECK_EQUAL(static_cast<int>(MusicalToolError::PitchOutOfRange), static_cast<int>(hugeOct.error()));
+
+    // Regression: multi-octave Arp with held pitches spanning >= 1 octave must be sorted & deduplicated.
+    const std::array<Pitch, 2> octPair = {*Pitch::create(60), *Pitch::create(72)};
+    auto arpOct = generateArpSequence(ArpConfig{ArpMode::Up, 2}, octPair, 4);
+    CHECK_TRUE(arpOct.has_value());
+    const std::array<int, 4> expOct = {60, 72, 84, 60};
+    for (std::size_t i = 0; i < 4; ++i) {
+        CHECK_EQUAL(expOct[i], (*arpOct)[i].value());
+    }
+
+    const std::array<Pitch, 2> widePair = {*Pitch::create(60), *Pitch::create(76)};
+    auto arpWide = generateArpSequence(ArpConfig{ArpMode::Up, 2}, widePair, 4);
+    CHECK_TRUE(arpWide.has_value());
+    const std::array<int, 4> expWide = {60, 72, 76, 88};
+    for (std::size_t i = 0; i < 4; ++i) {
+        CHECK_EQUAL(expWide[i], (*arpWide)[i].value());
+    }
 }

@@ -221,3 +221,93 @@ TEST(T028_ArrangerMidiCvMedia, AudioClipRegionSeparatesAuthoredMetadataFromCache
     DOUBLES_EQUAL(0.5, readBuf[0], 1e-6);
     DOUBLES_EQUAL(-0.5, readBuf[1], 1e-6);
 }
+
+TEST(T028_ArrangerMidiCvMedia, KitClipArrangementPartitionsEmptyWindowAndIoEdgeCases) {
+    // Regression: scheduleArrangementWindow supports KitClip tracks with independent row loops,
+    // preserves half-open window partition invariance, and handles empty windows without consuming tickets.
+    std::vector<Note> kickNotes = {*Note::create(*NoteId::create(1), *TickPosition::create(0), *Pitch::create(36),
+                                                 *Velocity::create(110), FiniteGate{*TickDuration::create(6)}, Always{})};
+    std::vector<Note> hatNotes = {*Note::create(*NoteId::create(2), *TickPosition::create(0), *Pitch::create(42),
+                                                *Velocity::create(90), FiniteGate{*TickDuration::create(4)}, Always{})};
+    std::vector<KitRow> rows = {
+        *KitRow::create(*DrumRowId::create(1), *Pitch::create(36), *TickDuration::create(12), kickNotes),
+        *KitRow::create(*DrumRowId::create(2), *Pitch::create(42), *TickDuration::create(8), hatNotes),
+    };
+    auto kitClip = *KitClip::create(*ClipId::create(10), *TickDuration::create(24), rows);
+    std::vector<ClipDefinition> clips = {kitClip};
+    auto kitTrack = *Track::create(*TrackId::create(2), TrackKind::Kit, clips);
+    std::vector<Track> tracks = {kitTrack};
+    std::array<ClipId, 1> secClips = {*ClipId::create(10)};
+    std::vector<Section> sections = {*Section::create(*SectionId::create(0), 0, secClips)};
+    auto project = *Project::create(tracks, sections);
+
+    std::array<ArrangementRegion, 1> regs = {
+        ArrangementRegion{*RegionId::create(1), *TrackId::create(2), *ClipId::create(10),
+                          *AbsoluteTick::create(0), *TickDuration::create(24)},
+    };
+    auto arr = *Arrangement::create(regs);
+
+    auto full = scheduleArrangementWindow(project, arr, *AbsoluteTick::create(0), *AbsoluteTick::create(30));
+    CHECK_TRUE(full.has_value());
+    // Kick (len 12): On@0, Off@6, On@12, Off@18 (4 events). Hat (len 8): On@0, Off@4, On@8, Off@12, On@16, Off@20 (6 events).
+    CHECK_EQUAL(10U, full->size());
+    CHECK_TRUE((*full)[0].drumRow.has_value());
+
+    // Partition invariance: [0, 12) + [12, 24) + [24, 30) == [0, 30).
+    auto p1 = scheduleArrangementWindow(project, arr, *AbsoluteTick::create(0), *AbsoluteTick::create(12));
+    auto p2 = scheduleArrangementWindow(project, arr, *AbsoluteTick::create(12), *AbsoluteTick::create(24));
+    auto p3 = scheduleArrangementWindow(project, arr, *AbsoluteTick::create(24), *AbsoluteTick::create(30));
+    CHECK_TRUE(p1.has_value() && p2.has_value() && p3.has_value());
+    std::vector<TrackTimedEvent> joined;
+    joined.insert(joined.end(), p1->begin(), p1->end());
+    joined.insert(joined.end(), p2->begin(), p2->end());
+    joined.insert(joined.end(), p3->begin(), p3->end());
+    CHECK_TRUE(joined == *full);
+
+    // Empty window [12, 12) emits 0 events cleanly.
+    auto empty = scheduleArrangementWindow(project, arr, *AbsoluteTick::create(12), *AbsoluteTick::create(12));
+    CHECK_TRUE(empty.has_value());
+    CHECK_EQUAL(0U, empty->size());
+
+    // Regression: MPE rejects duplicate active On identity without leaking member channels.
+    auto mpe = *MidiMpeAdapter::createMpe(MpeZoneConfig{*MidiChannel::create(1), *MidiChannel::create(2), *MidiChannel::create(3)});
+    const EventIdentity id1{*ActivationId::create(1), *NoteId::create(1), *AbsoluteTick::create(0)};
+    const std::array<TrackTimedEvent, 2> dupOn = {
+        TrackTimedEvent{*TrackId::create(1), *ClipId::create(1), std::nullopt,
+                        TimedEvent{*AbsoluteTick::create(0), EventKind::On, id1, *Pitch::create(60), *Velocity::create(100)}},
+        TrackTimedEvent{*TrackId::create(1), *ClipId::create(1), std::nullopt,
+                        TimedEvent{*AbsoluteTick::create(1), EventKind::On, id1, *Pitch::create(60), *Velocity::create(100)}},
+    };
+    std::vector<TimedMidiMessage> mpeOut;
+    auto dupErr = mpe.consumeEvents(dupOn, mpeOut);
+    CHECK_FALSE(dupErr.has_value());
+    CHECK_EQUAL(static_cast<int>(IoAdapterError::DuplicateVoiceIdentity), static_cast<int>(dupErr.error()));
+    CHECK_EQUAL(0U, mpe.activeMpeVoiceCount());
+    CHECK_EQUAL(0U, mpeOut.size());
+
+    // Regression: CV/Gate releasing non-top note or unknown note does not emit redundant/spurious events.
+    auto cv = *CvGateAdapter::create(1, CvCalibration{1000, 24, 0, 10000});
+    const EventIdentity id2{*ActivationId::create(1), *NoteId::create(2), *AbsoluteTick::create(6)};
+    const EventIdentity idUnknown{*ActivationId::create(1), *NoteId::create(99), *AbsoluteTick::create(0)};
+    const std::array<TrackTimedEvent, 5> cvEvents = {
+        TrackTimedEvent{*TrackId::create(1), *ClipId::create(1), std::nullopt,
+                        TimedEvent{*AbsoluteTick::create(0), EventKind::On, id1, *Pitch::create(36), *Velocity::create(100)}},
+        TrackTimedEvent{*TrackId::create(1), *ClipId::create(1), std::nullopt,
+                        TimedEvent{*AbsoluteTick::create(6), EventKind::On, id2, *Pitch::create(48), *Velocity::create(100)}},
+        // Release non-top id1 while id2 is sounding -> should NOT emit a redundant GateHigh for id2!
+        TrackTimedEvent{*TrackId::create(1), *ClipId::create(1), std::nullopt,
+                        TimedEvent{*AbsoluteTick::create(12), EventKind::Off, id1, *Pitch::create(36), *Velocity::create(100)}},
+        // Release top id2 -> stack now empty -> emits GateLow.
+        TrackTimedEvent{*TrackId::create(1), *ClipId::create(1), std::nullopt,
+                        TimedEvent{*AbsoluteTick::create(18), EventKind::Off, id2, *Pitch::create(48), *Velocity::create(100)}},
+        // Release unknown id on empty stack -> should NOT emit spurious GateLow!
+        TrackTimedEvent{*TrackId::create(1), *ClipId::create(1), std::nullopt,
+                        TimedEvent{*AbsoluteTick::create(24), EventKind::Off, idUnknown, *Pitch::create(60), *Velocity::create(100)}},
+    };
+    std::vector<CvGateEvent> cvOut;
+    CHECK_TRUE(cv.consumeEvents(cvEvents, cvOut).has_value());
+    CHECK_EQUAL(3U, cvOut.size()); // On(36), On(48), Off(48)
+    CHECK_TRUE(cvOut[0].gateHigh && cvOut[0].pitchMillivolts == 1000);
+    CHECK_TRUE(cvOut[1].gateHigh && cvOut[1].pitchMillivolts == 2000);
+    CHECK_FALSE(cvOut[2].gateHigh);
+}

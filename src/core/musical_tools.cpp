@@ -24,12 +24,12 @@ bool inWrappedHalfOpen(std::uint32_t pos, std::uint32_t begin, std::uint32_t spa
     if (span >= loopLen) {
         return true;
     }
-    const std::uint32_t end = begin + span;
-    if (end <= loopLen) {
-        return pos >= begin && pos < end;
+    const std::uint64_t end = static_cast<std::uint64_t>(begin) + static_cast<std::uint64_t>(span);
+    if (end <= static_cast<std::uint64_t>(loopLen)) {
+        return pos >= begin && static_cast<std::uint64_t>(pos) < end;
     }
-    const std::uint32_t wrappedEnd = end - loopLen;
-    return pos >= begin || pos < wrappedEnd;
+    const std::uint64_t wrappedEnd = end - static_cast<std::uint64_t>(loopLen);
+    return pos >= begin || static_cast<std::uint64_t>(pos) < wrappedEnd;
 }
 
 } // namespace
@@ -361,7 +361,8 @@ std::expected<Pitch, MusicalToolError> scaleDegreeToPitch(
         idx += degCount;
         --octShift;
     }
-    const std::int64_t midi = static_cast<std::int64_t>(octave + octShift) * 12 +
+    const std::int64_t totalOctave = static_cast<std::int64_t>(octave) + static_cast<std::int64_t>(octShift);
+    const std::int64_t midi = totalOctave * 12 +
                               static_cast<std::int64_t>(scale.rootSemitone) +
                               static_cast<std::int64_t>(intervals[static_cast<std::size_t>(idx)]);
     if (midi < std::numeric_limits<std::int32_t>::min() || midi > std::numeric_limits<std::int32_t>::max()) {
@@ -410,6 +411,8 @@ std::expected<std::vector<Pitch>, MusicalToolError> generateArpSequence(
             pool.push_back(*np);
         }
     }
+    std::sort(pool.begin(), pool.end(), [](Pitch a, Pitch b) { return a.value() < b.value(); });
+    pool.erase(std::unique(pool.begin(), pool.end()), pool.end());
 
     std::vector<Pitch> out;
     out.reserve(stepCount);

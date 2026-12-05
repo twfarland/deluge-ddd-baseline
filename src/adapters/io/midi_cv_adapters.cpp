@@ -49,6 +49,11 @@ std::expected<void, IoAdapterError> MidiMpeAdapter::consumeEvents(
 
         // MPE mode: allocate distinct member channel per active voice.
         if (te.event.kind == core::EventKind::On) {
+            const bool duplicateId = std::any_of(stagedVoices.begin(), stagedVoices.end(),
+                                                 [&](const ActiveMpeVoice& v) { return v.identity == te.event.identity; });
+            if (duplicateId) {
+                return std::unexpected(IoAdapterError::DuplicateVoiceIdentity);
+            }
             const std::uint8_t first = mpeZone_->firstMemberChannel.value();
             const std::uint8_t last = mpeZone_->lastMemberChannel.value();
             const std::uint8_t count = static_cast<std::uint8_t>(last - first + 1U);
@@ -96,11 +101,20 @@ std::expected<void, IoAdapterError> MidiMpeAdapter::emitClockPulses(
     if (end.value() < begin.value()) {
         return std::unexpected(IoAdapterError::InvalidWindow);
     }
+    if (begin == end) {
+        return {};
+    }
     // MIDI Clock is fixed at 24 pulses per quarter note.
     // Pulse index k falls at tick floor(k * tpq / 24).
     const std::uint64_t tpq = ticksPerQuarter.value();
+    if (begin.value() > (UINT64_MAX - (tpq - 1ULL)) / 24ULL) {
+        return std::unexpected(IoAdapterError::InvalidWindow);
+    }
     const std::uint64_t firstPulse = (begin.value() * 24ULL + tpq - 1ULL) / tpq;
     for (std::uint64_t k = firstPulse;; ++k) {
+        if (k > UINT64_MAX / tpq) {
+            return std::unexpected(IoAdapterError::InvalidWindow);
+        }
         const std::uint64_t tickVal = (k * tpq) / 24ULL;
         if (tickVal >= end.value()) {
             break;
@@ -147,8 +161,14 @@ std::expected<void, IoAdapterError> CvGateAdapter::consumeEvents(
         } else {
             auto it = std::find_if(heldStack_.begin(), heldStack_.end(),
                                    [&](const HeldNote& h) { return h.identity == te.event.identity; });
-            if (it != heldStack_.end()) {
-                heldStack_.erase(it);
+            if (it == heldStack_.end()) {
+                continue;
+            }
+            const bool wasTop = (std::next(it) == heldStack_.end());
+            heldStack_.erase(it);
+            if (!wasTop) {
+                // Releasing a non-top held note does not change the currently sounding CV/Gate.
+                continue;
             }
             if (heldStack_.empty()) {
                 out.push_back(CvGateEvent{te.event.tick, channel_, false, pitchToMillivolts(te.event.pitch)});

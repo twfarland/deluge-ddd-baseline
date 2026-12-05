@@ -20,7 +20,8 @@ enum class EngineError {
     EventOutOfRange,
     VoiceCapacityExceeded,
     DuplicateVoiceIdentity,
-    MissingVoiceIdentity
+    MissingVoiceIdentity,
+    DuplicateVoiceOff
 };
 
 struct RenderBlockResult final {
