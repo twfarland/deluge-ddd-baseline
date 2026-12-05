@@ -1,6 +1,6 @@
 # Deluge DDD Baseline (`rethink/core-first`)
 
-A private, core-first, Domain-Driven Design (DDD) redesign of the [Synthstrom Audible Deluge](https://synthstrom.com/product/deluge/) firmware.
+An independent, core-first, Domain-Driven Design (DDD) redesign of the [Synthstrom Audible Deluge](https://synthstrom.com/product/deluge/) firmware.
 
 > **Status:** Early architectural replacement — **no bootable/flashable replacement firmware exists yet.** If you want firmware to install on your Deluge today, use the [Deluge Community Firmware](https://delugecommunity.com/) or official Synthstrom Audible releases.
 
