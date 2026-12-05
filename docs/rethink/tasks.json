@@ -258,7 +258,7 @@
     {
       "id": "T029",
       "title": "Build semantic UI/gesture adapters (OLED and numeric) and first hardware-target integration spike",
-      "status": "pending",
+      "status": "integrated",
       "depends_on": ["T022", "T026", "T027", "T028"],
       "deliverables": ["Semantic gesture-to-command interpreter and pad/LED/display view models", "OLED and numeric adapter fixtures", "First ARM/QEMU or hardware-target integration spike with memory and deadline telemetry"],
       "acceptance": ["Head/tail/held-extension gestures and stopped-only step audition match CORE-012", "Display/selection state stays out of Composition aggregates", "Target build compiles and reports measured memory footprint; hardware timing clearly labeled verified vs hardware-unverified"],
