@@ -7,9 +7,20 @@
       "id": "T001",
       "title": "Provision and record a reproducible legacy test/build baseline",
       "status": "integrated",
-      "depends_on": ["T009"],
-      "deliverables": ["Pinned host/toolchain instructions", "Baseline result ledger", "Pinned CppSpec dependency"],
-      "acceptance": ["Existing host suite runs with a C++23-capable standard library", "32-bit and QEMU results recorded separately", "Debug/release firmware build results recorded", "Unavailable checks marked not-run with reason, not passed"],
+      "depends_on": [
+        "T009"
+      ],
+      "deliverables": [
+        "Pinned host/toolchain instructions",
+        "Baseline result ledger",
+        "Pinned CppSpec dependency"
+      ],
+      "acceptance": [
+        "Existing host suite runs with a C++23-capable standard library",
+        "32-bit and QEMU results recorded separately",
+        "Debug/release firmware build results recorded",
+        "Unavailable checks marked not-run with reason, not passed"
+      ],
       "scenarios": []
     },
     {
@@ -17,252 +28,841 @@
       "title": "Resolve original sequencing and classic UI behavior from sources",
       "status": "integrated",
       "depends_on": [],
-      "deliverables": ["Versioned manual/source citations", "Core-versus-community comparison", "Ambiguity decisions"],
-      "acceptance": ["Classic 4.0 guidebook provenance recorded", "Original probability rule precedence investigated", "Drone and cross-screen expectations source-linked", "Historical source release equivalence not assumed"],
-      "scenarios": ["CORE-004", "CORE-006", "CORE-007", "CORE-008", "CORE-009", "CORE-012", "CORE-013", "CORE-014"]
+      "deliverables": [
+        "Versioned manual/source citations",
+        "Core-versus-community comparison",
+        "Ambiguity decisions"
+      ],
+      "acceptance": [
+        "Classic 4.0 guidebook provenance recorded",
+        "Original probability rule precedence investigated",
+        "Drone and cross-screen expectations source-linked",
+        "Historical source release equivalence not assumed"
+      ],
+      "scenarios": [
+        "CORE-004",
+        "CORE-006",
+        "CORE-007",
+        "CORE-008",
+        "CORE-009",
+        "CORE-012",
+        "CORE-013",
+        "CORE-014"
+      ]
     },
     {
       "id": "T003",
       "title": "Create portable core target and initial clip/note value model",
       "status": "integrated",
-      "depends_on": ["T001", "T002"],
-      "deliverables": ["src/core target", "Independent host tests", "Dependency boundary check"],
-      "acceptance": ["Builds without GUI/RZA1/FatFs/ModelStack/currentSong", "Checked positions/durations/velocities and IDs", "Explicit finite versus sustained-loop articulation", "Reuses existing test framework rather than adding a third"],
-      "scenarios": ["CORE-003", "CORE-004"]
+      "depends_on": [
+        "T001",
+        "T002"
+      ],
+      "deliverables": [
+        "src/core target",
+        "Independent host tests",
+        "Dependency boundary check"
+      ],
+      "acceptance": [
+        "Builds without GUI/RZA1/FatFs/ModelStack/currentSong",
+        "Checked positions/durations/velocities and IDs",
+        "Explicit finite versus sustained-loop articulation",
+        "Reuses existing test framework rather than adding a third"
+      ],
+      "scenarios": [
+        "CORE-003",
+        "CORE-004"
+      ]
     },
     {
       "id": "T004",
       "title": "Implement note edit transactions and reversible changes",
       "status": "integrated",
-      "depends_on": ["T003"],
-      "deliverables": ["Semantic edit commands", "Change sets and undo/redo", "Recording event sink fixtures"],
-      "acceptance": ["Step enter/delete and undo/redo restore semantic state", "Invalid edits cannot partially mutate a clip", "Core does not trigger audition/display directly", "Head/tail distinctions represented in test fixtures"],
-      "scenarios": ["CORE-001", "CORE-003", "CORE-012"]
+      "depends_on": [
+        "T003"
+      ],
+      "deliverables": [
+        "Semantic edit commands",
+        "Change sets and undo/redo",
+        "Recording event sink fixtures"
+      ],
+      "acceptance": [
+        "Step enter/delete and undo/redo restore semantic state",
+        "Invalid edits cannot partially mutate a clip",
+        "Core does not trigger audition/display directly",
+        "Head/tail distinctions represented in test fixtures"
+      ],
+      "scenarios": [
+        "CORE-001",
+        "CORE-003",
+        "CORE-012"
+      ]
     },
     {
       "id": "T005",
       "title": "Implement deterministic forward playback windows and sustain",
       "status": "integrated",
-      "depends_on": ["T004"],
-      "deliverables": ["Virtual-time performance model", "Timed event traces", "First host edit/play executable"],
-      "acceptance": ["Adjacent windows equal unsplit window trace", "No duplicate events at loop/window boundaries", "Drone does not retrigger on looping", "Stop/release policy explicit and tested"],
-      "scenarios": ["CORE-004"]
+      "depends_on": [
+        "T004"
+      ],
+      "deliverables": [
+        "Virtual-time performance model",
+        "Timed event traces",
+        "First host edit/play executable"
+      ],
+      "acceptance": [
+        "Adjacent windows equal unsplit window trace",
+        "No duplicate events at loop/window boundaries",
+        "Drone does not retrigger on looping",
+        "Stop/release policy explicit and tested"
+      ],
+      "scenarios": [
+        "CORE-004"
+      ]
     },
     {
       "id": "T006",
       "title": "Implement original probability/iteration condition evaluation",
       "status": "integrated",
-      "depends_on": ["T002", "T005"],
-      "deliverables": ["Explicit seeded/scripted random input", "Simultaneous-event group evaluator", "Iteration/history tests"],
-      "acceptance": ["Exclusive group totaling 100 emits one selected event", "Latched outcome and reset policy tested", "N-of-M iteration behavior source-linked", "No accidental community combined-condition semantics"],
-      "scenarios": ["CORE-007", "CORE-008", "CORE-009", "CORE-014"]
+      "depends_on": [
+        "T002",
+        "T005"
+      ],
+      "deliverables": [
+        "Explicit seeded/scripted random input",
+        "Simultaneous-event group evaluator",
+        "Iteration/history tests"
+      ],
+      "acceptance": [
+        "Exclusive group totaling 100 emits one selected event",
+        "Latched outcome and reset policy tested",
+        "N-of-M iteration behavior source-linked",
+        "No accidental community combined-condition semantics"
+      ],
+      "scenarios": [
+        "CORE-007",
+        "CORE-008",
+        "CORE-009",
+        "CORE-014"
+      ]
     },
     {
       "id": "T007",
       "title": "Implement cross-screen edit planning with captured scope",
       "status": "integrated",
-      "depends_on": ["T004"],
-      "deliverables": ["Captured edit repetition scope", "Offscreen edit fixtures", "Undo grouping tests"],
-      "acceptance": ["Edits repeat at intended hidden positions", "Zoom changes do not silently change captured interval", "Policy is clip-specific without hardware dependency", "One semantic undo restores all generated changes"],
-      "scenarios": ["CORE-006"]
+      "depends_on": [
+        "T004"
+      ],
+      "deliverables": [
+        "Captured edit repetition scope",
+        "Offscreen edit fixtures",
+        "Undo grouping tests"
+      ],
+      "acceptance": [
+        "Edits repeat at intended hidden positions",
+        "Zoom changes do not silently change captured interval",
+        "Policy is clip-specific without hardware dependency",
+        "One semantic undo restores all generated changes"
+      ],
+      "scenarios": [
+        "CORE-006"
+      ]
     },
     {
       "id": "T008",
       "title": "Build and test the bounded Pi subprocess supervisor",
       "status": "integrated",
       "depends_on": [],
-      "deliverables": ["Python supervisor", "Fake Pi event/process fixtures", "Dry-run worktree/gate pipeline"],
-      "acceptance": ["JSONL failure/settled/retry semantics tested", "Independent trusted gates decide acceptance", "Timeout and descendant cleanup verified", "Task leases/restart and stale-base behavior tested", "Budget telemetry unknown does not imply free", "No live batch or flashing without explicit launch command"],
+      "deliverables": [
+        "Python supervisor",
+        "Fake Pi event/process fixtures",
+        "Dry-run worktree/gate pipeline"
+      ],
+      "acceptance": [
+        "JSONL failure/settled/retry semantics tested",
+        "Independent trusted gates decide acceptance",
+        "Timeout and descendant cleanup verified",
+        "Task leases/restart and stale-base behavior tested",
+        "Budget telemetry unknown does not imply free",
+        "No live batch or flashing without explicit launch command"
+      ],
       "scenarios": []
     },
     {
       "id": "T009",
       "title": "Commission one live isolated Pi task with independent review",
       "status": "integrated",
-      "depends_on": ["T008"],
-      "deliverables": ["baseline_environment.json", "baseline-commission.md", "Supervisor implementation/gate/review evidence"],
-      "acceptance": ["Container environment inventoried with actual commands", "C++23 print probe and planning checks executed", "No claim of full firmware/hardware baseline", "Trusted supervisor gates and independent read-only review accept the exact candidate"],
+      "depends_on": [
+        "T008"
+      ],
+      "deliverables": [
+        "baseline_environment.json",
+        "baseline-commission.md",
+        "Supervisor implementation/gate/review evidence"
+      ],
+      "acceptance": [
+        "Container environment inventoried with actual commands",
+        "C++23 print probe and planning checks executed",
+        "No claim of full firmware/hardware baseline",
+        "Trusted supervisor gates and independent read-only review accept the exact candidate"
+      ],
       "scenarios": []
     },
     {
       "id": "T010",
       "title": "Extend commissioned supervisor to bounded unattended batches",
       "status": "integrated",
-      "depends_on": ["T009", "T001"],
-      "deliverables": ["Bounded batch scheduling", "Additional task gate profiles", "Batch/restart tests"],
-      "acceptance": ["Whole-batch usage cap shared across tasks", "Blocked tasks do not spin or stall unrelated ready work", "Only serial validated integration advances HEAD", "New profiles commissioned with held-out fixtures"],
+      "depends_on": [
+        "T009",
+        "T001"
+      ],
+      "deliverables": [
+        "Bounded batch scheduling",
+        "Additional task gate profiles",
+        "Batch/restart tests"
+      ],
+      "acceptance": [
+        "Whole-batch usage cap shared across tasks",
+        "Blocked tasks do not spin or stall unrelated ready work",
+        "Only serial validated integration advances HEAD",
+        "New profiles commissioned with held-out fixtures"
+      ],
       "scenarios": []
     },
     {
       "id": "T011",
       "title": "Commission first bounded-batch task and independently inspect scheduler",
       "status": "integrated",
-      "depends_on": ["T009", "T001"],
-      "deliverables": ["batch-t011.json", "batch-t011.md", "Independent scheduler and lifecycle review"],
-      "acceptance": ["Ledger matches readonly batch dispatch context", "Offline batch tests executed without nested live agents", "Budget lease recovery and integration claims reviewed from source", "No hard billing daemon or security-proof guarantee"],
+      "depends_on": [
+        "T009",
+        "T001"
+      ],
+      "deliverables": [
+        "batch-t011.json",
+        "batch-t011.md",
+        "Independent scheduler and lifecycle review"
+      ],
+      "acceptance": [
+        "Ledger matches readonly batch dispatch context",
+        "Offline batch tests executed without nested live agents",
+        "Budget lease recovery and integration claims reviewed from source",
+        "No hard billing daemon or security-proof guarantee"
+      ],
       "scenarios": []
     },
     {
       "id": "T012",
       "title": "Commission successor dispatch from exact accepted predecessor",
       "status": "integrated",
-      "depends_on": ["T011"],
-      "deliverables": ["batch-t012.json", "batch-t012.md", "Successor context and baseline reconciliation"],
-      "acceptance": ["Current base matches last integrated batch child", "Committed predecessor ledger available in independent clone", "Shared remaining-budget context recorded honestly", "Independent read-only review accepts exact successor"],
+      "depends_on": [
+        "T011"
+      ],
+      "deliverables": [
+        "batch-t012.json",
+        "batch-t012.md",
+        "Successor context and baseline reconciliation"
+      ],
+      "acceptance": [
+        "Current base matches last integrated batch child",
+        "Committed predecessor ledger available in independent clone",
+        "Shared remaining-budget context recorded honestly",
+        "Independent read-only review accepts exact successor"
+      ],
       "scenarios": []
     },
     {
       "id": "T013",
       "title": "Publish active authored snapshots and reconcile sounding ownership",
       "status": "integrated",
-      "depends_on": ["T004", "T005", "T006", "T007", "T010"],
-      "deliverables": ["Functional owned playback publication API", "Sounding and pending-onset reconciliation", "Publication/partition/history/overflow tests", "CoreLiveEditPlay executable and CTest entry", "core-t013.md"],
-      "acceptance": ["Protected P015 contract followed without weakening", "Cursor/clip/stale/resize guards reject atomically", "Removed/pitch/kind/due voices release once with original identity", "Retained finite deadlines and sustained suppression survive property edits", "Phase history and activation preserved without random draws or retroactive onsets", "Identical publication boundaries are invariant to schedule partitions", "CoreTests CoreEditPlay and CoreLiveEditPlay pass in both ABIs", "No false seek mute device RT allocation or historical-parity claims"],
-      "scenarios": ["CORE-001", "CORE-004", "CORE-007", "CORE-008", "CORE-009", "CORE-014", "CORE-015"]
+      "depends_on": [
+        "T004",
+        "T005",
+        "T006",
+        "T007",
+        "T010"
+      ],
+      "deliverables": [
+        "Functional owned playback publication API",
+        "Sounding and pending-onset reconciliation",
+        "Publication/partition/history/overflow tests",
+        "CoreLiveEditPlay executable and CTest entry",
+        "core-t013.md"
+      ],
+      "acceptance": [
+        "Protected P015 contract followed without weakening",
+        "Cursor/clip/stale/resize guards reject atomically",
+        "Removed/pitch/kind/due voices release once with original identity",
+        "Retained finite deadlines and sustained suppression survive property edits",
+        "Phase history and activation preserved without random draws or retroactive onsets",
+        "Identical publication boundaries are invariant to schedule partitions",
+        "CoreTests CoreEditPlay and CoreLiveEditPlay pass in both ABIs",
+        "No false seek mute device RT allocation or historical-parity claims"
+      ],
+      "scenarios": [
+        "CORE-001",
+        "CORE-004",
+        "CORE-007",
+        "CORE-008",
+        "CORE-009",
+        "CORE-014",
+        "CORE-015"
+      ]
     },
     {
       "id": "T014",
       "title": "Bound scheduling events sounding ownership and due-tick work",
       "status": "integrated",
-      "depends_on": ["T006", "T013", "T010"],
-      "deliverables": ["Explicit bounded scheduling API", "Typed atomic cap failures", "Limit retry equivalence and backpressure tests", "CoreBoundedPlay executable and CTest entry", "core-t014.md"],
-      "acceptance": ["Protected P016 followed without weakening", "Event sounding and due-tick caps enforced incrementally including silent conditions", "Failure exposes no output consumption or runtime mutation", "Zero exact oversized-state and simultaneous Off On cases tested", "Successful bounded scheduling equals unbounded and prefix retries", "Prior 87 tests and both demos unchanged", "CoreTests and all three demos pass in both ABIs", "No false allocation-free RT CPU or external sink atomicity claim"],
-      "scenarios": ["CORE-004", "CORE-007", "CORE-008", "CORE-009", "CORE-015", "CORE-016"]
+      "depends_on": [
+        "T006",
+        "T013",
+        "T010"
+      ],
+      "deliverables": [
+        "Explicit bounded scheduling API",
+        "Typed atomic cap failures",
+        "Limit retry equivalence and backpressure tests",
+        "CoreBoundedPlay executable and CTest entry",
+        "core-t014.md"
+      ],
+      "acceptance": [
+        "Protected P016 followed without weakening",
+        "Event sounding and due-tick caps enforced incrementally including silent conditions",
+        "Failure exposes no output consumption or runtime mutation",
+        "Zero exact oversized-state and simultaneous Off On cases tested",
+        "Successful bounded scheduling equals unbounded and prefix retries",
+        "Prior 87 tests and both demos unchanged",
+        "CoreTests and all three demos pass in both ABIs",
+        "No false allocation-free RT CPU or external sink atomicity claim"
+      ],
+      "scenarios": [
+        "CORE-004",
+        "CORE-007",
+        "CORE-008",
+        "CORE-009",
+        "CORE-015",
+        "CORE-016"
+      ]
     },
     {
       "id": "T015",
       "title": "Prepare bounded playback and validate shell adoption without mutation",
       "status": "integrated",
-      "depends_on": ["T013", "T014", "T010"],
-      "deliverables": ["Immutable owned prepared playback", "Complete snapshot runtime adoption guards", "Preparation error lifetime staleness ABA and equivalence tests", "CoreHandoffPlay executable and CTest entry", "core-t015.md"],
-      "acceptance": ["Protected P017 followed without weakening", "Preparation and adoption leave current untouched", "Actual bounded engine reused and errors consumption preserved", "Private coherent copy-only plan with owned outputs", "Complete authored runtime guards reject stale proposals", "Atomic shell refusal retry and nonthrowing adoption demonstrated", "105 prior tests and three demos unchanged", "CoreTests and all four demos pass in both ABIs", "No generic sink concurrent exactly-once RT or hardware claims"],
-      "scenarios": ["CORE-007", "CORE-008", "CORE-015", "CORE-016", "CORE-017"]
+      "depends_on": [
+        "T013",
+        "T014",
+        "T010"
+      ],
+      "deliverables": [
+        "Immutable owned prepared playback",
+        "Complete snapshot runtime adoption guards",
+        "Preparation error lifetime staleness ABA and equivalence tests",
+        "CoreHandoffPlay executable and CTest entry",
+        "core-t015.md"
+      ],
+      "acceptance": [
+        "Protected P017 followed without weakening",
+        "Preparation and adoption leave current untouched",
+        "Actual bounded engine reused and errors consumption preserved",
+        "Private coherent copy-only plan with owned outputs",
+        "Complete authored runtime guards reject stale proposals",
+        "Atomic shell refusal retry and nonthrowing adoption demonstrated",
+        "105 prior tests and three demos unchanged",
+        "CoreTests and all four demos pass in both ABIs",
+        "No generic sink concurrent exactly-once RT or hardware claims"
+      ],
+      "scenarios": [
+        "CORE-007",
+        "CORE-008",
+        "CORE-015",
+        "CORE-016",
+        "CORE-017"
+      ]
     },
     {
       "id": "T016",
       "title": "Validate owning APIs with allocation-failure sweeps and native sanitizers",
       "status": "integrated",
-      "depends_on": ["T015", "T010"],
-      "deliverables": ["Isolated pinned-CppUTest CoreAllocationTests", "Test-only allocation observer and failure scopes", "Complete selected-fixture ordinal sweeps and retry controls", "core-t016.md"],
-      "acceptance": ["Protected P018 followed without weakening", "119 prior tests and four demo sources unchanged", "18 meaningful operation fixtures observe real positive allocations", "Every observed ordinal throws and preserves complete caller state with cleanup balance", "M+1 retry sentinel equals actual successful control", "Fault hooks confined to isolated test binary and ASan-compatible", "Six required targets pass fresh ordinary 64/32-bit builds", "All six binaries pass native ASan UBSan LSan without suppressions", "Worker versus trusted evidence separate with selected-fixture limits", "No exhaustive coverage allocation-free RT or device claims"],
-      "scenarios": ["CORE-018"]
+      "depends_on": [
+        "T015",
+        "T010"
+      ],
+      "deliverables": [
+        "Isolated pinned-CppUTest CoreAllocationTests",
+        "Test-only allocation observer and failure scopes",
+        "Complete selected-fixture ordinal sweeps and retry controls",
+        "core-t016.md"
+      ],
+      "acceptance": [
+        "Protected P018 followed without weakening",
+        "119 prior tests and four demo sources unchanged",
+        "18 meaningful operation fixtures observe real positive allocations",
+        "Every observed ordinal throws and preserves complete caller state with cleanup balance",
+        "M+1 retry sentinel equals actual successful control",
+        "Fault hooks confined to isolated test binary and ASan-compatible",
+        "Six required targets pass fresh ordinary 64/32-bit builds",
+        "All six binaries pass native ASan UBSan LSan without suppressions",
+        "Worker versus trusted evidence separate with selected-fixture limits",
+        "No exhaustive coverage allocation-free RT or device claims"
+      ],
+      "scenarios": [
+        "CORE-018"
+      ]
     },
     {
       "id": "T017",
       "title": "Reposition head-only forward playback with separate musical and physical clocks",
       "status": "integrated",
-      "depends_on": ["T015", "T016", "T010"],
-      "deliverables": ["Checked musical position and default-zero runtime anchor", "Functional owned reposition and releases", "Mapped scheduling iteration horizons and publication", "New focused tests and isolated reposition allocation sweep", "CoreRepositionPlay executable and core-t017.md"],
-      "acceptance": ["Protected P019 followed without weakening", "119 original tests two allocation tests and four demo sources unchanged", "Physical zero supports nonzero musical phase and cycle without negative origin", "Old ownership released once and new activation history reset without draws or chasing", "Checked window head and finite-release horizons reject atomically", "Publication and prepared guards preserve complete musical anchor", "Bounded unbounded partition and retry equivalence after reposition", "Actual atomic shell refusal retry and nonthrowing adoption demo", "19 observed-ordinal allocation fixtures validated", "Seven targets pass fresh 64/32-bit and native sanitizers", "Source distinctions and head-only RT device limits recorded"],
-      "scenarios": ["CORE-004", "CORE-008", "CORE-009", "CORE-015", "CORE-016", "CORE-017", "CORE-018", "CORE-019"]
+      "depends_on": [
+        "T015",
+        "T016",
+        "T010"
+      ],
+      "deliverables": [
+        "Checked musical position and default-zero runtime anchor",
+        "Functional owned reposition and releases",
+        "Mapped scheduling iteration horizons and publication",
+        "New focused tests and isolated reposition allocation sweep",
+        "CoreRepositionPlay executable and core-t017.md"
+      ],
+      "acceptance": [
+        "Protected P019 followed without weakening",
+        "119 original tests two allocation tests and four demo sources unchanged",
+        "Physical zero supports nonzero musical phase and cycle without negative origin",
+        "Old ownership released once and new activation history reset without draws or chasing",
+        "Checked window head and finite-release horizons reject atomically",
+        "Publication and prepared guards preserve complete musical anchor",
+        "Bounded unbounded partition and retry equivalence after reposition",
+        "Actual atomic shell refusal retry and nonthrowing adoption demo",
+        "19 observed-ordinal allocation fixtures validated",
+        "Seven targets pass fresh 64/32-bit and native sanitizers",
+        "Source distinctions and head-only RT device limits recorded"
+      ],
+      "scenarios": [
+        "CORE-004",
+        "CORE-008",
+        "CORE-009",
+        "CORE-015",
+        "CORE-016",
+        "CORE-017",
+        "CORE-018",
+        "CORE-019"
+      ]
     },
     {
       "id": "T018",
       "title": "Resume bounded Always tails and drones with unique musical occurrence identity",
       "status": "integrated",
-      "depends_on": ["T017"],
-      "deliverables": ["Functional bounded resume API and limits", "Optional resumed occurrence identity", "New focused and isolated fault tests", "CoreResumePlay and core-t018.md"],
-      "acceptance": ["Protected P020 followed", "All existing test demo and observer sources unchanged", "Eligible overlapping finite and sustained Always occurrences resume without past-loop traversal", "Conditional candidates explicitly reject without invented history or tickets", "Event sounding occurrence caps incremental and errors atomic", "Complete old Offs precede unique resumed Ons with checked remaining deadlines", "Future schedule publication adoption and release pairing preserve occurrence metadata", "Real atomic sink refusal retry and nonthrowing ownership demo", "Eight targets pass two ABIs and native sanitizers", "20 actual ordinal reports including resume", "No full historical conditional media chase RT or hardware claims"],
-      "scenarios": ["CORE-004", "CORE-015", "CORE-016", "CORE-017", "CORE-018", "CORE-019", "CORE-020"]
+      "depends_on": [
+        "T017"
+      ],
+      "deliverables": [
+        "Functional bounded resume API and limits",
+        "Optional resumed occurrence identity",
+        "New focused and isolated fault tests",
+        "CoreResumePlay and core-t018.md"
+      ],
+      "acceptance": [
+        "Protected P020 followed",
+        "All existing test demo and observer sources unchanged",
+        "Eligible overlapping finite and sustained Always occurrences resume without past-loop traversal",
+        "Conditional candidates explicitly reject without invented history or tickets",
+        "Event sounding occurrence caps incremental and errors atomic",
+        "Complete old Offs precede unique resumed Ons with checked remaining deadlines",
+        "Future schedule publication adoption and release pairing preserve occurrence metadata",
+        "Real atomic sink refusal retry and nonthrowing ownership demo",
+        "Eight targets pass two ABIs and native sanitizers",
+        "20 actual ordinal reports including resume",
+        "No full historical conditional media chase RT or hardware claims"
+      ],
+      "scenarios": [
+        "CORE-004",
+        "CORE-015",
+        "CORE-016",
+        "CORE-017",
+        "CORE-018",
+        "CORE-019",
+        "CORE-020"
+      ]
     },
     {
       "id": "T019",
       "title": "Encode and decode bounded native authored Clip v1",
       "status": "integrated",
-      "depends_on": ["T018"],
-      "deliverables": ["Pure bounded canonical native codec", "Independent golden malformed and mutation tests", "CoreCodecPlay and isolated encode decode allocation cases", "core-t019.md"],
-      "acceptance": ["Protected P021 followed", "Old test demo observer sources unchanged", "Fixed endian signed widths canonical tags and exact complete authored order/values", "Finite byte/note bounds and structural length checks before allocation", "Factories validate decoded scalar and aggregate states", "Errors preserve input no partial owned values", "Literal golden bytes truncations mutation and 32-bit length guards tested", "Nine targets two ABIs and native sanitizers pass", "22 actual fault reports required", "No official import runtime/editor persistence durability RT or hardware claim"],
-      "scenarios": ["CORE-021"]
+      "depends_on": [
+        "T018"
+      ],
+      "deliverables": [
+        "Pure bounded canonical native codec",
+        "Independent golden malformed and mutation tests",
+        "CoreCodecPlay and isolated encode decode allocation cases",
+        "core-t019.md"
+      ],
+      "acceptance": [
+        "Protected P021 followed",
+        "Old test demo observer sources unchanged",
+        "Fixed endian signed widths canonical tags and exact complete authored order/values",
+        "Finite byte/note bounds and structural length checks before allocation",
+        "Factories validate decoded scalar and aggregate states",
+        "Errors preserve input no partial owned values",
+        "Literal golden bytes truncations mutation and 32-bit length guards tested",
+        "Nine targets two ABIs and native sanitizers pass",
+        "22 actual fault reports required",
+        "No official import runtime/editor persistence durability RT or hardware claim"
+      ],
+      "scenarios": [
+        "CORE-021"
+      ]
     },
     {
       "id": "T020",
       "title": "Map physical ticks to explicit rational sample time without drift",
       "status": "integrated",
-      "depends_on": ["T019"],
-      "deliverables": ["Checked sample clock and owned SampleEvent mapping", "Independent exact arithmetic and boundary tests", "CoreSampleClockPlay and map-events fault case", "core-t020.md"],
-      "acceptance": ["Protected P022 followed", "All prior source tests demos and observer unchanged", "Explicit strong sample rate frame tempo and tick scale", "Checked rational mapping admits representable result despite intermediate overflow", "No float per-tick drift or compiler-only integer extension", "Finite event bound ordering identity metadata and collision order preserved", "Ten targets fresh two ABI and native sanitizers", "23 actual fault reports", "No device swing tempo engine audio or RT claim"],
-      "scenarios": ["CORE-022"]
+      "depends_on": [
+        "T019"
+      ],
+      "deliverables": [
+        "Checked sample clock and owned SampleEvent mapping",
+        "Independent exact arithmetic and boundary tests",
+        "CoreSampleClockPlay and map-events fault case",
+        "core-t020.md"
+      ],
+      "acceptance": [
+        "Protected P022 followed",
+        "All prior source tests demos and observer unchanged",
+        "Explicit strong sample rate frame tempo and tick scale",
+        "Checked rational mapping admits representable result despite intermediate overflow",
+        "No float per-tick drift or compiler-only integer extension",
+        "Finite event bound ordering identity metadata and collision order preserved",
+        "Ten targets fresh two ABI and native sanitizers",
+        "23 actual fault reports",
+        "No device swing tempo engine audio or RT claim"
+      ],
+      "scenarios": [
+        "CORE-022"
+      ]
     },
     {
       "id": "T021",
       "title": "Render bounded offline mono sine voices with explicit discrete ADSR",
       "status": "integrated",
-      "depends_on": ["T020"],
-      "deliverables": ["Checked immutable sine envelope patch", "Functional owned bounded renderer", "Independent numeric partition identity and error tests", "CoreRenderPlay and render-block fault case", "core-t021.md"],
-      "acceptance": ["Protected P023 followed", "All previous tests demos and observer sources unchanged", "No services global clock device file discovery", "Exact scoped sample/event/envelope/phase/retirement semantics", "Full identity pairing pitch velocity duplicate missing errors", "Finite frame event and retained-voice caps atomic errors and retry", "PCM and complete runtime partition equivalent within declared tolerance", "Actual native composition performance sample mapping render demo", "Eleven ordinary/native sanitized targets and24fault reports", "No audible official parity allocation-free RT or hardware claim"],
-      "scenarios": ["CORE-023"]
+      "depends_on": [
+        "T020"
+      ],
+      "deliverables": [
+        "Checked immutable sine envelope patch",
+        "Functional owned bounded renderer",
+        "Independent numeric partition identity and error tests",
+        "CoreRenderPlay and render-block fault case",
+        "core-t021.md"
+      ],
+      "acceptance": [
+        "Protected P023 followed",
+        "All previous tests demos and observer sources unchanged",
+        "No services global clock device file discovery",
+        "Exact scoped sample/event/envelope/phase/retirement semantics",
+        "Full identity pairing pitch velocity duplicate missing errors",
+        "Finite frame event and retained-voice caps atomic errors and retry",
+        "PCM and complete runtime partition equivalent within declared tolerance",
+        "Actual native composition performance sample mapping render demo",
+        "Eleven ordinary/native sanitized targets and24fault reports",
+        "No audible official parity allocation-free RT or hardware claim"
+      ],
+      "scenarios": [
+        "CORE-023"
+      ]
     },
     {
       "id": "T022",
       "title": "Unblock ARM cross-compilation for src/core and record firmware toolchain baseline",
       "status": "integrated",
-      "depends_on": ["T020"],
-      "deliverables": ["Reproducible ARMv7-A cross-compile configuration for src/core", "Object-size and static-footprint report", "Updated legacy firmware/QEMU build ledger"],
-      "acceptance": ["src/core compiles cleanly for ARMv7-A with -Werror and zero legacy includes", "Binary section sizes (.text/.rodata/.bss) recorded with exact compiler flags", "Legacy DBT firmware build and QEMU status executed or honestly marked blocked with exact remediation", "No hardware timing or flashing claim"],
+      "depends_on": [
+        "T020"
+      ],
+      "deliverables": [
+        "Reproducible ARMv7-A cross-compile configuration for src/core",
+        "Object-size and static-footprint report",
+        "Updated legacy firmware/QEMU build ledger"
+      ],
+      "acceptance": [
+        "src/core compiles cleanly for ARMv7-A with -Werror and zero legacy includes",
+        "Binary section sizes (.text/.rodata/.bss) recorded with exact compiler flags",
+        "Legacy DBT firmware build and QEMU status executed or honestly marked blocked with exact remediation",
+        "No hardware timing or flashing claim"
+      ],
       "scenarios": []
     },
     {
       "id": "T023",
       "title": "Establish zero-allocation steady-state RT step boundary over caller-owned buffers",
       "status": "integrated",
-      "depends_on": ["T021"],
-      "deliverables": ["Fixed-capacity/caller-buffer RT step API for schedule, sample mapping, and block render", "Zero-allocation steady-state verification in isolated allocation_observer tests", "Equivalence tests against host functional APIs"],
-      "acceptance": ["Steady-state audio-block step performs exactly 0 dynamic heap allocations verified by allocation_observer", "Output event traces and PCM match existing host functional APIs across partitioned windows", "All prior core, allocation, and sanitizer targets remain green", "Explicitly documents remaining non-RT setup/publication boundaries; no hardware ISR timing claim"],
-      "scenarios": ["CORE-024"]
+      "depends_on": [
+        "T021"
+      ],
+      "deliverables": [
+        "Fixed-capacity/caller-buffer RT step API for schedule, sample mapping, and block render",
+        "Zero-allocation steady-state verification in isolated allocation_observer tests",
+        "Equivalence tests against host functional APIs"
+      ],
+      "acceptance": [
+        "Steady-state audio-block step performs exactly 0 dynamic heap allocations verified by allocation_observer",
+        "Output event traces and PCM match existing host functional APIs across partitioned windows",
+        "All prior core, allocation, and sanitizer targets remain green",
+        "Explicitly documents remaining non-RT setup/publication boundaries; no hardware ISR timing claim"
+      ],
+      "scenarios": [
+        "CORE-024"
+      ]
     },
     {
       "id": "T024",
       "title": "Extend core to multi-track Project, Kit rows with independent loops, and Section launch",
       "status": "integrated",
-      "depends_on": ["T023"],
-      "deliverables": ["Project, Track, Synth/Kit clip alternatives, and Section aggregates in src/core", "Multi-track RT-bounded performance scheduler with independent Kit row loops", "Multi-track edit/undo/launch integration executable and tests"],
-      "acceptance": ["No ModelStack, currentSong, or legacy includes in src/core", "Independent Kit row loop lengths and N-of-M iteration work deterministically", "Section launch and view-vs-playback independence follow P013/CORE-013", "Steady-state multi-track step preserves zero-allocation RT contract", "All 64/32-bit and sanitizer gates pass"],
-      "scenarios": ["CORE-009", "CORE-013", "CORE-024", "CORE-025"]
+      "depends_on": [
+        "T023"
+      ],
+      "deliverables": [
+        "Project, Track, Synth/Kit clip alternatives, and Section aggregates in src/core",
+        "Multi-track RT-bounded performance scheduler with independent Kit row loops",
+        "Multi-track edit/undo/launch integration executable and tests"
+      ],
+      "acceptance": [
+        "No ModelStack, currentSong, or legacy includes in src/core",
+        "Independent Kit row loop lengths and N-of-M iteration work deterministically",
+        "Section launch and view-vs-playback independence follow P013/CORE-013",
+        "Steady-state multi-track step preserves zero-allocation RT contract",
+        "All 64/32-bit and sanitizer gates pass"
+      ],
+      "scenarios": [
+        "CORE-009",
+        "CORE-013",
+        "CORE-024",
+        "CORE-025"
+      ]
     },
     {
       "id": "T025",
       "title": "Build official 4.x XML song/preset importer and verified fixture corpus",
       "status": "integrated",
-      "depends_on": ["T024"],
-      "deliverables": ["src/adapters/persistence XML DTO parser and domain translator", "Representative official 4.x song and synth/kit preset fixture corpus with provenance", "Clip-versus-track patch parameter ownership decision record", "Explicit diagnostics for unsupported community fields"],
-      "acceptance": ["Imported official fixtures produce validated Project/Track/Clip aggregates", "Synth/kit presets exclude note patterns while songs preserve them (CORE-002)", "Unsupported community fields emit explicit diagnostics rather than silently mutating song meaning", "No filesystem discovery inside src/core; byte-span/stream boundary stays in adapter"],
-      "scenarios": ["CORE-002", "CORE-014", "CORE-026"]
+      "depends_on": [
+        "T024"
+      ],
+      "deliverables": [
+        "src/adapters/persistence XML DTO parser and domain translator",
+        "Representative official 4.x song and synth/kit preset fixture corpus with provenance",
+        "Clip-versus-track patch parameter ownership decision record",
+        "Explicit diagnostics for unsupported community fields"
+      ],
+      "acceptance": [
+        "Imported official fixtures produce validated Project/Track/Clip aggregates",
+        "Synth/kit presets exclude note patterns while songs preserve them (CORE-002)",
+        "Unsupported community fields emit explicit diagnostics rather than silently mutating song meaning",
+        "No filesystem discovery inside src/core; byte-span/stream boundary stays in adapter"
+      ],
+      "scenarios": [
+        "CORE-002",
+        "CORE-014",
+        "CORE-026"
+      ]
     },
     {
       "id": "T026",
       "title": "Bridge one proven legacy DSP path behind src/audio and render an imported official clip",
       "status": "integrated",
-      "depends_on": ["T025"],
-      "deliverables": ["src/audio explicit patch/voice/render interfaces", "src/adapters/dsp wrapper around one proven legacy synthesis or sample voice path", "End-to-end offline demo: official XML import -> RT schedule -> adapted DSP -> PCM"],
-      "acceptance": ["src/core remains completely isolated from legacy headers and globals", "Adapted DSP renders caller-owned buffers deterministically on host", "Imported official 4.x clip renders repeatable non-silent PCM with explicit golden/tolerance checks", "No hardware DMA/audio-out timing claim"],
-      "scenarios": ["CORE-026", "CORE-027"]
+      "depends_on": [
+        "T025"
+      ],
+      "deliverables": [
+        "src/audio explicit patch/voice/render interfaces",
+        "src/adapters/dsp wrapper around one proven legacy synthesis or sample voice path",
+        "End-to-end offline demo: official XML import -> RT schedule -> adapted DSP -> PCM"
+      ],
+      "acceptance": [
+        "src/core remains completely isolated from legacy headers and globals",
+        "Adapted DSP renders caller-owned buffers deterministically on host",
+        "Imported official 4.x clip renders repeatable non-silent PCM with explicit golden/tolerance checks",
+        "No hardware DMA/audio-out timing claim"
+      ],
+      "scenarios": [
+        "CORE-026",
+        "CORE-027"
+      ]
     },
     {
       "id": "T027",
       "title": "Implement original clip shift, automation, Euclidean generation, arpeggiator, and scales",
       "status": "integrated",
-      "depends_on": ["T024"],
-      "deliverables": ["Horizontal clip shift/wrap editing (CORE-005)", "Authored automation lanes and reversible region edits (CORE-010)", "Euclidean row generator (CORE-011), original scales, and arpeggiator", "Source-linked unit and metamorphic tests"],
-      "acceptance": ["Clip shift wraps notes/automation by zoom-dependent steps without corrupting tails", "Automation edits are reversible and reject community stutter parity", "Euclidean generation supports per-row length, event count, and rotation", "All 64/32-bit, allocation, and sanitizer gates pass"],
-      "scenarios": ["CORE-005", "CORE-010", "CORE-011"]
+      "depends_on": [
+        "T024"
+      ],
+      "deliverables": [
+        "Horizontal clip shift/wrap editing (CORE-005)",
+        "Authored automation lanes and reversible region edits (CORE-010)",
+        "Euclidean row generator (CORE-011), original scales, and arpeggiator",
+        "Source-linked unit and metamorphic tests"
+      ],
+      "acceptance": [
+        "Clip shift wraps notes/automation by zoom-dependent steps without corrupting tails",
+        "Automation edits are reversible and reject community stutter parity",
+        "Euclidean generation supports per-row length, event count, and rotation",
+        "All 64/32-bit, allocation, and sanitizer gates pass"
+      ],
+      "scenarios": [
+        "CORE-005",
+        "CORE-010",
+        "CORE-011"
+      ]
     },
     {
       "id": "T028",
       "title": "Implement Arranger timeline, MIDI/MPE/CV adapter contracts, and audio-clip media boundary",
       "status": "integrated",
-      "depends_on": ["T024"],
-      "deliverables": ["Arrangement regions and Session/Arranger transition scheduling", "Explicit MIDI/MPE/CV/clock adapter contracts with recording fixtures", "Sample asset identity and audio-clip/recording media boundary contracts"],
-      "acceptance": ["Session and Arranger remain exclusive playback alternatives independent of UI view", "MIDI/MPE/CV adapters consume scheduled core events deterministically without hardware globals", "Audio clip playback/recording separates authored region from cached sample media", "All host and sanitizer gates pass"],
-      "scenarios": ["CORE-013", "CORE-028"]
+      "depends_on": [
+        "T024"
+      ],
+      "deliverables": [
+        "Arrangement regions and Session/Arranger transition scheduling",
+        "Explicit MIDI/MPE/CV/clock adapter contracts with recording fixtures",
+        "Sample asset identity and audio-clip/recording media boundary contracts"
+      ],
+      "acceptance": [
+        "Session and Arranger remain exclusive playback alternatives independent of UI view",
+        "MIDI/MPE/CV adapters consume scheduled core events deterministically without hardware globals",
+        "Audio clip playback/recording separates authored region from cached sample media",
+        "All host and sanitizer gates pass"
+      ],
+      "scenarios": [
+        "CORE-013",
+        "CORE-028"
+      ]
     },
     {
       "id": "T029",
       "title": "Build semantic UI/gesture adapters (OLED and numeric) and first hardware-target integration spike",
       "status": "integrated",
-      "depends_on": ["T022", "T026", "T027", "T028"],
-      "deliverables": ["Semantic gesture-to-command interpreter and pad/LED/display view models", "OLED and numeric adapter fixtures", "First ARM/QEMU or hardware-target integration spike with memory and deadline telemetry"],
-      "acceptance": ["Head/tail/held-extension gestures and stopped-only step audition match CORE-012", "Display/selection state stays out of Composition aggregates", "Target build compiles and reports measured memory footprint; hardware timing clearly labeled verified vs hardware-unverified"],
-      "scenarios": ["CORE-001", "CORE-003", "CORE-006", "CORE-012", "CORE-029"]
+      "depends_on": [
+        "T022",
+        "T026",
+        "T027",
+        "T028"
+      ],
+      "deliverables": [
+        "Semantic gesture-to-command interpreter and pad/LED/display view models",
+        "OLED and numeric adapter fixtures",
+        "First ARM/QEMU or hardware-target integration spike with memory and deadline telemetry"
+      ],
+      "acceptance": [
+        "Head/tail/held-extension gestures and stopped-only step audition match CORE-012",
+        "Display/selection state stays out of Composition aggregates",
+        "Target build compiles and reports measured memory footprint; hardware timing clearly labeled verified vs hardware-unverified"
+      ],
+      "scenarios": [
+        "CORE-001",
+        "CORE-003",
+        "CORE-006",
+        "CORE-012",
+        "CORE-029"
+      ]
+    },
+    {
+      "id": "T030",
+      "title": "Implement exact clip length multiplication with P009 N-of-M congruence and P009-S sustain rules",
+      "status": "integrated",
+      "depends_on": [
+        "T007",
+        "T027"
+      ],
+      "deliverables": [
+        "multiplyClip with exact N-of-M congruence reduction and P009-S conditional-sustain rejection",
+        "Reversible ClipMultiplicationChangeSet and cross-screen scope normalization",
+        "Exhaustive N-of-M trace-equivalence tests for k=1..4 and P009-S rejection tests"
+      ],
+      "acceptance": [
+        "k=1 is identity for all conditions including conditional sustains",
+        "Finite N-of-M multiplication matches unmultiplied ClipPlayer trace across loops for all 35 (N,M) at k=2,3,4",
+        "Always sustains extend cleanly without retrigger; conditional sustains reject atomically without mutating clip/scope",
+        "Overflow, duplicate/short NoteId supply, and invalid factor k=0 reject atomically"
+      ],
+      "scenarios": [
+        "CORE-004",
+        "CORE-006",
+        "CORE-009",
+        "CORE-030"
+      ]
+    },
+    {
+      "id": "T031",
+      "title": "Wire zero-allocation Section maxRepeats auto-advance, track/row mute, and stopInto in RtProjectScheduler",
+      "status": "integrated",
+      "depends_on": [
+        "T024"
+      ],
+      "deliverables": [
+        "Automatic finite Section::maxRepeats transition in RtProjectScheduler::stepInto",
+        "Zero-allocation setTrackMuteInto, setDrumRowMuteInto, and stopInto with immediate voice release",
+        "Zero-allocation allocation_observer tests and atomic rollback/retry tests"
+      ],
+      "acceptance": [
+        "maxRepeats>0 auto-advances to next section at exact section cycle boundary unless overridden by explicit launch",
+        "Muting active track or Kit row releases sounding voices immediately and suppresses new onsets without retroactive chase on unmute",
+        "stopInto releases all sounding voices and transitions to stopped cleanly",
+        "All steady-state operations perform 0 heap allocations and roll back atomically on EventLimit"
+      ],
+      "scenarios": [
+        "CORE-004",
+        "CORE-013",
+        "CORE-024",
+        "CORE-025",
+        "CORE-031"
+      ]
+    },
+    {
+      "id": "T032",
+      "title": "Implement Track/Clip/KitRow parameter inheritance and bounded live-recording quantization in src/core",
+      "status": "integrated",
+      "depends_on": [
+        "T024",
+        "T027"
+      ],
+      "deliverables": [
+        "Pure ParameterTable and Track/Clip/KitRow override resolution with reversible transactions",
+        "Bounded LiveRecorder capturing timed NoteOn/NoteOff with optional grid quantization and loop wrap into atomic NoteChangeSet",
+        "Unit and property tests for parameter precedence and live overdub/undo"
+      ],
+      "acceptance": [
+        "Effective parameter resolution enforces DrumRow > Clip > Track precedence deterministically",
+        "LiveRecorder handles unquantized and quantized onsets, loop-wrapping durations, held-note flush at stop, and collision rejection atomically",
+        "Committed recording produces a single undoable NoteChangeSet without mutating source clip on error",
+        "Zero legacy/UI/clock dependencies in src/core"
+      ],
+      "scenarios": [
+        "CORE-001",
+        "CORE-012",
+        "CORE-032"
+      ]
+    },
+    {
+      "id": "T033",
+      "title": "Implement bounded canonical native Project v1 codec in src/core",
+      "status": "integrated",
+      "depends_on": [
+        "T019",
+        "T024"
+      ],
+      "deliverables": [
+        "encodeProject and decodeProject (DPRJ v1) with finite byte/track/clip/row/note/section limits",
+        "Golden byte, truncation, corruption, cap, and allocation-failure tests",
+        "Layer 1 completion ledger"
+      ],
+      "acceptance": [
+        "Roundtrips complete multi-track Project (SynthClips, KitClips/KitRows, Sections) bit-for-bit through checked factories",
+        "Malformed, truncated, or over-cap inputs reject atomically before over-allocating",
+        "All 64-bit, 32-bit, ASan/UBSan/LSan, allocation, and ARMv7-A/qemu-arm gates pass with 0 forbidden legacy includes"
+      ],
+      "scenarios": [
+        "CORE-021",
+        "CORE-025",
+        "CORE-033"
+      ]
     }
   ]
 }

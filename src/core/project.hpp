@@ -237,8 +237,29 @@ public:
     std::expected<void, ProjectError> requestSectionLaunch(
         SectionId target, AbsoluteTick launchTick);
 
+    // Steady-state RT stop: emits Off for all sounding unmuted voices into
+    // `releaseBuffer`, deactivates all lanes, and transitions to stopped (0 allocations).
+    std::expected<std::size_t, ProjectError> stopInto(
+        AbsoluteTick at, std::span<TrackTimedEvent> releaseBuffer);
+
+    // Steady-state RT track mute/unmute (P004): muting immediately emits Off for
+    // sounding voices on that track and suppresses future onsets; unmuting activates
+    // active-section lanes cleanly at `at` without retroactive chasing (0 allocations).
+    std::expected<std::size_t, ProjectError> setTrackMuteInto(
+        TrackId track, bool muted, AbsoluteTick at, std::span<TrackTimedEvent> releaseBuffer);
+
+    // Steady-state RT independent Kit drum-row mute/unmute (0 allocations).
+    std::expected<std::size_t, ProjectError> setDrumRowMuteInto(
+        TrackId track, ClipId clip, DrumRowId row, bool muted,
+        AbsoluteTick at, std::span<TrackTimedEvent> releaseBuffer);
+
+    bool isTrackMuted(TrackId track) const noexcept;
+    bool isDrumRowMuted(TrackId track, ClipId clip, DrumRowId row) const noexcept;
+    AbsoluteTick sectionOrigin() const noexcept { return sectionOrigin_; }
+
     // Steady-state RT step across all active tracks and independent Kit rows:
-    // 0 dynamic heap allocations.
+    // handles explicit section launches and finite Section::maxRepeats auto-advance
+    // with 0 dynamic heap allocations and full atomic rollback on error.
     std::expected<MultiTrackStepResult, ProjectError> stepInto(
         AbsoluteTick begin,
         AbsoluteTick end,
@@ -253,11 +274,13 @@ private:
         std::optional<DrumRowId> drumRow;
         rt::RtClipPlayer player;
         bool active;
+        bool muted;
     };
 
     struct SectionBinding final {
         SectionId id;
         std::uint16_t maxRepeats;
+        std::uint64_t cycleLength; // max clip loop length in section (0 if empty)
         std::vector<std::size_t> laneIndices; // pre-resolved during non-RT create()
     };
 
@@ -266,6 +289,7 @@ private:
                        std::size_t maxEventsPerLane);
 
     const SectionBinding* findSection(SectionId id) const noexcept;
+    std::optional<std::pair<SectionId, AbsoluteTick>> nextAutoAdvance() const noexcept;
     std::expected<std::size_t, ProjectError> switchToSection(
         const SectionBinding& target, AbsoluteTick at, std::span<TrackTimedEvent> outBuffer);
     std::expected<std::pair<std::size_t, std::size_t>, ProjectError> scheduleActiveWindow(
@@ -275,12 +299,14 @@ private:
     struct LaneBackup final {
         rt::RtClipPlayer::StateSnapshot playerState;
         bool active{false};
+        bool muted{false};
     };
 
     struct SchedulerRollback final {
         PlaybackMode playbackMode;
         bool playing;
         AbsoluteTick cursor;
+        AbsoluteTick sectionOrigin;
         std::uint64_t nextActivationId;
         std::optional<SectionId> activeSection;
         std::optional<SectionId> pendingSection;
@@ -300,6 +326,7 @@ private:
     PlaybackMode playbackMode_{PlaybackMode::Session};
     bool playing_{false};
     AbsoluteTick cursor_{*AbsoluteTick::create(0)};
+    AbsoluteTick sectionOrigin_{*AbsoluteTick::create(0)};
     std::uint64_t nextActivationId_{2};
     std::optional<SectionId> activeSection_;
     std::optional<SectionId> pendingSection_;
