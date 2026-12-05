@@ -1,17 +1,77 @@
-# Deluge Community Firmware
+# Deluge DDD Baseline (`rethink/core-first`)
 
-## Dear Deluge owners
-If you want to start using the community firmware please visit https://delugecommunity.com/ for all relevant details.
+A private, core-first, Domain-Driven Design (DDD) redesign of the [Synthstrom Audible Deluge](https://synthstrom.com/product/deluge/) firmware.
 
-## About
-The [Deluge](https://synthstrom.com/product/deluge/) from [Synthstrom Audible](https://synthstrom.com/) is a portable sequencer, synthesizer and sampler. Synthstrom Audible decided to [open source](https://synthstrom.com/open/) the firmware application that runs on the Deluge to allow the community to customize and extend the capabilities of the device. 
+> **Status:** Early architectural replacement — **no bootable/flashable replacement firmware exists yet.** If you want firmware to install on your Deluge today, use the [Deluge Community Firmware](https://delugecommunity.com/) or official Synthstrom Audible releases.
 
-The hardware is built around a Renesas RZ/A1L processor with an Arm® Cortex®-A9 core running at 400MHz and 3MB of on-chip SRAM. Connected to that is a 64MB SDRAM chip, a PIC for button handling and either a 7-Segment array or an OLED screen. The application is written in C and C++ and some occasional assembly in bare metal style without an operating system.
+## Goals of This Fork
 
-## Important links
-* For acquiring and using the firmware visit the [community firmware website](https://delugecommunity.com/)
-* Once you have the firmware, consult our detailed [update guide](https://github.com/SynthstromAudible/DelugeFirmware/wiki/Update-guide) for instructions on how to install it
-* To contribute to the project with code, bug reports, suggestions, and feedback see: [How to contribute to Deluge Firmware](https://github.com/SynthstromAudible/DelugeFirmware/blob/main/docs/CONTRIBUTING.md)
-* To learn about the toolchain, application, and to start working on the code continue with: [Getting Started with Deluge Development](https://delugecommunity.com/development/deluge/getting_started/)
-* Please also visit the [Synthstrom Forum](https://forums.synthstrom.com/) and the community [Discord](https://discord.gg/BnRcyFSgaT) to interact with other users and the developers
-* You can donate to the project using the [Synthstrom Patreon](https://www.patreon.com/Synthstrom)
+1. **Original official 4.x musical behavior first:** Establish a clean, deterministic baseline covering official 4.x sequencing, editing, performance, persistence, and synthesis semantics before adding extensions.
+2. **Parallel replacement core (not legacy file shuffling):** Build a host- and ARMv7-A-testable C++23 core alongside the legacy `src/deluge/` tree, bridge proven legacy DSP/drivers through narrow adapters, and delete superseded legacy paths once replacement ownership is complete.
+3. **Strict architectural boundaries:** Separate **Composition** (authored musical intent), **Performance** (running transport/scheduling/conditions), and **Device Realization** (DSP, media, persistence, UI, RZ/A1L hardware). `ModelStack`, `currentSong`, GUI views, FatFs, and hardware registers are forbidden inside `src/core/` and `src/audio/`.
+4. **Explicit state, strong types, and real-time honesty:** Checked value types, atomic reversible edit transactions, explicit time/RNG inputs, zero-allocation steady-state RT stepping, and honest verification labels (`pass` / `fail` / `blocked` / `hardware-unverified`).
+
+### Explicit Non-Goals
+
+- Carrying forward every community feature (DX7, session grid, automation/velocity editors, horizontal menus, etc.) into the initial baseline.
+- Upstream PR acceptance into `SynthstromAudible/DelugeFirmware`.
+- Keeping every intermediate commit bootable on physical hardware while the replacement core is built.
+
+## Architecture Layout
+
+```text
+src/core/                 Portable C++23 domain core (composition, editing, performance,
+                          RT step, multi-track Project/Kit/Section, Arranger, musical tools,
+                          parameter inheritance, live recording, native codecs) — 0 legacy includes
+src/audio/                Explicit patch / voice / render interfaces — 0 legacy includes
+src/adapters/
+  persistence/            Anti-corruption official 4.x XML importer/exporter
+  dsp/                    Q31 fixed-point DSP adapter boundary
+  io/                     MIDI / MPE / CV / Gate / Clock adapters
+  ui/                     Semantic gesture interpreter & OLED / 7-segment numeric view models
+tests/core/               Deterministic host, allocation-failure, zero-alloc RT & ARMv7-A/QEMU tests
+docs/rethink/             Scope, ADRs, behavioral contracts, roadmaps, ledgers, and task queue
+scripts/rethink/          Plan consistency checker, Docker/ARM verification scripts, harness tests
+src/deluge/               Untouched legacy firmware tree (reference / adapter oracle until replaced)
+```
+
+## Current Progress
+
+All **33 / 33** tasks in the initial + Layer 1 queue (`T001`–`T033`) are `integrated`. Against the full goal of a bootable, playable official-4.x-class replacement baseline (**~45–50% overall**):
+
+| Layer | Progress | Summary |
+|---|---:|---|
+| **Layer 1 — DDD Core & Sequencing (`src/core`)** | **100%** | Complete zero-legacy C++23 domain core (`102.5 KiB` `-Os` / `168.5 KiB` `-O3`, `0 B` `.bss` on ARMv7-A Cortex-A9/NEON). Passes 64-bit, 32-bit, ASan/UBSan/LSan, zero-alloc RT checks, and ARMv7-A/`qemu-arm` (`16/16` CTest). See [core-layer1-complete.md](docs/rethink/core-layer1-complete.md). |
+| **Layer 2 — Persistence, I/O & Semantic UI (`src/adapters`)** | **~50%** | Official 4.x XML importer, MIDI/MPE/CV outputs, and initial OLED/numeric UI adapters done. Next: XML exporter, bidirectional MIDI/MPE input, full Session/Arranger/Clip/Kit UI flows. |
+| **Layer 3 — Audio DSP, Effects & Sample Media (`src/audio`)** | **~15–20%** | Explicit `src/audio` contract + bit-exact Q31 subtractive/SVF/ADSR proof done. Full 4.x modulation matrix, FM, wavetable, effects, and SD sample streaming remain. |
+| **Layer 4 — Bare-Metal RZ/A1L Bring-Up & Legacy Deletion** | **~5–10%** | ARMv7-A/QEMU user-mode execution verified; bare-metal `arm-none-eabi-g++` (DBT v22) linking, physical hardware bench timing (`hardware-unverified`), and deleting superseded `src/deluge/` paths remain. |
+
+## Verification
+
+```sh
+# Plan consistency & harness tests (host Python)
+python scripts/rethink/check_plan.py
+python -m unittest discover -s scripts/rethink -p "test_*.py"
+
+# 64-bit Debug, 32-bit Debug, and 64-bit ASan/UBSan/LSan (Docker GCC 14)
+docker build -t deluge-rethink:local -f scripts/rethink/Dockerfile scripts/rethink
+docker run --rm -v "$PWD:/workspace:ro" deluge-rethink:local bash /workspace/scripts/rethink/check_host.sh /workspace
+
+# ARMv7-A Cortex-A9/NEON cross-compile, footprint, and qemu-arm tests
+docker build -t deluge-rethink-arm:local -f scripts/rethink/Dockerfile.arm scripts/rethink
+docker run --rm -v "$PWD:/workspace:ro" deluge-rethink-arm:local bash /workspace/scripts/rethink/check_arm.sh /workspace
+```
+
+## Key Documents
+
+- [Core-first overview & current status](docs/rethink/README.md)
+- [Scope & community feature disposition](docs/rethink/scope.md)
+- [Domain architecture & ADR register](docs/rethink/architecture.md)
+- [Roadmap](docs/rethink/roadmap.md) & [executable task queue](docs/rethink/tasks.json)
+- [Layer 1 completion ledger](docs/rethink/core-layer1-complete.md)
+
+## Hardware & Upstream Attribution
+
+The [Deluge](https://synthstrom.com/product/deluge/) is built around a Renesas RZ/A1L (single Arm Cortex-A9 @ 400 MHz, 3 MB on-chip SRAM, 64 MB SDRAM, PIC button controller, and 7-segment numeric or OLED display) running bare-metal C/C++/assembly.
+
+This repository is derived from [SynthstromAudible/DelugeFirmware](https://github.com/SynthstromAudible/DelugeFirmware) (baseline commit `2cd3091a`) and preserves its GPL-3.0-or-later licensing and source provenance.
