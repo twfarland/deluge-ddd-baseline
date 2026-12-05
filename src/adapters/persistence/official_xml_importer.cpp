@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cctype>
 #include <charconv>
+#include <limits>
 #include <optional>
 #include <utility>
 
@@ -37,13 +38,13 @@ public:
     explicit XmlParser(std::string_view input) : in_(input) {}
 
     std::expected<XmlNode, ImportError> parseRoot() {
-        skipMisc();
+        if (auto ok = skipMisc(); !ok) return std::unexpected(ok.error());
         if (pos_ >= in_.size() || in_[pos_] != '<') {
             return std::unexpected(ImportError::MalformedXml);
         }
         auto root = parseElement(0);
         if (!root) return std::unexpected(root.error());
-        skipMisc();
+        if (auto ok = skipMisc(); !ok) return std::unexpected(ok.error());
         if (pos_ != in_.size()) return std::unexpected(ImportError::MalformedXml);
         return root;
     }
@@ -53,27 +54,47 @@ private:
         while (pos_ < in_.size() && std::isspace(static_cast<unsigned char>(in_[pos_]))) ++pos_;
     }
 
-    void skipMisc() {
+    std::expected<void, ImportError> skipMisc() {
         for (;;) {
             skipWs();
             if (startsWith("<?")) {
                 const auto end = in_.find("?>", pos_ + 2);
                 if (end == std::string_view::npos) {
-                    pos_ = in_.size();
-                    return;
+                    return std::unexpected(ImportError::MalformedXml);
                 }
                 pos_ = end + 2;
             } else if (startsWith("<!--")) {
                 const auto end = in_.find("-->", pos_ + 4);
                 if (end == std::string_view::npos) {
-                    pos_ = in_.size();
-                    return;
+                    return std::unexpected(ImportError::MalformedXml);
                 }
                 pos_ = end + 3;
             } else {
-                break;
+                return {};
             }
         }
+    }
+
+    static std::expected<std::string, ImportError> decodeAttrEntities(std::string_view raw) {
+        std::string out;
+        out.reserve(raw.size());
+        for (std::size_t i = 0; i < raw.size(); ++i) {
+            if (raw[i] != '&') {
+                out.push_back(raw[i]);
+                continue;
+            }
+            const auto semi = raw.find(';', i + 1);
+            if (semi == std::string_view::npos) return std::unexpected(ImportError::MalformedXml);
+            const auto ent = raw.substr(i + 1, semi - (i + 1));
+            if (ent == "amp") out.push_back('&');
+            else if (ent == "lt") out.push_back('<');
+            else if (ent == "gt") out.push_back('>');
+            else if (ent == "quot") out.push_back('"');
+            else if (ent == "apos") out.push_back('\'');
+            else return std::unexpected(ImportError::MalformedXml);
+            i = semi;
+        }
+        return out;
     }
 
     bool startsWith(std::string_view prefix) const noexcept {
@@ -125,11 +146,13 @@ private:
             if (pos_ >= in_.size()) return std::unexpected(ImportError::MalformedXml);
             const auto val = in_.substr(valStart, pos_ - valStart);
             ++pos_;
-            node.attributes.emplace_back(std::string(attrName), std::string(val));
+            auto decoded = decodeAttrEntities(val);
+            if (!decoded) return std::unexpected(decoded.error());
+            node.attributes.emplace_back(std::string(attrName), std::move(*decoded));
         }
 
         for (;;) {
-            skipMisc();
+            if (auto ok = skipMisc(); !ok) return std::unexpected(ok.error());
             if (pos_ >= in_.size()) return std::unexpected(ImportError::MalformedXml);
             if (startsWith("</")) {
                 pos_ += 2;
@@ -223,7 +246,16 @@ bool isKnownCommunityTag(std::string_view name) noexcept {
 }
 
 void checkFirmwareVersion(std::string_view fw, std::vector<ImportDiagnostic>& diagnostics) {
-    if (fw.find('c') != std::string_view::npos || fw.find('C') != std::string_view::npos) {
+    bool isCommunity = fw.starts_with("c") || fw.starts_with("C");
+    if (!isCommunity) {
+        std::string lower;
+        lower.reserve(fw.size());
+        for (char c : fw) {
+            lower.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(c))));
+        }
+        isCommunity = (lower.find("community") != std::string::npos);
+    }
+    if (isCommunity) {
         diagnostics.push_back({
             DiagnosticSeverity::Warning,
             DiagnosticCode::UnsupportedCommunityFirmware,
@@ -380,7 +412,9 @@ std::expected<ImportedSong, ImportError> importOfficialSongXml(std::string_view 
             if (sec.name != "section") continue;
             auto idInt = parseInt<int>(sec.attr("id").value_or(""));
             auto repInt = parseInt<int>(sec.attr("numRepeats").value_or("-1"));
-            if (!idInt || !repInt) return std::unexpected(ImportError::InvalidAttributeValue);
+            if (!idInt || !repInt || *repInt > std::numeric_limits<std::uint16_t>::max()) {
+                return std::unexpected(ImportError::InvalidAttributeValue);
+            }
             auto sid = core::SectionId::create(*idInt);
             if (!sid) return std::unexpected(ImportError::DomainValidationFailed);
             const std::uint16_t maxRep = (*repInt <= 0) ? 0u : static_cast<std::uint16_t>(*repInt);
@@ -466,13 +500,16 @@ std::expected<ImportedSong, ImportError> importOfficialSongXml(std::string_view 
                         if (!rowLenVal) return std::unexpected(ImportError::InvalidAttributeValue);
                         auto rowLoop = core::TickDuration::create(*rowLenVal);
                         auto rid = core::DrumRowId::create(nextRowId++);
+                        if (!rowLoop || !rid) return std::unexpected(ImportError::DomainValidationFailed);
                         // Default kit row trigger pitch maps deterministically from row index (36 + rowIndex)
                         // unless explicit y is provided.
-                        const auto yVal = rowNode.attr("y")
-                                              ? parseInt<std::int32_t>(*rowNode.attr("y"))
-                                              : std::optional<std::int32_t>(static_cast<std::int32_t>(35 + rid->value()));
-                        if (!rowLoop || !rid || !yVal) return std::unexpected(ImportError::DomainValidationFailed);
-                        auto pitch = core::Pitch::create(*yVal);
+                        std::int32_t yVal = static_cast<std::int32_t>(35u + rid->value());
+                        if (auto yAttr = rowNode.attr("y")) {
+                            auto parsedY = parseInt<std::int32_t>(*yAttr);
+                            if (!parsedY) return std::unexpected(ImportError::InvalidAttributeValue);
+                            yVal = *parsedY;
+                        }
+                        auto pitch = core::Pitch::create(yVal);
                         if (!pitch) return std::unexpected(ImportError::DomainValidationFailed);
 
                         std::vector<core::Note> rowNotes;

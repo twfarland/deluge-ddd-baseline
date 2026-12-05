@@ -231,3 +231,38 @@ TEST(CoreRtStep, EmptyWindowAndFromPlayerAdoption) {
     CHECK_EQUAL(0u, step->timedEventCount);
     CHECK_EQUAL(0u, step->framesRendered);
 }
+
+TEST(CoreRtStep, ActivateInPlaceRejectsActivePlayerUntilStopped) {
+    const auto clip = makeRichTestClip();
+    auto rt = *RtClipPlayer::create(clip, *ActivationId::create(1), *AbsoluteTick::create(0), 16);
+    const TimedEvent dummy{*AbsoluteTick::create(0), EventKind::Off,
+                           {*ActivationId::create(1), *NoteId::create(1), *AbsoluteTick::create(0)},
+                           *Pitch::create(0), *Velocity::create(1)};
+    std::vector<TimedEvent> buf(16, dummy);
+
+    // Schedule so notes are actively sounding
+    auto res = rt.scheduleInto(*AbsoluteTick::create(0), *AbsoluteTick::create(4), {}, buf, {16, 16, 16});
+    CHECK_TRUE(res.has_value());
+    CHECK_TRUE(rt.active());
+    CHECK_EQUAL(2u, rt.sounding().size());
+
+    // Calling activateInPlace while active must fail and preserve sounding voices
+    auto badReactivate = rt.activateInPlace(*ActivationId::create(2), *AbsoluteTick::create(4));
+    CHECK_FALSE(badReactivate.has_value());
+    CHECK_TRUE(badReactivate.error() == PlaybackError::InvalidWindow);
+    CHECK_TRUE(rt.active());
+    CHECK_EQUAL(2u, rt.sounding().size());
+    CHECK_EQUAL(1u, rt.activation().value());
+
+    // After explicit stopInto, activateInPlace succeeds cleanly
+    auto released = rt.stopInto(*AbsoluteTick::create(4), buf);
+    CHECK_TRUE(released.has_value());
+    CHECK_EQUAL(2u, *released);
+    CHECK_FALSE(rt.active());
+
+    auto goodReactivate = rt.activateInPlace(*ActivationId::create(2), *AbsoluteTick::create(4));
+    CHECK_TRUE(goodReactivate.has_value());
+    CHECK_TRUE(rt.active());
+    CHECK_EQUAL(2u, rt.activation().value());
+    CHECK_EQUAL(4u, rt.cursor().value());
+}

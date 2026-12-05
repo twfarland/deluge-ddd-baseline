@@ -128,4 +128,48 @@ TEST(CorePersistenceOfficialXml, RejectsMalformedXmlAndWrongRootAtomically) {
         "</instrumentClip></sessionClips></song>");
     CHECK_FALSE(badHex.has_value());
     CHECK_TRUE(badHex.error() == ImportError::InvalidNoteHex);
+
+    // Unterminated trailing comment and PI must be rejected as MalformedXml
+    auto badComment = importOfficialSynthPresetXml("<sound name=\"A\" /><!-- unterminated");
+    CHECK_FALSE(badComment.has_value());
+    CHECK_TRUE(badComment.error() == ImportError::MalformedXml);
+
+    auto badPi = importOfficialSynthPresetXml("<sound name=\"A\" /><?unterminated");
+    CHECK_FALSE(badPi.has_value());
+    CHECK_TRUE(badPi.error() == ImportError::MalformedXml);
+
+    // numRepeats > UINT16_MAX must be rejected rather than silently truncated to 0
+    auto badRepeats = importOfficialSongXml(
+        "<song><instruments><sound name=\"S\" /></instruments>"
+        "<sections><section id=\"0\" numRepeats=\"65536\" /></sections></song>");
+    CHECK_FALSE(badRepeats.has_value());
+    CHECK_TRUE(badRepeats.error() == ImportError::InvalidAttributeValue);
+
+    // Non-numeric KitRow y must be rejected with InvalidAttributeValue
+    auto badKitY = importOfficialSongXml(
+        "<song><instruments><kit name=\"K\" /></instruments><sessionClips>"
+        "<instrumentClip length=\"24\" section=\"0\" instrumentPresetName=\"K\">"
+        "<noteRows><noteRow y=\"abc\" length=\"24\" /></noteRows>"
+        "</instrumentClip></sessionClips></song>");
+    CHECK_FALSE(badKitY.has_value());
+    CHECK_TRUE(badKitY.error() == ImportError::InvalidAttributeValue);
+}
+
+TEST(CorePersistenceOfficialXml, DecodesXmlEntitiesAndDistinguishesOfficialRcFirmware) {
+    const std::string xml =
+        "<song firmwareVersion=\"4.1.4-rc1\">"
+        "<instruments><sound name=\"Bass &amp; &quot;Lead&quot;\" /></instruments>"
+        "<sessionClips>"
+        "<instrumentClip length=\"24\" section=\"0\" instrumentPresetName=\"Bass &amp; &quot;Lead&quot;\">"
+        "<noteRows><noteRow y=\"60\" noteDataWithLift=\"0x0000000000000006644014\" /></noteRows>"
+        "</instrumentClip></sessionClips></song>";
+    auto imported = importOfficialSongXml(xml);
+    CHECK_TRUE(imported.has_value());
+    CHECK_EQUAL(std::string("Bass & \"Lead\""), imported->trackPatches[0].name);
+    CHECK_FALSE(hasDiag(imported->diagnostics, DiagnosticCode::UnsupportedCommunityFirmware));
+
+    // Malformed entity rejected
+    auto badEnt = importOfficialSynthPresetXml("<sound name=\"Bad &unknown;\" />");
+    CHECK_FALSE(badEnt.has_value());
+    CHECK_TRUE(badEnt.error() == ImportError::MalformedXml);
 }

@@ -51,6 +51,24 @@ public:
     std::expected<void, PlaybackError> activateInPlace(
         ActivationId newActivation, AbsoluteTick origin);
 
+    // Pre-allocated state snapshot for zero-allocation multi-lane rollback.
+    struct StateSnapshot final {
+        ActivationId activation;
+        AbsoluteTick origin;
+        AbsoluteTick cursor;
+        MusicalPosition musicalOrigin;
+        bool active;
+        ConditionHistory history;
+        std::vector<std::optional<AbsoluteTick>> nextOnsets;
+        std::vector<SoundingEvent> sounding;
+    };
+
+    // Non-RT setup: allocates a reusable snapshot buffer sized for this player.
+    StateSnapshot makeSnapshotBuffer() const;
+    // Steady-state RT: 0 heap allocations when `out`/`in` came from `makeSnapshotBuffer()`.
+    void captureInto(StateSnapshot& out) const noexcept;
+    void restoreFrom(const StateSnapshot& in) noexcept;
+
     ActivationId activation() const noexcept { return activation_; }
     AbsoluteTick origin() const noexcept { return origin_; }
     AbsoluteTick cursor() const noexcept { return cursor_; }

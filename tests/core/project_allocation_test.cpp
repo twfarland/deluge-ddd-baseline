@@ -66,8 +66,22 @@ TEST(CoreProjectZeroAllocation, SteadyStateMultiTrackAndSectionLaunchPerformsZer
         allocation_observer::Scope guard(1);
         if (!sched.startFromStopped(*AbsoluteTick::create(0), *SectionId::create(0))) allOk = false;
         sched.navigateView(ViewMode::ClipView);
+        // Verify zero-allocation multi-lane partial failure rollback + retry
+        auto forcedPartial = sched.stepInto(
+            *AbsoluteTick::create(0), *AbsoluteTick::create(4), {},
+            std::span<TrackTimedEvent>(outBuf).subspan(0, 2), {64, 16, 64});
+        if (forcedPartial.has_value()) allOk = false;
+
         if (!sched.requestSectionLaunch(*SectionId::create(1), *AbsoluteTick::create(12))) allOk = false;
         for (std::uint64_t t = 0; t < 24 && allOk; t += 4) {
+            if (t == 12) {
+                // Force post-section-launch failure rollback at [12, 16) with buffer of 1
+                // (releases drone = 1, post-window fails -> atomic 0-alloc rollback)
+                auto forcedLaunchRollback = sched.stepInto(
+                    *AbsoluteTick::create(12), *AbsoluteTick::create(16), {},
+                    std::span<TrackTimedEvent>(outBuf).subspan(0, 1), {64, 16, 64});
+                if (forcedLaunchRollback.has_value()) allOk = false;
+            }
             auto r = sched.stepInto(*AbsoluteTick::create(t), *AbsoluteTick::create(t + 4), {}, outBuf, {64, 16, 64});
             if (!r) allOk = false;
             else totalEvents += r->eventCount;

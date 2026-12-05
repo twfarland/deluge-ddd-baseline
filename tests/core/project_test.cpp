@@ -199,3 +199,65 @@ TEST(CoreProject, ReversibleProjectClipEditUndoRedo) {
     CHECK_TRUE(redone.has_value());
     CHECK_TRUE(*redone == change->after);
 }
+
+TEST(CoreProject, AtomicRollbackOnStartAndMultiLanePartialFailure) {
+    const auto project = makeSampleProject();
+    auto sched = *RtProjectScheduler::create(project, 16, 64);
+
+    // 1. startFromStopped with unknown section must NOT mutate cursor or playing state
+    auto badStart = sched.startFromStopped(*AbsoluteTick::create(10), *SectionId::create(9));
+    CHECK_FALSE(badStart.has_value());
+    CHECK_TRUE(badStart.error() == ProjectError::UnknownSection);
+    CHECK_FALSE(sched.playing());
+    CHECK_EQUAL(0u, sched.cursor().value());
+    CHECK_FALSE(sched.activeSection().has_value());
+
+    // Start cleanly at tick 0 in Section 0
+    CHECK_TRUE(sched.startFromStopped(*AbsoluteTick::create(0), *SectionId::create(0)).has_value());
+
+    const TrackTimedEvent dummy{*TrackId::create(1), *ClipId::create(10), std::nullopt,
+                                TimedEvent{*AbsoluteTick::create(0), EventKind::Off,
+                                           {*ActivationId::create(1), *NoteId::create(1), *AbsoluteTick::create(0)},
+                                           *Pitch::create(0), *Velocity::create(1)}};
+    std::vector<TrackTimedEvent> out(128, dummy);
+
+    // 2. Multi-lane partial failure: at [0, 4), Synth Clip 10 emits 2 Ons (pitch 60, 48) and
+    //    Kit Kick emits 1 On + 1 Off (4 events total). Buffer of size 2 succeeds on lane 0
+    //    and fails on lane 1 with EventLimit — must roll back lane 0 atomically!
+    auto partialFail = sched.stepInto(
+        *AbsoluteTick::create(0), *AbsoluteTick::create(4), {},
+        std::span<TrackTimedEvent>(out).subspan(0, 2), {64, 16, 64});
+    CHECK_FALSE(partialFail.has_value());
+    CHECK_TRUE(partialFail.error() == ProjectError::EventLimit);
+    CHECK_EQUAL(0u, sched.cursor().value());
+
+    // Immediate retry with sufficient buffer must succeed cleanly!
+    auto retry1 = sched.stepInto(*AbsoluteTick::create(0), *AbsoluteTick::create(4), {}, out, {64, 16, 64});
+    CHECK_TRUE(retry1.has_value());
+    CHECK_EQUAL(4u, retry1->eventCount);
+    CHECK_EQUAL(4u, sched.cursor().value());
+
+    // 3. Post-section-launch failure: schedule launch to Section 1 at tick 6 inside [4, 8).
+    //    Pre-window [4, 6) has Clip 10 Off (1 event), switchToSection releases drone (1 event),
+    //    post-window [6, 8) has Clip 11 On + Hat On (2 events) -> total 4 events.
+    //    Buffer of size 2 passes pre + switchToSection and fails in post!
+    CHECK_TRUE(sched.requestSectionLaunch(*SectionId::create(1), *AbsoluteTick::create(6)).has_value());
+    auto postFail = sched.stepInto(
+        *AbsoluteTick::create(4), *AbsoluteTick::create(8), {},
+        std::span<TrackTimedEvent>(out).subspan(0, 2), {64, 16, 64});
+    CHECK_FALSE(postFail.has_value());
+    CHECK_TRUE(postFail.error() == ProjectError::EventLimit);
+    // Scheduler MUST still be in Section 0 at cursor 4 with pending launch intact!
+    CHECK_EQUAL(4u, sched.cursor().value());
+    CHECK_TRUE(sched.activeSection() == SectionId::create(0));
+    CHECK_TRUE(sched.pendingSection() == SectionId::create(1));
+    CHECK_TRUE(sched.pendingLaunchTick() == AbsoluteTick::create(6));
+
+    // Immediate retry with sufficient buffer succeeds and completes the section switch!
+    auto retry2 = sched.stepInto(*AbsoluteTick::create(4), *AbsoluteTick::create(8), {}, out, {64, 16, 64});
+    CHECK_TRUE(retry2.has_value());
+    CHECK_TRUE(retry2->sectionSwitched);
+    CHECK_EQUAL(8u, sched.cursor().value());
+    CHECK_TRUE(sched.activeSection() == SectionId::create(1));
+    CHECK_FALSE(sched.pendingSection().has_value());
+}

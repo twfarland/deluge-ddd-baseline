@@ -365,6 +365,9 @@ std::expected<std::size_t, PlaybackError> RtClipPlayer::stopInto(
 
 std::expected<void, PlaybackError> RtClipPlayer::activateInPlace(
     ActivationId newActivation, AbsoluteTick origin) {
+    if (active_) {
+        return std::unexpected(PlaybackError::InvalidWindow);
+    }
     if (newActivation.value() <= activation_.value()) {
         return std::unexpected(PlaybackError::ActivationNotIncreasing);
     }
@@ -384,6 +387,38 @@ std::expected<void, PlaybackError> RtClipPlayer::activateInPlace(
     active_ = true;
     history_ = {};
     return {};
+}
+
+RtClipPlayer::StateSnapshot RtClipPlayer::makeSnapshotBuffer() const {
+    StateSnapshot snap{activation_, origin_, cursor_, musicalOrigin_, active_, history_, {}, {}};
+    snap.nextOnsets.resize(nextOnsets_.size());
+    snap.sounding.reserve(maxSounding_);
+    captureInto(snap);
+    return snap;
+}
+
+void RtClipPlayer::captureInto(StateSnapshot& out) const noexcept {
+    out.activation = activation_;
+    out.origin = origin_;
+    out.cursor = cursor_;
+    out.musicalOrigin = musicalOrigin_;
+    out.active = active_;
+    out.history = history_;
+    std::copy(nextOnsets_.begin(), nextOnsets_.end(), out.nextOnsets.begin());
+    out.sounding.clear();
+    for (const auto& s : sounding_) out.sounding.push_back(s);
+}
+
+void RtClipPlayer::restoreFrom(const StateSnapshot& in) noexcept {
+    activation_ = in.activation;
+    origin_ = in.origin;
+    cursor_ = in.cursor;
+    musicalOrigin_ = in.musicalOrigin;
+    active_ = in.active;
+    history_ = in.history;
+    std::copy(in.nextOnsets.begin(), in.nextOnsets.end(), nextOnsets_.begin());
+    sounding_.clear();
+    for (const auto& s : in.sounding) sounding_.push_back(s);
 }
 
 std::expected<std::size_t, SampleClockError> mapSampleEventsInto(

@@ -272,7 +272,26 @@ private:
         AbsoluteTick begin, AbsoluteTick end, std::span<const int> tickets,
         std::span<TrackTimedEvent> outBuffer, SchedulingLimits perLaneLimits);
 
+    struct LaneBackup final {
+        rt::RtClipPlayer::StateSnapshot playerState;
+        bool active{false};
+    };
+
+    struct SchedulerRollback final {
+        PlaybackMode playbackMode;
+        bool playing;
+        AbsoluteTick cursor;
+        std::uint64_t nextActivationId;
+        std::optional<SectionId> activeSection;
+        std::optional<SectionId> pendingSection;
+        std::optional<AbsoluteTick> pendingLaunchTick;
+    };
+
+    SchedulerRollback captureRollback() noexcept;
+    void restoreRollback(const SchedulerRollback& rb) noexcept;
+
     std::vector<LaneSlot> lanes_;
+    std::vector<LaneBackup> laneBackups_;
     std::vector<SectionBinding> sections_;
     std::vector<TimedEvent> laneEventScratch_;
     std::vector<std::uint8_t> targetLaneMask_;

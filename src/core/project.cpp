@@ -211,10 +211,38 @@ RtProjectScheduler::RtProjectScheduler(std::vector<LaneSlot> lanes,
     : lanes_(std::move(lanes)),
       sections_(std::move(sections)),
       targetLaneMask_(lanes_.size(), 0) {
+    laneBackups_.reserve(lanes_.size());
+    for (const auto& lane : lanes_) {
+        laneBackups_.push_back(LaneBackup{lane.player.makeSnapshotBuffer(), lane.active});
+    }
     const TimedEvent dummy{*AbsoluteTick::create(0), EventKind::Off,
                            {*ActivationId::create(1), *NoteId::create(1), *AbsoluteTick::create(0)},
                            *Pitch::create(0), *Velocity::create(1)};
     laneEventScratch_.assign(maxEventsPerLane, dummy);
+}
+
+RtProjectScheduler::SchedulerRollback RtProjectScheduler::captureRollback() noexcept {
+    for (std::size_t i = 0; i < lanes_.size(); ++i) {
+        lanes_[i].player.captureInto(laneBackups_[i].playerState);
+        laneBackups_[i].active = lanes_[i].active;
+    }
+    return SchedulerRollback{
+        playbackMode_, playing_, cursor_, nextActivationId_,
+        activeSection_, pendingSection_, pendingLaunchTick_};
+}
+
+void RtProjectScheduler::restoreRollback(const SchedulerRollback& rb) noexcept {
+    for (std::size_t i = 0; i < lanes_.size(); ++i) {
+        lanes_[i].player.restoreFrom(laneBackups_[i].playerState);
+        lanes_[i].active = laneBackups_[i].active;
+    }
+    playbackMode_ = rb.playbackMode;
+    playing_ = rb.playing;
+    cursor_ = rb.cursor;
+    nextActivationId_ = rb.nextActivationId;
+    activeSection_ = rb.activeSection;
+    pendingSection_ = rb.pendingSection;
+    pendingLaunchTick_ = rb.pendingLaunchTick;
 }
 
 std::expected<RtProjectScheduler, ProjectError> RtProjectScheduler::create(
@@ -274,27 +302,41 @@ const RtProjectScheduler::SectionBinding* RtProjectScheduler::findSection(Sectio
 std::expected<void, ProjectError> RtProjectScheduler::startFromStopped(
     AbsoluteTick at, std::optional<SectionId> sessionSection) {
     if (playing_) return std::unexpected(ProjectError::InvalidLaunchTick);
-    cursor_ = at;
-    pendingSection_.reset();
-    pendingLaunchTick_.reset();
 
     if (viewMode_ == ViewMode::ArrangerView) {
+        cursor_ = at;
+        pendingSection_.reset();
+        pendingLaunchTick_.reset();
         playbackMode_ = PlaybackMode::Arranger;
         activeSection_.reset();
         playing_ = true;
         return {};
     }
 
-    playbackMode_ = PlaybackMode::Session;
+    const SectionBinding* binding = nullptr;
     if (sessionSection) {
-        const auto* binding = findSection(*sessionSection);
+        binding = findSection(*sessionSection);
         if (!binding) return std::unexpected(ProjectError::UnknownSection);
+    }
+
+    const auto rb = captureRollback();
+    cursor_ = at;
+    pendingSection_.reset();
+    pendingLaunchTick_.reset();
+    playbackMode_ = PlaybackMode::Session;
+    if (binding) {
         for (auto& lane : lanes_) lane.active = false;
         for (const auto idx : binding->laneIndices) {
             auto actId = ActivationId::create(nextActivationId_++);
-            if (!actId) return std::unexpected(ProjectError::PlaybackFailure);
+            if (!actId) {
+                restoreRollback(rb);
+                return std::unexpected(ProjectError::PlaybackFailure);
+            }
             auto ok = lanes_[idx].player.activateInPlace(*actId, at);
-            if (!ok) return std::unexpected(ProjectError::PlaybackFailure);
+            if (!ok) {
+                restoreRollback(rb);
+                return std::unexpected(ProjectError::PlaybackFailure);
+            }
             lanes_[idx].active = true;
         }
         activeSection_ = *sessionSection;
@@ -319,11 +361,15 @@ std::expected<std::size_t, ProjectError> RtProjectScheduler::switchToSection(
     std::fill(targetLaneMask_.begin(), targetLaneMask_.end(), 0);
     for (const auto idx : target.laneIndices) targetLaneMask_[idx] = 1;
 
-    // Pre-check total releases fit in outBuffer before mutating any lane.
+    // Pre-check total releases fit in outBuffer and per-lane scratch before mutating any lane.
     std::size_t totalReleases = 0;
     for (std::size_t i = 0; i < lanes_.size(); ++i) {
         if (lanes_[i].active && !targetLaneMask_[i]) {
-            totalReleases += lanes_[i].player.sounding().size();
+            const auto laneSounding = lanes_[i].player.sounding().size();
+            if (laneSounding > laneEventScratch_.size()) {
+                return std::unexpected(ProjectError::EventLimit);
+            }
+            totalReleases += laneSounding;
         }
     }
     if (totalReleases > outBuffer.size()) return std::unexpected(ProjectError::EventLimit);
@@ -406,27 +452,42 @@ std::expected<MultiTrackStepResult, ProjectError> RtProjectScheduler::stepInto(
         const auto* targetBinding = findSection(*pendingSection_);
         if (!targetBinding) return std::unexpected(ProjectError::UnknownSection);
 
+        const auto rb = captureRollback();
+
         if (launchTick.value() > begin.value()) {
             auto pre = scheduleActiveWindow(begin, launchTick, tickets, outputBuffer, perLaneLimits);
-            if (!pre) return std::unexpected(pre.error());
+            if (!pre) {
+                restoreRollback(rb);
+                return std::unexpected(pre.error());
+            }
             totalWritten += pre->first;
             totalConsumed += pre->second;
         }
 
         auto rel = switchToSection(*targetBinding, launchTick, outputBuffer.subspan(totalWritten));
-        if (!rel) return std::unexpected(rel.error());
+        if (!rel) {
+            restoreRollback(rb);
+            return std::unexpected(rel.error());
+        }
         totalWritten += *rel;
         switched = true;
 
         auto post = scheduleActiveWindow(
             launchTick, end, tickets.subspan(totalConsumed),
             outputBuffer.subspan(totalWritten), perLaneLimits);
-        if (!post) return std::unexpected(post.error());
+        if (!post) {
+            restoreRollback(rb);
+            return std::unexpected(post.error());
+        }
         totalWritten += post->first;
         totalConsumed += post->second;
     } else if (begin != end) {
+        const auto rb = captureRollback();
         auto res = scheduleActiveWindow(begin, end, tickets, outputBuffer, perLaneLimits);
-        if (!res) return std::unexpected(res.error());
+        if (!res) {
+            restoreRollback(rb);
+            return std::unexpected(res.error());
+        }
         totalWritten += res->first;
         totalConsumed += res->second;
     }
