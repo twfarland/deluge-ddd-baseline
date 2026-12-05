@@ -240,7 +240,7 @@
     {
       "id": "T027",
       "title": "Implement original clip shift, automation, Euclidean generation, arpeggiator, and scales",
-      "status": "pending",
+      "status": "integrated",
       "depends_on": ["T024"],
       "deliverables": ["Horizontal clip shift/wrap editing (CORE-005)", "Authored automation lanes and reversible region edits (CORE-010)", "Euclidean row generator (CORE-011), original scales, and arpeggiator", "Source-linked unit and metamorphic tests"],
       "acceptance": ["Clip shift wraps notes/automation by zoom-dependent steps without corrupting tails", "Automation edits are reversible and reject community stutter parity", "Euclidean generation supports per-row length, event count, and rotation", "All 64/32-bit, allocation, and sanitizer gates pass"],

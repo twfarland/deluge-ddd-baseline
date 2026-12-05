@@ -2,7 +2,7 @@
 cmake_minimum_required(VERSION 3.24)
 project(DelugeCompositionCore LANGUAGES CXX)
 
-add_library(deluge_core STATIC composition.cpp editing.cpp performance.cpp handoff.cpp codec.cpp sample_clock.cpp synthesis.cpp rt_step.cpp project.cpp)
+add_library(deluge_core STATIC composition.cpp editing.cpp performance.cpp handoff.cpp codec.cpp sample_clock.cpp synthesis.cpp rt_step.cpp project.cpp musical_tools.cpp)
 target_include_directories(deluge_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 target_compile_features(deluge_core PUBLIC cxx_std_23)
 set_target_properties(deluge_core PROPERTIES CXX_EXTENSIONS OFF)
