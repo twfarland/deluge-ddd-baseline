@@ -33,9 +33,12 @@ Deliver remaining official 4.x musical capabilities in coarser, end-to-end slice
 - **Musical expression (`T027`):** Horizontal clip shift/wrap (`CORE-005`), original automation (`CORE-010`), Euclidean row generation (`CORE-011`), original arpeggiator, and scales.
 - **Arrangement, I/O, and media (`T028`):** Arranger timeline/regions/transitions, MIDI/MPE/CV/clock adapter contracts, and audio-clip/recording/looping media boundaries.
 
-### M4 — device realization, measurement, and legacy deletion
+### M4 — device realization, bare-metal readiness, and physical on-Deluge bring-up
 
-Start with a bounded semantic UI/gesture adapter (OLED and numeric) and first hardware-target integration spike (`T029`) to measure real deadlines, DMA/cache, and SRAM/SDRAM budgets. Attach SD/sample/display/device adapters, publish live edits safely at hardware audio-block boundaries, and delete superseded legacy responsibility paths as replacement ownership completes.
+Split cleanly into **Layer 4 (Pre-Hardware Bare-Metal Readiness & Safety, `T043`–`T047`, 100% `integrated`)** and **Layer 5 (Physical On-Deluge Bring-Up, Manual QA & Legacy Deletion, `T048`–`T050`, `pending`)** per ADR A024:
+
+- **Layer 4 (`T043`–`T047`, COMPLETE):** Bare-metal `arm-none-eabi-g++` 14.2.1 Cortex-A9/VFPv3/NEON RZ/A1L ELF linking (`175,036 B .text`, 0 B `.bss` in all 7 libraries), `/DELUGE_DDD/` SD write-sandbox + host `sd_backup.py` SHA-256 backup/verify/stage/restore CLI, `DelugeApplicationShell` with zero-alloc SPSC main-loop→audio-ISR handoff, `CoreLayer4Battery` 10,000-block soak (`19/19` CTest), `legacy-deletion-map.md`, and manual on-Deluge QA scripts `docs/rethink/qa/00`–`04`. See [core-layer4-complete.md](core-layer4-complete.md).
+- **Layer 5 (`T048`–`T050`, PENDING — physical hardware required):** Wire concrete RZ/A1L peripheral drivers (I2S SSI DMA, PIC matrix, OLED/7-seg, UART/USB MIDI, DAC CV/Gate, FatFs SD-sandboxed backend) into a Shift-bootable `.bin`, execute manual QA scripts `00`–`04` on physical hardware (measuring real 400 MHz WCET < 2.90 ms and 30-minute soak), and delete superseded `src/deluge/` paths per [legacy-deletion-map.md](legacy-deletion-map.md).
 
 ### M5 — extensions only after a coherent core
 

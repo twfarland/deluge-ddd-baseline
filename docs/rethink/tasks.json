@@ -1096,6 +1096,175 @@
         "CORE-041",
         "CORE-042"
       ]
+    },
+    {
+      "id": "T043",
+      "title": "Unblock bare-metal arm-none-eabi 14.2 cross-compilation and link bare-metal RZ/A1L ELF",
+      "status": "integrated",
+      "depends_on": [
+        "T022",
+        "T042"
+      ],
+      "deliverables": [
+        "Reproducible bare-metal Dockerfile.baremetal (Arm GNU Toolchain 14.2.rel1 arm-none-eabi)",
+        "Bare-metal CMake toolchain (src/core/toolchain-arm-none-eabi.cmake) and verification script (scripts/rethink/check_baremetal.sh)",
+        "Bare-metal RZ/A1L ELF link check and exact newlib static footprint report"
+      ],
+      "acceptance": [
+        "src/core, src/audio, and src/adapters compile cleanly bare-metal with arm-none-eabi-g++ -mcpu=cortex-a9 -mfpu=neon -mfloat-abi=hard -Werror",
+        "Bare-metal ELF links cleanly against RZ/A1L SRAM/SDRAM memory map with exact section sizes recorded",
+        "Legacy DBT firmware status under bare-metal toolchain recorded honestly",
+        "No physical hardware timing or automatic flashing claim"
+      ],
+      "scenarios": [
+        "CORE-043"
+      ]
+    },
+    {
+      "id": "T044",
+      "title": "Implement SD sandbox write-isolation policy and host SD backup/stage/restore CLI",
+      "status": "integrated",
+      "depends_on": [
+        "T034"
+      ],
+      "deliverables": [
+        "Firmware SD path sandbox gate (src/adapters/platform/sd_safety.{hpp,cpp}) restricting writes strictly to /DELUGE_DDD/ while keeping user /SONGS, /SYNTHS, /KITS, /SAMPLES read-only",
+        "Host SD backup, SHA-256 verification, dual-firmware staging, and restore CLI (scripts/rethink/sd_backup.py)",
+        "Automated C++ path-traversal/protection tests and Python unit tests (scripts/rethink/test_sd_backup.py)"
+      ],
+      "acceptance": [
+        "SdPathPolicy allows read-only access to user folders and rejects writes, overwrites, deletes, and path traversals outside /DELUGE_DDD/",
+        "sd_backup.py creates byte-verified SHA-256 backups, stages experimental + rollback firmware cleanly, and restores with full hash check",
+        "No automatic hardware flashing or destructive host filesystem mutation"
+      ],
+      "scenarios": [
+        "CORE-044"
+      ]
+    },
+    {
+      "id": "T045",
+      "title": "Implement bare-metal Application Shell, zero-alloc SPSC audio-ISR handoff, and legacy deletion map",
+      "status": "integrated",
+      "depends_on": [
+        "T042",
+        "T044"
+      ],
+      "deliverables": [
+        "Narrow hardware platform interfaces and DelugeApplicationShell (src/adapters/platform/platform_shell.{hpp,cpp})",
+        "Double-buffered SPSC main-loop to audio-ISR handoff verified at 0 heap allocations in processAudioIsrBlock",
+        "Bare-metal RZ/A1L entry shim (rza1_entry.cpp) and subsystem-level legacy deletion map (docs/rethink/legacy-deletion-map.md)"
+      ],
+      "acceptance": [
+        "processAudioIsrBlock executes 128-frame stereo audio blocks with 0 dynamic heap allocations via allocation_observer",
+        "Main-loop commands (UI/MIDI/XML/SD-sandboxed saves) publish snapshots safely to the audio ISR without tearing",
+        "Legacy deletion map traces every src/deluge subsystem to its replacement target and Layer 5 deletion gate"
+      ],
+      "scenarios": [
+        "CORE-045"
+      ]
+    },
+    {
+      "id": "T046",
+      "title": "Build automated pre-hardware QA soak battery (CoreLayer4Battery) and zero-alloc ISR tests",
+      "status": "integrated",
+      "depends_on": [
+        "T043",
+        "T045"
+      ],
+      "deliverables": [
+        "CoreLayer4Battery (19th CTest target) executing a 10,000-block (~29s) simulated RT soak across all 4 layers",
+        "Layer 4 unit/regression and zero-alloc ISR tests (layer4_completion_test.cpp, layer4_allocation_test.cpp)",
+        "Audio-block timing histogram report vs 2.90 ms RZ/A1L deadline (labeled host/QEMU, hardware-unverified)"
+      ],
+      "acceptance": [
+        "10,000-block soak passes with 0 NaNs/Infs, 0 clipped/torn snapshots, and 100% SD sandbox enforcement",
+        "All 19 CTest entries pass across 64-bit, 32-bit, and ARMv7-A/qemu-arm (18/18 under ASan -E CoreAllocationTests)",
+        "Bare-metal arm-none-eabi ELF build and all Python unit tests (including sd_backup) pass"
+      ],
+      "scenarios": [
+        "CORE-043",
+        "CORE-044",
+        "CORE-045",
+        "CORE-046"
+      ]
+    },
+    {
+      "id": "T047",
+      "title": "Author manual on-Deluge QA script suite (OLED + numeric) and Layer 4/5 handoff ledger",
+      "status": "integrated",
+      "depends_on": [
+        "T044",
+        "T046"
+      ],
+      "deliverables": [
+        "Manual QA scripts docs/rethink/qa/00-sd-backup-and-rollback.md through 04-midi-cv-and-persistence-qa.md",
+        "Layer 4 completion ledger (docs/rethink/core-layer4-complete.md) and updated Layer 5 roadmap"
+      ],
+      "acceptance": [
+        "QA scripts provide deterministic pass/fail checklists for both OLED 4.1 and classic 7-segment 4.0 hardware",
+        "Includes step-by-step SD card backup, isolated /DELUGE_DDD/ verification, and Shift-boot rollback procedure",
+        "All links and tasks pass check_plan.py"
+      ],
+      "scenarios": [
+        "CORE-047"
+      ]
+    },
+    {
+      "id": "T048",
+      "title": "Layer 5: Wire RZ/A1L hardware drivers (PIC/DMA/FatFs/OLED/7-seg) and build flashable safe .bin",
+      "status": "pending",
+      "depends_on": [
+        "T047"
+      ],
+      "deliverables": [
+        "Concrete RZ/A1L DMA audio, PIC pad/encoder, OLED/7-seg, UART MIDI, DAC CV, and FatFs SD-sandboxed drivers",
+        "Flashable deluge-ddd-baseline.bin with /DELUGE_DDD/ write isolation enabled by default"
+      ],
+      "acceptance": [
+        "Boots cleanly on physical Deluge (OLED and/or numeric) via Shift-boot without touching user /SONGS",
+        "Original firmware rollback verified cleanly via Shift-boot"
+      ],
+      "scenarios": [
+        "CORE-048"
+      ]
+    },
+    {
+      "id": "T049",
+      "title": "Layer 5: Execute physical on-Deluge Manual QA Scripts (00-04) and record hardware timing bench",
+      "status": "pending",
+      "depends_on": [
+        "T048"
+      ],
+      "deliverables": [
+        "Completed physical hardware QA sign-off report for scripts 00-04",
+        "Measured RZ/A1L 400 MHz Cortex-A9 audio ISR WCET, SRAM/SDRAM usage, and SD streaming latency"
+      ],
+      "acceptance": [
+        "All manual QA scripts 00-04 pass on physical Deluge hardware without audible glitches or SD corruption",
+        "Worst-case 128-frame audio ISR latency measured strictly below 2.90 ms budget"
+      ],
+      "scenarios": [
+        "CORE-049"
+      ]
+    },
+    {
+      "id": "T050",
+      "title": "Layer 5: Delete superseded legacy src/deluge paths after physical QA sign-off",
+      "status": "pending",
+      "depends_on": [
+        "T049"
+      ],
+      "deliverables": [
+        "Removal of legacy src/deluge subsystems superseded by Layers 1-4 per legacy-deletion-map.md",
+        "Final lean baseline build and regression verification"
+      ],
+      "acceptance": [
+        "Superseded legacy model, playback, UI, and persistence paths removed cleanly",
+        "Host, ARMv7-A, bare-metal, and physical hardware regression checks remain green"
+      ],
+      "scenarios": [
+        "CORE-050"
+      ]
     }
   ]
 }

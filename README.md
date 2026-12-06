@@ -29,37 +29,52 @@ src/adapters/
   dsp/                    Q31 fixed-point DSP adapter boundary
   io/                     MIDI / MPE / CV / Gate / Clock adapters
   ui/                     Semantic gesture interpreter & OLED / 7-segment numeric view models
-tests/core/               Deterministic host, allocation-failure, zero-alloc RT & ARMv7-A/QEMU tests
-docs/rethink/             Scope, ADRs, behavioral contracts, roadmaps, ledgers, and task queue
-scripts/rethink/          Plan consistency checker, Docker/ARM verification scripts, harness tests
-src/deluge/               Untouched legacy firmware tree (reference / adapter oracle until replaced)
+  media/                  LRU cluster sample cache & audio media region boundaries
+  platform/               Bare-metal DelugeApplicationShell, zero-alloc SPSC ISR queue,
+                          /DELUGE_DDD/ SD sandbox policy & RZ/A1L bare-metal link harness
+tests/core/               Deterministic host, allocation-failure, zero-alloc RT, 10,000-block
+                          soak battery (`CoreLayer4Battery`) & ARMv7-A/QEMU tests
+docs/rethink/             Scope, ADRs, behavioral contracts, roadmaps, ledgers, legacy deletion
+                          map, manual on-Deluge QA scripts (`qa/00`..`04`), and task queue
+scripts/rethink/          Plan checker, SHA-256 SD backup/stage/restore CLI (`sd_backup.py`),
+                          Docker host/ARM/bare-metal verification scripts & harness tests
+src/deluge/               Untouched legacy firmware tree (reference until Layer 5 deletion)
 ```
 
 ## Current Progress
 
-All **42 / 42** tasks across Layers 1, 2, and 3 (`T001`–`T042`) are `integrated`. Against the full goal of a bootable, playable official-4.x-class replacement baseline (**~75–80% overall**):
+**47 / 50** tasks across **Layers 1–4** (`T001`–`T047`) are `integrated`. **Layer 5 (`T048`–`T050`)** is carved out specifically for physical on-Deluge hardware bring-up, manual QA execution, and final legacy `src/deluge/` deletion:
 
 | Layer | Progress | Summary |
 |---|---:|---|
-| **Layer 1 — DDD Core & Sequencing (`src/core`)** | **100%** | Complete zero-legacy C++23 domain core (`102.5 KiB` `-Os` / `168.5 KiB` `-O3`, `0 B` `.bss` on ARMv7-A Cortex-A9/NEON). Passes 64-bit, 32-bit, ASan/UBSan/LSan, zero-alloc RT checks, and ARMv7-A/`qemu-arm`. See [core-layer1-complete.md](docs/rethink/core-layer1-complete.md). |
-| **Layer 2 — Persistence, I/O & Semantic UI (`src/adapters`)** | **100%** | Complete official 4.x XML song/preset importer & exporter (`CORE-002` preset exclusion, `<arrangement>` round-trip, numeric entities), bidirectional MIDI/MPE/CV/24-PPQN clock adapters + `LiveRecorder` bridge, and full OLED + classic 7-segment numeric Session/Arranger/Clip/Kit UI flows. See [core-layer2-complete.md](docs/rethink/core-layer2-complete.md). |
-| **Layer 3 — Audio DSP, Effects & Sample Media (`src/audio`, `src/adapters/media`)** | **100%** | Complete zero-allocation stereo Subtractive (dual osc/ADSR/LFO + 16-route ModMatrix + TPT SVF), original 4.x 2-op FM (no DX7), multi-frame Wavetable, Stereo FX rack (PingPong/Analog/Digital Delay, Chorus/Flanger/Phaser, Reverb, 2-band EQ/Sat/Bitcrush/Decimate, non-automatable Stutter), StereoMasterMixer, LRU `ClusterSampleCache`, Multisample/Kit (`Cut`/`Once`/`Loop`/OLA `Stretch`), and `AudioClipLooper` (`26.0 KiB` + `3.4 KiB` `-Os`, `0 B` `.bss`, `18/18` CTest including `CoreLayer3Play`). See [core-layer3-complete.md](docs/rethink/core-layer3-complete.md). |
-| **Layer 4 — Bare-Metal RZ/A1L Bring-Up & Legacy Deletion** | **~5–10%** | ARMv7-A/QEMU user-mode execution verified; bare-metal `arm-none-eabi-g++` (DBT v22) linking, physical hardware bench timing (`hardware-unverified`), and deleting superseded `src/deluge/` paths remain. |
+| **Layer 1 — DDD Core & Sequencing (`src/core`)** | **100%** | Complete zero-legacy C++23 domain core (`140.7 KiB` bare-metal `-Os`, `0 B` `.data`/`.bss`). Passes 64-bit, 32-bit, ASan/UBSan/LSan, zero-alloc RT checks, ARMv7-A/`qemu-arm`, and bare-metal `arm-none-eabi`. See [core-layer1-complete.md](docs/rethink/core-layer1-complete.md). |
+| **Layer 2 — Persistence, I/O & Semantic UI (`src/adapters/{persistence,io,ui}`)** | **100%** | Complete official 4.x XML song/preset importer & exporter (`CORE-002` preset exclusion, `<arrangement>` round-trip, numeric entities), bidirectional MIDI/MPE/CV/24-PPQN clock adapters + `LiveRecorder` bridge, and full OLED + classic 7-segment numeric Session/Arranger/Clip/Kit UI flows (`0 B` `.data`/`.bss`). See [core-layer2-complete.md](docs/rethink/core-layer2-complete.md). |
+| **Layer 3 — Audio DSP, Effects & Sample Media (`src/audio`, `src/adapters/media`)** | **100%** | Complete zero-allocation stereo Subtractive (dual osc/ADSR/LFO + 16-route ModMatrix + TPT SVF), original 4.x 2-op FM (no DX7), multi-frame Wavetable, Stereo FX rack (PingPong/Analog/Digital Delay, Chorus/Flanger/Phaser, Reverb, 2-band EQ/Sat/Bitcrush/Decimate, non-automatable Stutter), StereoMasterMixer, LRU `ClusterSampleCache`, Multisample/Kit (`Cut`/`Once`/`Loop`/OLA `Stretch`), and `AudioClipLooper` (`0 B` `.data`/`.bss`). See [core-layer3-complete.md](docs/rethink/core-layer3-complete.md). |
+| **Layer 4 — Bare-Metal Readiness, SD Safety & Pre-Hardware QA (`src/adapters/platform`)** | **100%** | Bare-metal `arm-none-eabi-g++` 14.2.1 Cortex-A9/VFPv3/NEON RZ/A1L ELF link verification (`175.0 KiB .text` out of 3 MiB SRAM, `0 B` `.data`/`.bss` across all 7 libraries), `/DELUGE_DDD/` firmware SD write-sandbox (`SdPathPolicy`) + host SHA-256 `sd_backup.py` CLI, `DelugeApplicationShell` with zero-alloc SPSC audio-ISR handoff, `CoreLayer4Battery` 10,000-block soak (`19/19` CTest across 64/32/ARMv7-A/`qemu-arm`, `18/18` ASan/UBSan/LSan), [legacy-deletion-map.md](docs/rethink/legacy-deletion-map.md), and manual on-Deluge QA suite (`docs/rethink/qa/00`–`04`). See [core-layer4-complete.md](docs/rethink/core-layer4-complete.md). |
+| **Layer 5 — Physical On-Deluge Bring-Up, Manual QA & Legacy Deletion (`T048`–`T050`)** | **0% (`pending`)** | Wire concrete RZ/A1L peripheral drivers (I2S DMA, PIC, OLED/7-seg, UART/USB MIDI, DAC CV, FatFs SD-sandbox) into a Shift-bootable `.bin`, run manual QA scripts `00`–`04` on physical Deluge hardware (`hardware-unverified` until complete), measure 400 MHz WCET, and delete superseded `src/deluge/` paths. |
 
 ## Verification
 
 ```sh
-# Plan consistency & harness tests (host Python)
+# Plan consistency & harness + SD backup CLI tests (host Python — 111 tests)
 python scripts/rethink/check_plan.py
 python -m unittest discover -s scripts/rethink -p "test_*.py"
 
-# 64-bit Debug, 32-bit Debug, and 64-bit ASan/UBSan/LSan (Docker GCC 14)
+# Preserve your existing Deluge SD card before any hardware testing
+python scripts/rethink/sd_backup.py backup --sd <SD_MOUNT> --out <BACKUP_DIR>
+python scripts/rethink/sd_backup.py verify --sd <SD_MOUNT> --backup <BACKUP_DIR>
+
+# 64-bit Debug, 32-bit Debug, and 64-bit ASan/UBSan/LSan (Docker GCC 14 — 19/19, 19/19, 18/18)
 docker build -t deluge-rethink:local -f scripts/rethink/Dockerfile scripts/rethink
 docker run --rm -v "$PWD:/workspace:ro" deluge-rethink:local bash /workspace/scripts/rethink/check_host.sh /workspace
 
-# ARMv7-A Cortex-A9/NEON cross-compile, footprint, and qemu-arm tests
+# ARMv7-A Cortex-A9/NEON cross-compile, footprint, and qemu-arm tests (19/19)
 docker build -t deluge-rethink-arm:local -f scripts/rethink/Dockerfile.arm scripts/rethink
 docker run --rm -v "$PWD:/workspace:ro" deluge-rethink-arm:local bash /workspace/scripts/rethink/check_arm.sh /workspace
+
+# Bare-metal arm-none-eabi 14.2.rel1 RZ/A1L ELF link & memory budget verification
+docker build -t deluge-rethink-baremetal:local -f scripts/rethink/Dockerfile.baremetal scripts/rethink
+docker run --rm -v "$PWD:/workspace:ro" deluge-rethink-baremetal:local bash /workspace/scripts/rethink/check_baremetal.sh /workspace
 ```
 
 ## Key Documents
@@ -68,7 +83,8 @@ docker run --rm -v "$PWD:/workspace:ro" deluge-rethink-arm:local bash /workspace
 - [Scope & community feature disposition](docs/rethink/scope.md)
 - [Domain architecture & ADR register](docs/rethink/architecture.md)
 - [Roadmap](docs/rethink/roadmap.md) & [executable task queue](docs/rethink/tasks.json)
-- [Layer 1 completion ledger](docs/rethink/core-layer1-complete.md)
+- [Layer 1–4 completion ledgers](docs/rethink/core-layer4-complete.md) & [legacy deletion map](docs/rethink/legacy-deletion-map.md)
+- [Manual on-Deluge QA suite (`00-sd-backup-and-rollback` .. `04-midi-cv-and-persistence`)](docs/rethink/qa/00-sd-backup-and-rollback.md)
 
 ## Hardware & Upstream Attribution
 

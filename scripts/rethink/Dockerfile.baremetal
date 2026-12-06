@@ -1,0 +1,12 @@
+# Bare-metal ARMv7-A (arm-none-eabi GCC 14.2.rel1 + newlib) verification image (T043).
+# Layered on deluge-rethink-arm:local (Ubuntu 24.04 + GCC 14 + qemu-user).
+FROM deluge-rethink-arm:local
+USER root
+RUN apt-get update && apt-get install -y --no-install-recommends xz-utils \
+    && rm -rf /var/lib/apt/lists/* \
+    && mkdir -p /opt/arm-none-eabi \
+    && curl -fL "https://developer.arm.com/-/media/Files/downloads/gnu/14.2.rel1/binrel/arm-gnu-toolchain-14.2.rel1-x86_64-arm-none-eabi.tar.xz" \
+       | tar -xJ --strip-components=1 -C /opt/arm-none-eabi
+ENV PATH="/opt/arm-none-eabi/bin:${PATH}"
+USER agent
+WORKDIR /workspace
