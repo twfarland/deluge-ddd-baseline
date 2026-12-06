@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "allocation_observer.hpp"
+#include "oled_framebuffer.hpp"
 #include "platform_shell.hpp"
 #include "CppUTest/TestHarness.h"
 #include <array>
@@ -136,4 +137,24 @@ TEST(Layer4ZeroAllocIsr, MultiTrackFourEngineHydratedShellPerformsZeroHeapAlloca
     CHECK_EQUAL(0u, observed);
     CHECK(!hit);
     CHECK_EQUAL(4u, shell.hydratedTrackCount());
+
+    // Also prove 128x48 OLED status & browser rendering performs 0 dynamic heap allocations!
+    deluge::adapters::ui::OledFramebuffer fb;
+    deluge::adapters::ui::OledStatusSnapshot snap{};
+    snap.songName = "LIVE.XML";
+    snap.bpm = 128;
+    snap.playing = true;
+    snap.sdMounted = true;
+    const std::array<std::string_view, 2> songs{"A.XML", "B.XML"};
+    std::size_t oledObs = 999;
+    bool oledHit = true;
+    {
+        allocation_observer::Scope guard(1);
+        deluge::adapters::ui::renderOledStatusScreen(fb, snap);
+        deluge::adapters::ui::renderOledSongBrowser(fb, songs, 1u);
+        oledObs = allocation_observer::observed;
+        oledHit = allocation_observer::hit;
+    }
+    CHECK_EQUAL(0u, oledObs);
+    CHECK(!oledHit);
 }

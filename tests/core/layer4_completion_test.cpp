@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "host_storage.hpp"
+#include "oled_framebuffer.hpp"
 #include "platform_shell.hpp"
 #include "sd_safety.hpp"
 #include "wav_codec.hpp"
@@ -358,4 +359,38 @@ TEST(Layer4PlatformAndSafety, MultiTrackXmlHydrationWithRealWavSamplesAndHostSan
     CHECK(*hostStore.readTextFile("/SONGS/TEST.XML") == xml);
 
     fs::remove_all(root, ec);
+}
+
+TEST(Layer4PlatformAndSafety, OledFramebufferRenders128x48StatusAndSongBrowserDeterministically) {
+    using namespace deluge::adapters::ui;
+
+    OledFramebuffer fb;
+    CHECK_EQUAL(768u, fb.bytes().size());
+
+    OledStatusSnapshot snap{};
+    snap.songName = "SONG001.XML";
+    snap.bpm = 128;
+    snap.trackCount = 4;
+    snap.playing = true;
+    snap.sdMounted = true;
+    snap.maxIsrUs = 420;
+    renderOledStatusScreen(fb, snap);
+
+    // Header separator line at y=10 (page 1, bit 2) must be set across width.
+    CHECK(fb.getPixel(0, 10));
+    CHECK(fb.getPixel(64, 10));
+    CHECK(fb.getPixel(127, 10));
+    // Out-of-bounds access returns false safely without crashing.
+    CHECK(!fb.getPixel(128, 0));
+    CHECK(!fb.getPixel(0, 48));
+
+    std::size_t litStatus = 0;
+    for (std::uint8_t b : fb.bytes()) litStatus += (b != 0u) ? 1u : 0u;
+    CHECK(litStatus > 150u);
+
+    // Song browser renders highlighted inverted selection band.
+    const std::array<std::string_view, 3> songs{"TRACK_A.XML", "TRACK_B.XML", "TRACK_C.XML"};
+    renderOledSongBrowser(fb, songs, 1u);
+    // Selection row 1 spans y=[24..34); background pixels outside glyphs become lit via invertRowBand.
+    CHECK(fb.getPixel(120, 25));
 }

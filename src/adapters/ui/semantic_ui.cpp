@@ -49,6 +49,35 @@ const core::Note* findNoteById(const core::Clip& clip, core::NoteId id) noexcept
     return nullptr;
 }
 
+bool tryExtendHeldNote(
+    const core::Clip& clip, const ClipGridViewState& view,
+    PadCoord pad, std::int32_t pitchVal, std::uint32_t tickVal,
+    std::vector<UiAction>& actions) {
+    if (!view.heldHeadPad.has_value() || view.heldHeadPad->row != pad.row ||
+        pad.col <= view.heldHeadPad->col || !view.selectedNote.has_value()) {
+        return false;
+    }
+    const std::uint64_t heldTick64 =
+        static_cast<std::uint64_t>(view.scrollTicks) +
+        static_cast<std::uint64_t>(view.heldHeadPad->col) * static_cast<std::uint64_t>(view.ticksPerCol);
+    const core::Note* held = findNoteById(clip, *view.selectedNote);
+    if (!held || !std::holds_alternative<core::FiniteGate>(held->articulation()) ||
+        held->pitch().value() != pitchVal ||
+        static_cast<std::uint64_t>(held->onset().value()) != heldTick64 ||
+        held->onset().value() >= tickVal) {
+        return false;
+    }
+    const std::uint64_t newDur64 =
+        static_cast<std::uint64_t>(tickVal - held->onset().value()) +
+        static_cast<std::uint64_t>(view.ticksPerCol);
+    if (newDur64 <= UINT32_MAX) {
+        if (auto dur = core::TickDuration::create(static_cast<std::uint32_t>(newDur64))) {
+            actions.push_back(ExtendHeldNoteAction{held->id(), *dur});
+        }
+    }
+    return true;
+}
+
 } // namespace
 
 std::vector<UiAction> SemanticGestureInterpreter::handleGridPad(
@@ -57,9 +86,7 @@ std::vector<UiAction> SemanticGestureInterpreter::handleGridPad(
     PadCoord pad,
     bool pressed) {
     std::vector<UiAction> actions;
-    if (pad.col >= kGridCols || pad.row >= kGridRows || view.ticksPerCol == 0U) {
-        return actions;
-    }
+    if (pad.col >= kGridCols || pad.row >= kGridRows || view.ticksPerCol == 0U) return actions;
 
     const std::uint64_t tickVal64 =
         static_cast<std::uint64_t>(view.scrollTicks) +
@@ -67,9 +94,7 @@ std::vector<UiAction> SemanticGestureInterpreter::handleGridPad(
     const std::int32_t pitchVal = view.basePitch + static_cast<std::int32_t>(pad.row);
     auto pitch = core::Pitch::create(pitchVal);
     auto defaultVel = core::Velocity::create(100);
-    if (!pitch || !defaultVel) {
-        return actions;
-    }
+    if (!pitch || !defaultVel) return actions;
 
     if (!pressed) {
         if (view.heldHeadPad.has_value() && *view.heldHeadPad == pad) {
@@ -82,43 +107,14 @@ std::vector<UiAction> SemanticGestureInterpreter::handleGridPad(
         return actions;
     }
 
-    if (tickVal64 >= static_cast<std::uint64_t>(clip.loopLength().value())) {
-        return actions;
-    }
+    if (tickVal64 >= static_cast<std::uint64_t>(clip.loopLength().value())) return actions;
     const auto tickVal = static_cast<std::uint32_t>(tickVal64);
 
-    // CORE-003 / CORE-012: If holding a head pad on the same row and pressing a later column,
-    // extend the held note into ONE head+tail note instead of creating a second onset.
-    if (view.heldHeadPad.has_value() &&
-        view.heldHeadPad->row == pad.row &&
-        pad.col > view.heldHeadPad->col &&
-        view.selectedNote.has_value()) {
-        const std::uint64_t heldTick64 =
-            static_cast<std::uint64_t>(view.scrollTicks) +
-            static_cast<std::uint64_t>(view.heldHeadPad->col) * static_cast<std::uint64_t>(view.ticksPerCol);
-        if (const core::Note* held = findNoteById(clip, *view.selectedNote)) {
-            if (std::holds_alternative<core::FiniteGate>(held->articulation()) &&
-                held->pitch().value() == pitchVal &&
-                static_cast<std::uint64_t>(held->onset().value()) == heldTick64 &&
-                held->onset().value() < tickVal) {
-                const std::uint64_t newDur64 =
-                    static_cast<std::uint64_t>(tickVal - held->onset().value()) +
-                    static_cast<std::uint64_t>(view.ticksPerCol);
-                if (newDur64 <= UINT32_MAX) {
-                    if (auto dur = core::TickDuration::create(static_cast<std::uint32_t>(newDur64))) {
-                        actions.push_back(ExtendHeldNoteAction{held->id(), *dur});
-                    }
-                }
-                return actions;
-            }
-        }
-    }
+    if (tryExtendHeldNote(clip, view, pad, pitchVal, tickVal, actions)) return actions;
 
     bool isHead = false;
     const core::Note* hit = findNoteAt(clip, pitchVal, tickVal, isHead);
-
     if (hit != nullptr && !isHead) {
-        // CORE-003 / CORE-012: Pressing an occupied tail shortens the existing note rather than adding a new onset.
         if (std::holds_alternative<core::FiniteGate>(hit->articulation())) {
             const std::uint32_t onsetVal = hit->onset().value();
             const std::uint32_t shortenDur = (tickVal > onsetVal)
@@ -132,21 +128,13 @@ std::vector<UiAction> SemanticGestureInterpreter::handleGridPad(
         return actions;
     }
 
-    // Either empty cell (enter new head) or existing head (toggle off).
     auto onset = core::TickPosition::create(tickVal);
     auto defaultDur = core::TickDuration::create(view.ticksPerCol);
-    if (onset && defaultDur) {
-        actions.push_back(ToggleStepHeadAction{*onset, *pitch, *defaultDur});
-    }
+    if (onset && defaultDur) actions.push_back(ToggleStepHeadAction{*onset, *pitch, *defaultDur});
 
-    if (hit != nullptr && isHead) {
-        view.selectedNote = hit->id();
-        view.heldHeadPad = pad;
-    } else {
-        view.heldHeadPad = pad;
-    }
+    if (hit != nullptr && isHead) view.selectedNote = hit->id();
+    view.heldHeadPad = pad;
 
-    // CORE-012: Step grid selection/entry auditions ONLY while transport is stopped.
     if (!view.transportRunning) {
         view.activeStepAudition = *pitch;
         actions.push_back(AuditionPitchAction{*pitch, *defaultVel, true});

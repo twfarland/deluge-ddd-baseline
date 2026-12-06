@@ -115,6 +115,75 @@ void OriginalFmVoiceEngine::triggerRelease(EnvState& st, const EnvelopeSpec& spe
     }
 }
 
+std::expected<void, EngineError> OriginalFmVoiceEngine::applyEvent(const core::SampleEvent& ev) noexcept {
+    if (ev.kind == core::EventKind::On) {
+        std::size_t freeIdx = voices_.size();
+        for (std::size_t i = 0; i < voices_.size(); ++i) {
+            if (voices_[i].active && voices_[i].identity == ev.identity) {
+                return std::unexpected(EngineError::DuplicateVoiceIdentity);
+            }
+            if (!voices_[i].active && freeIdx == voices_.size()) freeIdx = i;
+        }
+        if (freeIdx == voices_.size()) return std::unexpected(EngineError::VoiceCapacityExceeded);
+        auto& v = voices_[freeIdx];
+        v = VoiceSlot{};
+        v.active = true;
+        v.identity = ev.identity;
+        v.pitch = ev.pitch;
+        v.velocityNorm = static_cast<float>(ev.velocity.value()) / 127.0f;
+        v.ampEnv.stage = EnvStage::Attack;
+        v.mod1Env.stage = EnvStage::Attack;
+        v.mod2Env.stage = EnvStage::Attack;
+        return {};
+    }
+    const auto& spec = patch_.spec();
+    for (auto& v : voices_) {
+        if (v.active && v.identity == ev.identity) {
+            if (v.ampEnv.stage == EnvStage::Release) return std::unexpected(EngineError::DuplicateVoiceOff);
+            triggerRelease(v.ampEnv, spec.ampEnv);
+            triggerRelease(v.mod1Env, spec.mod1.env);
+            triggerRelease(v.mod2Env, spec.mod2.env);
+            if (v.ampEnv.stage == EnvStage::Idle) v.active = false;
+            return {};
+        }
+    }
+    return std::unexpected(EngineError::MissingVoiceIdentity);
+}
+
+float OriginalFmVoiceEngine::stepVoiceSample(VoiceSlot& v, double sr) noexcept {
+    const auto& spec = patch_.spec();
+    const float amp = stepEnv(v.ampEnv, spec.ampEnv);
+    const float m1Env = stepEnv(v.mod1Env, spec.mod1.env);
+    const float m2Env = stepEnv(v.mod2Env, spec.mod2.env);
+
+    const double baseHz = std::clamp(
+        440.0 * std::exp2((static_cast<double>(v.pitch.value()) - 69.0) / 12.0), 1.0, sr * 0.45);
+    const double m2Phase = kTwoPi * v.mod2Phase + static_cast<double>(spec.mod2.feedback * v.mod2Prev);
+    const float m2Out = static_cast<float>(std::sin(m2Phase)) * spec.mod2.index * m2Env;
+    v.mod2Prev = m2Out;
+
+    double m1Phase = kTwoPi * v.mod1Phase + static_cast<double>(spec.mod1.feedback * v.mod1Prev);
+    if (spec.mod2ToMod1) m1Phase += static_cast<double>(m2Out);
+    const float m1Out = static_cast<float>(std::sin(m1Phase)) * spec.mod1.index * m1Env;
+    v.mod1Prev = m1Out;
+
+    double cPhase = kTwoPi * v.carrierPhase + static_cast<double>(spec.carrierFeedback * v.carrierPrev) +
+                    static_cast<double>(m1Out);
+    if (!spec.mod2ToMod1) cPhase += static_cast<double>(m2Out);
+    const float cOut = static_cast<float>(std::sin(cPhase));
+    v.carrierPrev = cOut;
+
+    v.carrierPhase += baseHz / sr;
+    v.carrierPhase -= std::floor(v.carrierPhase);
+    v.mod1Phase += (baseHz * static_cast<double>(spec.mod1.ratio)) / sr;
+    v.mod1Phase -= std::floor(v.mod1Phase);
+    v.mod2Phase += (baseHz * static_cast<double>(spec.mod2.ratio)) / sr;
+    v.mod2Phase -= std::floor(v.mod2Phase);
+
+    if (v.ampEnv.stage == EnvStage::Idle) v.active = false;
+    return cOut * amp * v.velocityNorm;
+}
+
 std::expected<RenderBlockResult, EngineError> OriginalFmVoiceEngine::renderStereoBlock(
     core::SampleFrame begin, core::SampleFrame end,
     std::span<const core::SampleEvent> events, StereoBufferView stereoOut) {
@@ -149,86 +218,14 @@ std::expected<RenderBlockResult, EngineError> OriginalFmVoiceEngine::renderStere
     for (std::size_t s = 0; s < frameCount; ++s) {
         const std::uint64_t curFrame = begin.value() + s;
         while (evIdx < events.size() && events[evIdx].frame.value() == curFrame) {
-            const auto& ev = events[evIdx++];
-            if (ev.kind == core::EventKind::On) {
-                std::size_t freeIdx = voices_.size();
-                for (std::size_t i = 0; i < voices_.size(); ++i) {
-                    if (voices_[i].active && voices_[i].identity == ev.identity) {
-                        restore();
-                        return std::unexpected(EngineError::DuplicateVoiceIdentity);
-                    }
-                    if (!voices_[i].active && freeIdx == voices_.size()) freeIdx = i;
-                }
-                if (freeIdx == voices_.size()) {
-                    restore();
-                    return std::unexpected(EngineError::VoiceCapacityExceeded);
-                }
-                auto& v = voices_[freeIdx];
-                v = VoiceSlot{};
-                v.active = true;
-                v.identity = ev.identity;
-                v.pitch = ev.pitch;
-                v.velocityNorm = static_cast<float>(ev.velocity.value()) / 127.0f;
-                v.ampEnv.stage = EnvStage::Attack;
-                v.mod1Env.stage = EnvStage::Attack;
-                v.mod2Env.stage = EnvStage::Attack;
-            } else {
-                std::size_t matchIdx = voices_.size();
-                for (std::size_t i = 0; i < voices_.size(); ++i) {
-                    if (voices_[i].active && voices_[i].identity == ev.identity) {
-                        matchIdx = i;
-                        break;
-                    }
-                }
-                if (matchIdx == voices_.size()) {
-                    restore();
-                    return std::unexpected(EngineError::MissingVoiceIdentity);
-                }
-                auto& v = voices_[matchIdx];
-                if (v.ampEnv.stage == EnvStage::Release) {
-                    restore();
-                    return std::unexpected(EngineError::DuplicateVoiceOff);
-                }
-                triggerRelease(v.ampEnv, spec.ampEnv);
-                triggerRelease(v.mod1Env, spec.mod1.env);
-                triggerRelease(v.mod2Env, spec.mod2.env);
-                if (v.ampEnv.stage == EnvStage::Idle) v.active = false;
+            if (auto res = applyEvent(events[evIdx++]); !res) {
+                restore();
+                return std::unexpected(res.error());
             }
         }
-
         float mix = 0.0f;
         for (auto& v : voices_) {
-            if (!v.active) continue;
-            const float amp = stepEnv(v.ampEnv, spec.ampEnv);
-            const float m1Env = stepEnv(v.mod1Env, spec.mod1.env);
-            const float m2Env = stepEnv(v.mod2Env, spec.mod2.env);
-
-            const double baseHz = std::clamp(
-                440.0 * std::exp2((static_cast<double>(v.pitch.value()) - 69.0) / 12.0), 1.0, sr * 0.45);
-            const double m2Phase = kTwoPi * v.mod2Phase + static_cast<double>(spec.mod2.feedback * v.mod2Prev);
-            const float m2Out = static_cast<float>(std::sin(m2Phase)) * spec.mod2.index * m2Env;
-            v.mod2Prev = m2Out;
-
-            double m1Phase = kTwoPi * v.mod1Phase + static_cast<double>(spec.mod1.feedback * v.mod1Prev);
-            if (spec.mod2ToMod1) m1Phase += static_cast<double>(m2Out);
-            const float m1Out = static_cast<float>(std::sin(m1Phase)) * spec.mod1.index * m1Env;
-            v.mod1Prev = m1Out;
-
-            double cPhase = kTwoPi * v.carrierPhase + static_cast<double>(spec.carrierFeedback * v.carrierPrev) +
-                            static_cast<double>(m1Out);
-            if (!spec.mod2ToMod1) cPhase += static_cast<double>(m2Out);
-            const float cOut = static_cast<float>(std::sin(cPhase));
-            v.carrierPrev = cOut;
-
-            v.carrierPhase += baseHz / sr;
-            v.carrierPhase -= std::floor(v.carrierPhase);
-            v.mod1Phase += (baseHz * static_cast<double>(spec.mod1.ratio)) / sr;
-            v.mod1Phase -= std::floor(v.mod1Phase);
-            v.mod2Phase += (baseHz * static_cast<double>(spec.mod2.ratio)) / sr;
-            v.mod2Phase -= std::floor(v.mod2Phase);
-
-            mix += cOut * amp * v.velocityNorm;
-            if (v.ampEnv.stage == EnvStage::Idle) v.active = false;
+            if (v.active) mix += stepVoiceSample(v, sr);
         }
         const float scaled = mix * spec.masterGain;
         stereoOut.left[s] = std::clamp(scaled * gainL, -1.0f, 1.0f);
@@ -374,6 +371,39 @@ void WavetableVoiceEngine::triggerRelease(EnvState& st, const EnvelopeSpec& spec
     }
 }
 
+std::expected<void, EngineError> WavetableVoiceEngine::applyEvent(const core::SampleEvent& ev) noexcept {
+    if (ev.kind == core::EventKind::On) {
+        std::size_t freeIdx = voices_.size();
+        for (std::size_t i = 0; i < voices_.size(); ++i) {
+            if (voices_[i].active && voices_[i].identity == ev.identity) {
+                return std::unexpected(EngineError::DuplicateVoiceIdentity);
+            }
+            if (!voices_[i].active && freeIdx == voices_.size()) freeIdx = i;
+        }
+        if (freeIdx == voices_.size()) return std::unexpected(EngineError::VoiceCapacityExceeded);
+        auto& v = voices_[freeIdx];
+        v = VoiceSlot{};
+        v.active = true;
+        v.identity = ev.identity;
+        v.pitch = ev.pitch;
+        v.velocityNorm = static_cast<float>(ev.velocity.value()) / 127.0f;
+        v.ampEnv.stage = EnvStage::Attack;
+        v.morphEnv.stage = EnvStage::Attack;
+        return {};
+    }
+    const auto& spec = patch_.spec();
+    for (auto& v : voices_) {
+        if (v.active && v.identity == ev.identity) {
+            if (v.ampEnv.stage == EnvStage::Release) return std::unexpected(EngineError::DuplicateVoiceOff);
+            triggerRelease(v.ampEnv, spec.ampEnv);
+            triggerRelease(v.morphEnv, spec.morphEnv);
+            if (v.ampEnv.stage == EnvStage::Idle) v.active = false;
+            return {};
+        }
+    }
+    return std::unexpected(EngineError::MissingVoiceIdentity);
+}
+
 std::expected<RenderBlockResult, EngineError> WavetableVoiceEngine::renderStereoBlock(
     core::SampleFrame begin, core::SampleFrame end,
     std::span<const core::SampleEvent> events, StereoBufferView stereoOut) {
@@ -408,51 +438,11 @@ std::expected<RenderBlockResult, EngineError> WavetableVoiceEngine::renderStereo
     for (std::size_t s = 0; s < frameCount; ++s) {
         const std::uint64_t curFrame = begin.value() + s;
         while (evIdx < events.size() && events[evIdx].frame.value() == curFrame) {
-            const auto& ev = events[evIdx++];
-            if (ev.kind == core::EventKind::On) {
-                std::size_t freeIdx = voices_.size();
-                for (std::size_t i = 0; i < voices_.size(); ++i) {
-                    if (voices_[i].active && voices_[i].identity == ev.identity) {
-                        restore();
-                        return std::unexpected(EngineError::DuplicateVoiceIdentity);
-                    }
-                    if (!voices_[i].active && freeIdx == voices_.size()) freeIdx = i;
-                }
-                if (freeIdx == voices_.size()) {
-                    restore();
-                    return std::unexpected(EngineError::VoiceCapacityExceeded);
-                }
-                auto& v = voices_[freeIdx];
-                v = VoiceSlot{};
-                v.active = true;
-                v.identity = ev.identity;
-                v.pitch = ev.pitch;
-                v.velocityNorm = static_cast<float>(ev.velocity.value()) / 127.0f;
-                v.ampEnv.stage = EnvStage::Attack;
-                v.morphEnv.stage = EnvStage::Attack;
-            } else {
-                std::size_t matchIdx = voices_.size();
-                for (std::size_t i = 0; i < voices_.size(); ++i) {
-                    if (voices_[i].active && voices_[i].identity == ev.identity) {
-                        matchIdx = i;
-                        break;
-                    }
-                }
-                if (matchIdx == voices_.size()) {
-                    restore();
-                    return std::unexpected(EngineError::MissingVoiceIdentity);
-                }
-                auto& v = voices_[matchIdx];
-                if (v.ampEnv.stage == EnvStage::Release) {
-                    restore();
-                    return std::unexpected(EngineError::DuplicateVoiceOff);
-                }
-                triggerRelease(v.ampEnv, spec.ampEnv);
-                triggerRelease(v.morphEnv, spec.morphEnv);
-                if (v.ampEnv.stage == EnvStage::Idle) v.active = false;
+            if (auto res = applyEvent(events[evIdx++]); !res) {
+                restore();
+                return std::unexpected(res.error());
             }
         }
-
         float mix = 0.0f;
         for (auto& v : voices_) {
             if (!v.active) continue;
@@ -461,10 +451,9 @@ std::expected<RenderBlockResult, EngineError> WavetableVoiceEngine::renderStereo
             const float morph = std::clamp(spec.morphPosition + mEnv * spec.morphEnvDepth, 0.0f, 1.0f);
             const double hz = std::clamp(
                 440.0 * std::exp2((static_cast<double>(v.pitch.value()) - 69.0) / 12.0), 1.0, sr * 0.45);
-            const float sample = asset_.sampleBilinear(v.phase, morph);
+            mix += asset_.sampleBilinear(v.phase, morph) * amp * v.velocityNorm;
             v.phase += hz / sr;
             v.phase -= std::floor(v.phase);
-            mix += sample * amp * v.velocityNorm;
             if (v.ampEnv.stage == EnvStage::Idle) v.active = false;
         }
         const float scaled = mix * spec.masterGain;

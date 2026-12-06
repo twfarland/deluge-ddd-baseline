@@ -36,9 +36,13 @@ python scripts/rethink/sd_backup.py verify --sd E:\ --backup C:\deluge-backups\b
 - Exit code `0`, `0 modified`, `0 missing`, `0 unexpected` user files.
 
 ### Step 3.3 — Safe Test Staging (Non-Destructive)
-Once a Layer 5 bootable RZ/A1L `.bin` image has been produced in `T048`, stage it onto the SD card:
+Build (or use the freshly built) Shift-bootable RZ/A1L OLED firmware image:
 ```powershell
-python scripts/rethink/sd_backup.py stage --sd E:\ --firmware path\to\deluge_ddd.bin --backup C:\deluge-backups\baseline
+docker run --rm -v "$PWD:/workspace:rw" deluge-rethink-baremetal:local bash -c "sed 's/\r$//' /workspace/scripts/rethink/build_deluge_oled_bin.sh | bash -s /workspace /workspace/build-oled"
+```
+Then stage `build-oled\deluge-ddd-oled.bin` onto the SD card:
+```powershell
+python scripts/rethink/sd_backup.py stage --sd E:\ --firmware build-oled\deluge-ddd-oled.bin --backup C:\deluge-backups\baseline
 ```
 What `stage` does:
 1. Refuses to proceed unless `--backup` contains a valid `manifest.json` whose user folders match the SD card.

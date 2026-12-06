@@ -54,8 +54,8 @@ def scan_file_functions(path: Path) -> list[tuple[int, int, str]]:
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="Check DDD C++ modularity and boundary hygiene")
     ap.add_argument("--root", default=".", help="Repository root")
-    ap.add_argument("--max-func-lines", type=int, default=180, help="Hard cap on function length")
-    ap.add_argument("--warn-func-lines", type=int, default=90, help="Soft warning threshold")
+    ap.add_argument("--max-func-lines", type=int, default=90, help="Hard cap on function length")
+    ap.add_argument("--warn-func-lines", type=int, default=85, help="Soft warning threshold")
     ap.add_argument("--max-file-lines", type=int, default=800, help="Hard cap on file length")
     args = ap.parse_args(argv)
 

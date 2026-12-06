@@ -39,6 +39,53 @@ TimedEvent makeEvent(AbsoluteTick tick, EventKind kind, const SoundingEvent& s) 
     return {tick, kind, s.identity, s.pitch, s.velocity};
 }
 
+void mergeConditionHistory(
+    const std::array<std::optional<bool>, 19>& direct,
+    const std::array<std::optional<bool>, 19>& fallback,
+    bool exclusive,
+    AbsoluteTick tick,
+    ConditionHistory& historyOut) noexcept {
+    auto merged = direct;
+    for (std::size_t k = 0; k < 19; ++k) {
+        if (!merged[k]) merged[k] = fallback[k];
+    }
+    for (std::size_t k = 0; k < 19; ++k) {
+        if (merged[k]) {
+            historyOut[k] = HistoryOutcome{*merged[k], tick};
+            const bool derives = !direct[k] || !exclusive;
+            const auto complement = 18 - k;
+            if (derives && k != 9 && !merged[complement]) {
+                historyOut[complement] = HistoryOutcome{!*merged[k], tick};
+            }
+        }
+    }
+}
+
+void resolveConditionPasses(
+    std::span<const ConditionOnset> group,
+    std::uint64_t repeatIndex,
+    bool exclusive,
+    const std::array<bool, 19>& missing,
+    const std::array<std::optional<bool>, 19>& direct,
+    const std::array<std::optional<bool>, 19>& fallback,
+    const ConditionHistory& historyIn,
+    std::vector<std::uint8_t>& passedScratch) noexcept {
+    for (std::size_t i = 0; i < group.size(); ++i) {
+        const auto& c = group[i].condition;
+        if (std::holds_alternative<Always>(c)) {
+            passedScratch[i] = 1u;
+        } else if (const auto* iteration = std::get_if<Iteration>(&c)) {
+            passedScratch[i] =
+                (repeatIndex % iteration->denominator() == static_cast<unsigned>(iteration->numerator() - 1)) ? 1u : 0u;
+        } else if (const auto* f = std::get_if<FreshPercent>(&c)) {
+            if (!exclusive) passedScratch[i] = *direct[f->percent.value() / 5u - 1u] ? 1u : 0u;
+        } else if (const auto* l = std::get_if<LatchedPercent>(&c)) {
+            auto k = l->percent.value() / 5u - 1u;
+            passedScratch[i] = (missing[k] ? *fallback[k] : historyIn[k]->passed) ? 1u : 0u;
+        }
+    }
+}
+
 // Zero-allocation in-place equivalent of deluge::core::evaluateConditions.
 // Scratch vectors must already have capacity >= group.size().
 std::expected<std::size_t, PlaybackError> evaluateConditionsInPlace(
@@ -60,9 +107,7 @@ std::expected<std::size_t, PlaybackError> evaluateConditionsInPlace(
     passedScratch.clear();
     for (std::size_t i = 0; i < group.size(); ++i) {
         for (std::size_t j = 0; j < i; ++j) {
-            if (group[i].note == group[j].note) {
-                return std::unexpected(PlaybackError::InvalidConditionBatch);
-            }
+            if (group[i].note == group[j].note) return std::unexpected(PlaybackError::InvalidConditionBatch);
         }
         orderScratch.push_back(i);
         passedScratch.push_back(0);
@@ -89,8 +134,7 @@ std::expected<std::size_t, PlaybackError> evaluateConditionsInPlace(
         }
     }
     auto draw = [&]() -> std::optional<int> {
-        if (ticketsConsumed == tickets.size()) return std::nullopt;
-        return tickets[ticketsConsumed++];
+        return (ticketsConsumed == tickets.size()) ? std::nullopt : std::optional<int>(tickets[ticketsConsumed++]);
     };
     const bool exclusive = sum == 20;
     if (exclusive) {
@@ -123,36 +167,8 @@ std::expected<std::size_t, PlaybackError> evaluateConditionsInPlace(
             fallback[k] = static_cast<unsigned>(*ticket) < k + 1;
         }
     }
-    for (std::size_t i = 0; i < group.size(); ++i) {
-        const auto& c = group[i].condition;
-        if (std::holds_alternative<Always>(c)) {
-            passedScratch[i] = 1u;
-        } else if (const auto* iteration = std::get_if<Iteration>(&c)) {
-            passedScratch[i] =
-                (repeatIndex % iteration->denominator() == static_cast<unsigned>(iteration->numerator() - 1))
-                    ? 1u
-                    : 0u;
-        } else if (const auto* f = std::get_if<FreshPercent>(&c)) {
-            if (!exclusive) passedScratch[i] = *direct[f->percent.value() / 5u - 1u] ? 1u : 0u;
-        } else if (const auto* l = std::get_if<LatchedPercent>(&c)) {
-            auto k = l->percent.value() / 5u - 1u;
-            passedScratch[i] = (missing[k] ? *fallback[k] : historyIn[k]->passed) ? 1u : 0u;
-        }
-    }
-    auto merged = direct;
-    for (std::size_t k = 0; k < 19; ++k) {
-        if (!merged[k]) merged[k] = fallback[k];
-    }
-    for (std::size_t k = 0; k < 19; ++k) {
-        if (merged[k]) {
-            historyOut[k] = HistoryOutcome{*merged[k], tick};
-            const bool derives = !direct[k] || !exclusive;
-            const auto complement = 18 - k;
-            if (derives && k != 9 && !merged[complement]) {
-                historyOut[complement] = HistoryOutcome{!*merged[k], tick};
-            }
-        }
-    }
+    resolveConditionPasses(group, repeatIndex, exclusive, missing, direct, fallback, historyIn, passedScratch);
+    mergeConditionHistory(direct, fallback, exclusive, tick, historyOut);
     return ticketsConsumed;
 }
 
@@ -234,53 +250,98 @@ void RtClipPlayer::restoreRollback(const RollbackToken& token) noexcept {
     active_ = token.active;
 }
 
+namespace {
+
+std::optional<AbsoluteTick> findNextDueTick(
+    std::span<const std::optional<AbsoluteTick>> nextOnsets,
+    std::span<const SoundingEvent> sounding,
+    AbsoluteTick end) noexcept {
+    std::optional<AbsoluteTick> due;
+    auto consider = [&](std::optional<AbsoluteTick> t) {
+        if (t && t->value() < end.value() && (!due || t->value() < due->value())) due = t;
+    };
+    for (auto t : nextOnsets) consider(t);
+    for (const auto& s : sounding) consider(s.release);
+    return due;
+}
+
+std::expected<void, PlaybackError> emitDueOnsetsInPlace(
+    std::span<const Note> notes,
+    std::span<const std::size_t> onsetIndices,
+    std::span<const std::uint8_t> passed,
+    AbsoluteTick due,
+    AbsoluteTick origin,
+    MusicalPosition musicalOrigin,
+    ActivationId activation,
+    std::uint32_t loopLen,
+    std::size_t eventCap,
+    std::size_t soundingCap,
+    std::vector<std::optional<AbsoluteTick>>& stagedNextOnsets,
+    std::vector<SoundingEvent>& stagedSounding,
+    std::span<TimedEvent> eventBuffer,
+    std::size_t& eventCount) {
+    for (std::size_t member = 0; member < onsetIndices.size(); ++member) {
+        const auto i = onsetIndices[member];
+        stagedNextOnsets[i] = nextHead(origin, musicalOrigin, due, loopLen);
+        if (!passed[member]) continue;
+        const auto& n = notes[i];
+        std::optional<AbsoluteTick> release;
+        const auto articulation = n.articulation();
+        if (const auto* gate = std::get_if<FiniteGate>(&articulation)) {
+            release = addTicks(due, gate->duration.value());
+            if (!release || !musicalAt(origin, musicalOrigin, *release)) {
+                return std::unexpected(PlaybackError::TimeOverflow);
+            }
+            stagedNextOnsets[i] = nextHead(origin, musicalOrigin, due, loopLen);
+        } else {
+            stagedNextOnsets[i] = std::nullopt;
+        }
+        SoundingEvent s{{activation, n.id(), due}, n.pitch(), n.velocity(), release};
+        if (eventCount == eventCap) return std::unexpected(PlaybackError::EventLimit);
+        if (stagedSounding.size() == soundingCap) return std::unexpected(PlaybackError::SoundingLimit);
+        eventBuffer[eventCount++] = makeEvent(due, EventKind::On, s);
+        stagedSounding.push_back(s);
+    }
+    std::sort(stagedSounding.begin(), stagedSounding.end(), [](const SoundingEvent& a, const SoundingEvent& b) {
+        if (a.pitch != b.pitch) return a.pitch.value() < b.pitch.value();
+        return identityLess(a.identity, b.identity);
+    });
+    return {};
+}
+
+} // namespace
+
 std::expected<RtScheduleResult, PlaybackError> RtClipPlayer::scheduleInto(
     AbsoluteTick begin, AbsoluteTick end,
     std::span<const int> tickets,
     std::span<TimedEvent> eventBuffer,
     SchedulingLimits limits) {
-    if (begin != cursor_ || end.value() < begin.value()) {
-        return std::unexpected(PlaybackError::InvalidWindow);
-    }
+    if (begin != cursor_ || end.value() < begin.value()) return std::unexpected(PlaybackError::InvalidWindow);
     if (!active_) return std::unexpected(PlaybackError::Stopped);
     for (int ticket : tickets) {
         if (ticket < 0 || ticket >= 20) return std::unexpected(PlaybackError::InvalidTicket);
     }
     const std::size_t soundingCap = std::min(limits.sounding, maxSounding_);
     const std::size_t eventCap = std::min(limits.events, eventBuffer.size());
-    if (sounding_.size() > soundingCap) {
-        return std::unexpected(PlaybackError::SoundingLimit);
-    }
+    if (sounding_.size() > soundingCap) return std::unexpected(PlaybackError::SoundingLimit);
     if (begin == end) return RtScheduleResult{0, 0};
-    if (!musicalAt(origin_, musicalOrigin_, end)) {
-        return std::unexpected(PlaybackError::TimeOverflow);
-    }
+    if (!musicalAt(origin_, musicalOrigin_, end)) return std::unexpected(PlaybackError::TimeOverflow);
 
-    // Copy current state into pre-allocated staging buffers (0 heap allocations).
     std::copy(nextOnsets_.begin(), nextOnsets_.end(), stagedNextOnsets_.begin());
     stagedSounding_.clear();
     for (const auto& s : sounding_) stagedSounding_.push_back(s);
     ConditionHistory stagedHistory = history_;
 
-    std::size_t eventCount = 0;
-    std::size_t consumed = 0;
-    std::size_t dueTicks = 0;
+    std::size_t eventCount = 0, consumed = 0, dueTicks = 0;
     const auto notes = clip_.notes();
     const auto loopLen = clip_.loopLength().value();
 
     for (;;) {
-        std::optional<AbsoluteTick> due;
-        auto consider = [&](std::optional<AbsoluteTick> t) {
-            if (t && t->value() < end.value() && (!due || t->value() < due->value())) due = t;
-        };
-        for (auto t : stagedNextOnsets_) consider(t);
-        for (const auto& s : stagedSounding_) consider(s.release);
+        const auto due = findNextDueTick(stagedNextOnsets_, stagedSounding_, end);
         if (!due) break;
-
         if (dueTicks == limits.dueTicks) return std::unexpected(PlaybackError::DueTickLimit);
         ++dueTicks;
 
-        // Sounding is sorted; all Offs precede all Ons at the same tick.
         for (const auto& s : stagedSounding_) {
             if (s.release == due) {
                 if (eventCount == eventCap) return std::unexpected(PlaybackError::EventLimit);
@@ -299,9 +360,7 @@ std::expected<RtScheduleResult, PlaybackError> RtClipPlayer::scheduleInto(
         });
 
         groupScratch_.clear();
-        for (auto i : onsetsScratch_) {
-            groupScratch_.push_back({notes[i].pitch(), notes[i].id(), notes[i].condition()});
-        }
+        for (auto i : onsetsScratch_) groupScratch_.push_back({notes[i].pitch(), notes[i].id(), notes[i].condition()});
 
         ConditionHistory nextHistory{};
         const auto repeatIndex = musicalAt(origin_, musicalOrigin_, *due)->value() / loopLen;
@@ -312,35 +371,12 @@ std::expected<RtScheduleResult, PlaybackError> RtClipPlayer::scheduleInto(
         consumed += *eval;
         stagedHistory = nextHistory;
 
-        for (std::size_t member = 0; member < onsetsScratch_.size(); ++member) {
-            const auto i = onsetsScratch_[member];
-            stagedNextOnsets_[i] = nextHead(origin_, musicalOrigin_, *due, loopLen);
-            if (!passedScratch_[member]) continue;
-            const auto& n = notes[i];
-            std::optional<AbsoluteTick> release;
-            const auto articulation = n.articulation();
-            if (const auto* gate = std::get_if<FiniteGate>(&articulation)) {
-                release = addTicks(*due, gate->duration.value());
-                if (!release || !musicalAt(origin_, musicalOrigin_, *release)) {
-                    return std::unexpected(PlaybackError::TimeOverflow);
-                }
-                stagedNextOnsets_[i] = nextHead(origin_, musicalOrigin_, *due, loopLen);
-            } else {
-                stagedNextOnsets_[i] = std::nullopt;
-            }
-            SoundingEvent s{{activation_, n.id(), *due}, n.pitch(), n.velocity(), release};
-            if (eventCount == eventCap) return std::unexpected(PlaybackError::EventLimit);
-            if (stagedSounding_.size() == soundingCap) return std::unexpected(PlaybackError::SoundingLimit);
-            eventBuffer[eventCount++] = makeEvent(*due, EventKind::On, s);
-            stagedSounding_.push_back(s);
-        }
-        std::sort(stagedSounding_.begin(), stagedSounding_.end(), [](const SoundingEvent& a, const SoundingEvent& b) {
-            if (a.pitch != b.pitch) return a.pitch.value() < b.pitch.value();
-            return identityLess(a.identity, b.identity);
-        });
+        auto emitted = emitDueOnsetsInPlace(
+            notes, onsetsScratch_, passedScratch_, *due, origin_, musicalOrigin_, activation_,
+            loopLen, eventCap, soundingCap, stagedNextOnsets_, stagedSounding_, eventBuffer, eventCount);
+        if (!emitted) return std::unexpected(emitted.error());
     }
 
-    // Commit by O(1) swap (0 allocations); staged buffers retain exact pre-step state.
     std::swap(nextOnsets_, stagedNextOnsets_);
     std::swap(sounding_, stagedSounding_);
     cursor_ = end;
@@ -470,27 +506,147 @@ std::expected<RtRenderer, audio::RenderError> RtRenderer::create(
     return RtRenderer(rate, patch, origin, maxVoices, maxEventsPerBlock);
 }
 
+namespace {
+
+template <typename EntryVec>
+void buildDenseIdentityGroups(
+    std::span<const audio::Voice> voices,
+    std::span<const SampleEvent> events,
+    EntryVec& entriesScratch,
+    EntryVec& radixScratch,
+    std::vector<std::size_t>& groupsScratch) noexcept {
+    entriesScratch.clear();
+    for (const auto& voice : voices) entriesScratch.push_back({makeIdentityKey(voice.identity), entriesScratch.size()});
+    for (const auto& event : events) entriesScratch.push_back({makeIdentityKey(event.identity), entriesScratch.size()});
+    const std::size_t total = entriesScratch.size();
+    radixScratch.resize(total);
+    for (std::size_t byte = 0; byte < entriesScratch[0].key.size(); ++byte) {
+        std::array<std::size_t, 256> positions{};
+        for (const auto& entry : entriesScratch) ++positions[entry.key[byte]];
+        std::size_t running = 0;
+        for (auto& position : positions) {
+            const auto c = position;
+            position = running;
+            running += c;
+        }
+        for (const auto& entry : entriesScratch) radixScratch[positions[entry.key[byte]]++] = entry;
+        entriesScratch.swap(radixScratch);
+    }
+    groupsScratch.resize(total);
+    std::size_t groupId = 0;
+    for (std::size_t i = 0; i < total; ++i) {
+        if (i != 0 && entriesScratch[i].key != entriesScratch[i - 1].key) ++groupId;
+        groupsScratch[entriesScratch[i].input] = groupId;
+    }
+}
+
+template <typename ActiveVec>
+struct RtActivePoolView final {
+    ActiveVec& active;
+    std::vector<std::size_t>& slots;
+    std::size_t head{kAbsent}, tail{kAbsent}, freeHead{kAbsent}, live{0};
+
+    void add(audio::Voice voice, std::size_t group) noexcept {
+        std::size_t slot;
+        if (freeHead != kAbsent) {
+            slot = freeHead;
+            freeHead = active[slot].next;
+            active[slot] = {voice, group, tail, kAbsent};
+        } else {
+            slot = active.size();
+            active.push_back({voice, group, tail, kAbsent});
+        }
+        if (tail == kAbsent) head = slot;
+        else active[tail].next = slot;
+        tail = slot;
+        slots[group] = slot;
+        ++live;
+    }
+
+    void retire(std::size_t slot) noexcept {
+        auto& node = active[slot];
+        if (node.previous == kAbsent) head = node.next;
+        else active[node.previous].next = node.next;
+        if (node.next == kAbsent) tail = node.previous;
+        else active[node.next].previous = node.previous;
+        slots[node.group] = kAbsent;
+        node.next = freeHead;
+        freeHead = slot;
+        --live;
+    }
+};
+
+template <typename ActiveVec>
+std::expected<void, audio::RenderError> applyRtRenderEvent(
+    RtActivePoolView<ActiveVec>& pool, const SampleEvent& event, std::size_t group,
+    double rateHz, std::uint64_t release, std::size_t voiceCap) noexcept {
+    const auto slot = pool.slots[group];
+    if (event.kind == EventKind::On) {
+        if (slot != kAbsent) return std::unexpected(audio::RenderError::DuplicateVoice);
+        const auto pitch = event.pitch.value();
+        if (pitch < 0 || pitch > 127) return std::unexpected(audio::RenderError::UnsupportedPitch);
+        const double hz = 440.0 * std::exp2((pitch - 69) / 12.0);
+        if (hz >= rateHz / 2.0) return std::unexpected(audio::RenderError::UnsupportedPitch);
+        if (pool.live >= voiceCap) return std::unexpected(audio::RenderError::VoiceLimit);
+        pool.add({event.identity, event.pitch, event.velocity, 0.0, hz / rateHz, 0, 0.0, false, 0, 0.0}, group);
+        return {};
+    }
+    if (slot == kAbsent) return std::unexpected(audio::RenderError::UnknownVoice);
+    auto& voice = pool.active[slot].voice;
+    if (voice.pitch != event.pitch || voice.velocity != event.velocity) return std::unexpected(audio::RenderError::VoiceMismatch);
+    if (voice.releasing) return std::unexpected(audio::RenderError::DuplicateOff);
+    if (release == 0 || voice.lastLevel == 0.0) {
+        pool.retire(slot);
+    } else {
+        voice.releasing = true;
+        voice.releaseAge = 0;
+        voice.releaseLevel = voice.lastLevel;
+    }
+    return {};
+}
+
+template <typename ActiveVec>
+double stepRtVoicesSample(
+    RtActivePoolView<ActiveVec>& pool,
+    std::uint64_t attack, std::uint64_t decay, std::uint64_t release, double sustain) noexcept {
+    double mixed = 0.0;
+    for (auto slot = pool.head; slot != kAbsent;) {
+        auto& node = pool.active[slot];
+        const auto following = node.next;
+        auto& v = node.voice;
+        double level;
+        if (v.releasing) level = v.releaseLevel * (1.0 - static_cast<double>(v.releaseAge + 1) / static_cast<double>(release));
+        else if (v.age < attack) level = static_cast<double>(v.age + 1) / static_cast<double>(attack);
+        else if (v.age < attack + decay) level = 1.0 - (1.0 - sustain) * static_cast<double>(v.age - attack + 1) / static_cast<double>(decay);
+        else level = sustain;
+        mixed += std::sin(6.283185307179586476925286766559 * v.phaseCycles) * level * (v.velocity.value() / 127.0);
+        v.lastLevel = level;
+        v.phaseCycles += v.phaseStep;
+        v.phaseCycles -= std::floor(v.phaseCycles);
+        ++v.age;
+        if (v.releasing && ++v.releaseAge == release) pool.retire(slot);
+        slot = following;
+    }
+    return mixed;
+}
+
+} // namespace
+
 std::expected<std::size_t, audio::RenderError> RtRenderer::renderInto(
     SampleFrame begin, SampleFrame end,
     std::span<const SampleEvent> events,
     std::span<float> monoBuffer,
     audio::RenderLimits limits) {
-    if (begin != cursor_ || end.value() < begin.value()) {
-        return std::unexpected(audio::RenderError::InvalidWindow);
-    }
+    if (begin != cursor_ || end.value() < begin.value()) return std::unexpected(audio::RenderError::InvalidWindow);
     const auto count = end.value() - begin.value();
     const std::size_t frameCap = std::min(limits.frames, monoBuffer.size());
     if (!std::in_range<std::size_t>(count) || static_cast<std::size_t>(count) > frameCap) {
         return std::unexpected(audio::RenderError::FrameLimit);
     }
     const std::size_t voiceCap = std::min(limits.voices, maxVoices_);
-    if (voices_.size() > voiceCap) {
-        return std::unexpected(audio::RenderError::VoiceLimit);
-    }
+    if (voices_.size() > voiceCap) return std::unexpected(audio::RenderError::VoiceLimit);
     const std::size_t eventCap = std::min(limits.events, maxEventsPerBlock_);
-    if (events.size() > eventCap) {
-        return std::unexpected(audio::RenderError::EventLimit);
-    }
+    if (events.size() > eventCap) return std::unexpected(audio::RenderError::EventLimit);
 
     auto previous = begin.value();
     for (const auto& event : events) {
@@ -501,82 +657,20 @@ std::expected<std::size_t, audio::RenderError> RtRenderer::renderInto(
         }
         previous = t;
     }
-
     const auto sampleCount = static_cast<std::size_t>(count);
     if (sampleCount == 0) return 0;
 
-    // Build dense identity groups using pre-allocated radix scratch (0 allocations).
-    entriesScratch_.clear();
-    for (const auto& voice : voices_) {
-        entriesScratch_.push_back({makeIdentityKey(voice.identity), entriesScratch_.size()});
+    if (!voices_.empty() || !events.empty()) {
+        buildDenseIdentityGroups(voices_, events, entriesScratch_, radixScratch_, groupsScratch_);
+    } else {
+        groupsScratch_.clear();
     }
-    for (const auto& event : events) {
-        entriesScratch_.push_back({makeIdentityKey(event.identity), entriesScratch_.size()});
-    }
-    const std::size_t total = entriesScratch_.size();
-    radixScratch_.resize(total); // total <= capacity, 0 allocations
-    for (std::size_t byte = 0; byte < IdentityKey{}.size(); ++byte) {
-        std::array<std::size_t, 256> positions{};
-        for (const auto& entry : entriesScratch_) ++positions[entry.key[byte]];
-        std::size_t running = 0;
-        for (auto& position : positions) {
-            const auto c = position;
-            position = running;
-            running += c;
-        }
-        for (const auto& entry : entriesScratch_) {
-            radixScratch_[positions[entry.key[byte]]++] = entry;
-        }
-        entriesScratch_.swap(radixScratch_);
-    }
-
-    groupsScratch_.resize(total); // total <= capacity, 0 allocations
-    std::size_t groupId = 0;
-    for (std::size_t i = 0; i < total; ++i) {
-        if (i != 0 && entriesScratch_[i].key != entriesScratch_[i - 1].key) ++groupId;
-        groupsScratch_[entriesScratch_[i].input] = groupId;
-    }
-
-    slotsScratch_.clear();
-    for (std::size_t i = 0; i < total; ++i) slotsScratch_.push_back(kAbsent);
-
+    slotsScratch_.assign(groupsScratch_.size(), kAbsent);
     activeScratch_.clear();
-    std::size_t head = kAbsent, tail = kAbsent, freeHead = kAbsent, live = 0;
-    const auto add = [&](audio::Voice voice, std::size_t group) {
-        std::size_t slot;
-        if (freeHead != kAbsent) {
-            slot = freeHead;
-            freeHead = activeScratch_[slot].next;
-            activeScratch_[slot] = {voice, group, tail, kAbsent};
-        } else {
-            slot = activeScratch_.size();
-            activeScratch_.push_back({voice, group, tail, kAbsent});
-        }
-        if (tail == kAbsent) head = slot;
-        else activeScratch_[tail].next = slot;
-        tail = slot;
-        slotsScratch_[group] = slot;
-        ++live;
-    };
-    const auto retire = [&](std::size_t slot) {
-        auto& node = activeScratch_[slot];
-        if (node.previous == kAbsent) head = node.next;
-        else activeScratch_[node.previous].next = node.next;
-        if (node.next == kAbsent) tail = node.previous;
-        else activeScratch_[node.next].previous = node.previous;
-        slotsScratch_[node.group] = kAbsent;
-        node.next = freeHead;
-        freeHead = slot;
-        --live;
-    };
+    RtActivePoolView pool{activeScratch_, slotsScratch_};
+    for (std::size_t i = 0; i < voices_.size(); ++i) pool.add(voices_[i], groupsScratch_[i]);
 
-    for (std::size_t i = 0; i < voices_.size(); ++i) {
-        add(voices_[i], groupsScratch_[i]);
-    }
-
-    const std::uint64_t attack = patch_.attack().value();
-    const std::uint64_t decay = patch_.decay().value();
-    const std::uint64_t release = patch_.release().value();
+    const std::uint64_t attack = patch_.attack().value(), decay = patch_.decay().value(), release = patch_.release().value();
     const double sustain = patch_.sustain().value() / 1000.0;
     const double masterGain = patch_.gain().value() / 1000.0;
     const double rateHz = static_cast<double>(rate_.value());
@@ -586,61 +680,16 @@ std::expected<std::size_t, audio::RenderError> RtRenderer::renderInto(
         const auto frame = begin.value() + sample;
         while (nextEvent < events.size() && events[nextEvent].frame.value() == frame) {
             const auto group = groupsScratch_[voices_.size() + nextEvent];
-            const auto& event = events[nextEvent++];
-            const auto slot = slotsScratch_[group];
-            if (event.kind == EventKind::On) {
-                if (slot != kAbsent) return std::unexpected(audio::RenderError::DuplicateVoice);
-                const auto pitch = event.pitch.value();
-                if (pitch < 0 || pitch > 127) return std::unexpected(audio::RenderError::UnsupportedPitch);
-                const double hz = 440.0 * std::exp2((pitch - 69) / 12.0);
-                if (hz >= rateHz / 2.0) return std::unexpected(audio::RenderError::UnsupportedPitch);
-                if (live >= voiceCap) return std::unexpected(audio::RenderError::VoiceLimit);
-                add({event.identity, event.pitch, event.velocity, 0.0, hz / rateHz, 0, 0.0, false, 0, 0.0}, group);
-            } else {
-                if (slot == kAbsent) return std::unexpected(audio::RenderError::UnknownVoice);
-                auto& voice = activeScratch_[slot].voice;
-                if (voice.pitch != event.pitch || voice.velocity != event.velocity) {
-                    return std::unexpected(audio::RenderError::VoiceMismatch);
-                }
-                if (voice.releasing) return std::unexpected(audio::RenderError::DuplicateOff);
-                if (release == 0 || voice.lastLevel == 0.0) {
-                    retire(slot);
-                } else {
-                    voice.releasing = true;
-                    voice.releaseAge = 0;
-                    voice.releaseLevel = voice.lastLevel;
-                }
+            if (auto ok = applyRtRenderEvent(pool, events[nextEvent++], group, rateHz, release, voiceCap); !ok) {
+                return std::unexpected(ok.error());
             }
         }
-        double mixed = 0.0;
-        for (auto slot = head; slot != kAbsent;) {
-            auto& node = activeScratch_[slot];
-            const auto following = node.next;
-            auto& v = node.voice;
-            double level;
-            if (v.releasing) {
-                level = v.releaseLevel * (1.0 - static_cast<double>(v.releaseAge + 1) / static_cast<double>(release));
-            } else if (v.age < attack) {
-                level = static_cast<double>(v.age + 1) / static_cast<double>(attack);
-            } else if (v.age < attack + decay) {
-                level = 1.0 - (1.0 - sustain) * static_cast<double>(v.age - attack + 1) / static_cast<double>(decay);
-            } else {
-                level = sustain;
-            }
-            mixed += std::sin(6.283185307179586476925286766559 * v.phaseCycles) * level * (v.velocity.value() / 127.0);
-            v.lastLevel = level;
-            v.phaseCycles += v.phaseStep;
-            v.phaseCycles -= std::floor(v.phaseCycles);
-            ++v.age;
-            if (v.releasing && ++v.releaseAge == release) retire(slot);
-            slot = following;
-        }
+        const double mixed = stepRtVoicesSample(pool, attack, decay, release, sustain);
         monoBuffer[sample] = static_cast<float>(std::clamp(mixed * masterGain, -1.0, 1.0));
     }
 
-    // Commit active voices into pre-allocated voices_ (live <= voiceCap <= maxVoices_, 0 allocations).
     voices_.clear();
-    for (auto slot = head; slot != kAbsent; slot = activeScratch_[slot].next) {
+    for (auto slot = pool.head; slot != kAbsent; slot = activeScratch_[slot].next) {
         voices_.push_back(activeScratch_[slot].voice);
     }
     cursor_ = end;

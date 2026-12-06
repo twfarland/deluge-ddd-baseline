@@ -97,6 +97,8 @@ private:
 
     static float stepEnv(EnvState& st, const EnvelopeSpec& spec) noexcept;
     static void triggerRelease(EnvState& st, const EnvelopeSpec& spec) noexcept;
+    std::expected<void, EngineError> applyEvent(const core::SampleEvent& ev) noexcept;
+    float stepVoiceSample(VoiceSlot& v, double sr) noexcept;
 
     core::SampleRate sampleRate_;
     OriginalFmPatch patch_;
@@ -192,6 +194,7 @@ private:
 
     static float stepEnv(EnvState& st, const EnvelopeSpec& spec) noexcept;
     static void triggerRelease(EnvState& st, const EnvelopeSpec& spec) noexcept;
+    std::expected<void, EngineError> applyEvent(const core::SampleEvent& ev) noexcept;
 
     core::SampleRate sampleRate_;
     WavetableAsset asset_;

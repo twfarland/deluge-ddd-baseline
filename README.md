@@ -2,7 +2,7 @@
 
 An independent, core-first, Domain-Driven Design (DDD) redesign of the [Synthstrom Audible Deluge](https://synthstrom.com/product/deluge/) firmware.
 
-> **Status:** **Layers 1–4 complete (`47/50` tasks integrated; bare-metal RZ/A1L ELF verified)** — **no flashable physical-hardware `.bin` exists yet** (Layer 5 `T048`–`T050` is pending for physical RZ/A1L driver bring-up and on-Deluge QA). If you want firmware to install on your Deluge today, use the [Deluge Community Firmware](https://delugecommunity.com/) or official Synthstrom Audible releases.
+> **Status:** **Layers 1–4 complete (`47/50` tasks integrated) + Shift-bootable RZ/A1L OLED `.bin` built & audited on PC (`build-oled/deluge-ddd-oled.bin`, `439.8 KiB`)** — **physical Deluge hardware execution remains `hardware-unverified`** (Layer 5 `T048`–`T050` is pending for on-Deluge Shift-boot QA and legacy deletion). Always run `sd_backup.py backup` + `verify` before staging onto a physical Deluge SD card. For daily-driver firmware today, use [Deluge Community Firmware](https://delugecommunity.com/) or official Synthstrom Audible releases.
 
 ## Goals of This Fork
 
@@ -28,16 +28,19 @@ src/adapters/
   persistence/            Anti-corruption official 4.x XML importer/exporter
   dsp/                    Q31 fixed-point DSP adapter boundary
   io/                     MIDI / MPE / CV / Gate / Clock adapters
-  ui/                     Semantic gesture interpreter & OLED / 7-segment numeric view models
+  ui/                     Semantic gesture interpreter, OLED/7-segment view models & zero-alloc 128x48 SSD1309 framebuffer
   media/                  LRU cluster sample cache, RIFF WAV codec (16/24-bit PCM & 32-bit float) & audio regions
   platform/               Bare-metal multi-track DelugeApplicationShell (up to 16 hydrated engines),
                           zero-alloc SPSC ISR queue, /DELUGE_DDD/ SD sandbox & bare-metal Cortex-A9 QEMU harness
+src/firmware/rza1_oled/   Standalone Shift-bootable RZ/A1L OLED firmware target linking Layers 1-4 + minimal BSP/FatFs
+                          (0 legacy ModelStack/Song/Sound symbols; emits build-oled/deluge-ddd-oled.bin)
 tests/core/               Deterministic host, allocation-failure, zero-alloc RT, 10,000-block soak battery
                           (`CoreLayer4Battery`), real-SD song audition CLI (`CoreSongAudition`) & ARMv7-A/QEMU tests
 docs/rethink/             Scope, ADRs, behavioral contracts, roadmaps, ledgers, legacy deletion
                           map, manual on-Deluge QA scripts (`qa/00`..`04`), and task queue
-scripts/rethink/          Plan checker, code hygiene guard (`check_code_hygiene.py`), SHA-256 SD backup/stage/restore
-                          CLI (`sd_backup.py`), interactive PC OLED/pad simulator (`deluge_sim.py`), Docker scripts
+scripts/rethink/          Plan checker, code hygiene guard (`check_code_hygiene.py`, <=90 lines/fn), SHA-256 SD
+                          backup/stage/restore CLI (`sd_backup.py`), interactive PC OLED/pad simulator (`deluge_sim.py`),
+                          one-command verifier (`verify_all.ps1`), and RZ/A1L OLED .bin builder (`build_deluge_oled_bin.sh`)
 src/deluge/               Untouched legacy firmware tree (reference until Layer 5 deletion)
 ```
 
@@ -56,7 +59,11 @@ src/deluge/               Untouched legacy firmware tree (reference until Layer 
 ## Verification
 
 ```sh
-# Plan consistency, code-hygiene modularity guard & Python tests (113 tests)
+# One-command full PC verification suite (Windows PowerShell — runs all 8 gates + builds OLED .bin)
+powershell -ExecutionPolicy Bypass -File scripts/rethink/verify_all.ps1
+
+# Or run individual gates:
+# Plan consistency, code-hygiene modularity guard (<=90 lines/fn) & Python tests (113 tests)
 python scripts/rethink/check_plan.py
 python scripts/rethink/check_code_hygiene.py
 python -m unittest discover -s scripts/rethink -p "test_*.py"
@@ -74,10 +81,11 @@ docker run --rm -v "$PWD:/workspace:ro" deluge-rethink:local bash /workspace/scr
 docker build -t deluge-rethink-arm:local -f scripts/rethink/Dockerfile.arm scripts/rethink
 docker run --rm -v "$PWD:/workspace:ro" deluge-rethink-arm:local bash /workspace/scripts/rethink/check_arm.sh /workspace
 
-# Bare-metal arm-none-eabi 14.2.rel1 RZ/A1L ELF link + zero-OS Cortex-A9 qemu-system-arm execution
+# Bare-metal arm-none-eabi 14.2.rel1 RZ/A1L ELF + zero-OS Cortex-A9 QEMU + Shift-bootable OLED .bin
 docker build -t deluge-rethink-baremetal:local -f scripts/rethink/Dockerfile.baremetal scripts/rethink
 docker run --rm -v "$PWD:/workspace:ro" deluge-rethink-baremetal:local bash /workspace/scripts/rethink/check_baremetal.sh /workspace
 docker run --rm -v "$PWD:/workspace:ro" deluge-rethink-baremetal:local bash /workspace/scripts/rethink/check_qemu_baremetal.sh /workspace
+docker run --rm -v "$PWD:/workspace:rw" deluge-rethink-baremetal:local bash /workspace/scripts/rethink/build_deluge_oled_bin.sh /workspace /workspace/build-oled
 ```
 
 ## Key Documents

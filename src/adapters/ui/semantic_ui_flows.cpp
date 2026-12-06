@@ -75,14 +75,60 @@ void markHeldNoteModified(TimedClipViewState& view) noexcept {
     }
 }
 
+namespace {
+
+bool tryExtendTimedHeldNote(
+    const core::Clip& clip, TimedClipViewState& view,
+    TimedPadEvent ev, std::int32_t targetPitch, std::uint32_t targetTick,
+    std::vector<ExtendedUiAction>& actions) {
+    if (!view.grid.heldHeadPad.has_value() || !view.grid.selectedNote.has_value() ||
+        view.grid.heldHeadPad->row != ev.pad.row || ev.pad.col <= view.grid.heldHeadPad->col) {
+        return false;
+    }
+    for (const auto& note : clip.notes()) {
+        if (note.id() == *view.grid.selectedNote && note.pitch().value() == targetPitch &&
+            targetTick > note.onset().value()) {
+            const std::uint64_t newDur64 =
+                static_cast<std::uint64_t>(targetTick - note.onset().value()) +
+                static_cast<std::uint64_t>(view.grid.ticksPerCol);
+            const std::uint64_t clamped = std::min<std::uint64_t>(newDur64, clip.loopLength().value());
+            if (auto dur = core::TickDuration::create(clamped)) {
+                actions.push_back(ExtendHeldNoteAction{note.id(), *dur});
+                view.modifiedWhileHeld = true;
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+void handleTimedPadRelease(
+    TimedClipViewState& view, TimedPadEvent ev, std::vector<ExtendedUiAction>& actions) {
+    if (view.grid.activeStepAudition.has_value()) {
+        actions.push_back(AuditionPitchAction{*view.grid.activeStepAudition, *core::Velocity::create(100), false});
+        view.grid.activeStepAudition.reset();
+    }
+    if (view.grid.heldHeadPad != ev.pad) return;
+    if (view.grid.selectedNote.has_value() && view.headPressMs.has_value() && !view.modifiedWhileHeld) {
+        if (ev.timestampMs >= *view.headPressMs &&
+            (ev.timestampMs - *view.headPressMs) <= view.quickTapThresholdMs) {
+            actions.push_back(DeleteHeadTapAction{*view.grid.selectedNote});
+        }
+    }
+    view.grid.heldHeadPad.reset();
+    view.grid.selectedNote.reset();
+    view.headPressMs.reset();
+    view.modifiedWhileHeld = false;
+}
+
+} // namespace
+
 std::vector<ExtendedUiAction> handleTimedClipPad(
     const core::Clip& clip,
     TimedClipViewState& view,
     TimedPadEvent ev) {
     std::vector<ExtendedUiAction> actions;
-    if (ev.pad.col >= kGridCols || ev.pad.row >= kGridRows || view.grid.ticksPerCol == 0) {
-        return actions;
-    }
+    if (ev.pad.col >= kGridCols || ev.pad.row >= kGridRows || view.grid.ticksPerCol == 0) return actions;
 
     const auto tickOpt = colToTickSafe(view.grid, ev.pad.col);
     const auto pitchOpt = rowToPitchSafe(view.grid, ev.pad.row);
@@ -91,52 +137,14 @@ std::vector<ExtendedUiAction> handleTimedClipPad(
     const std::int32_t targetPitch = *pitchOpt;
 
     if (!ev.pressed) {
-        // Release: always stop any active step audition (even if transport started while held).
-        if (view.grid.activeStepAudition.has_value()) {
-            actions.push_back(AuditionPitchAction{*view.grid.activeStepAudition, *core::Velocity::create(100), false});
-            view.grid.activeStepAudition.reset();
-        }
-        if (view.grid.heldHeadPad == ev.pad) {
-            if (view.grid.selectedNote.has_value() && view.headPressMs.has_value() && !view.modifiedWhileHeld) {
-                if (ev.timestampMs >= *view.headPressMs &&
-                    (ev.timestampMs - *view.headPressMs) <= view.quickTapThresholdMs) {
-                    actions.push_back(DeleteHeadTapAction{*view.grid.selectedNote});
-                }
-            }
-            view.grid.heldHeadPad.reset();
-            view.grid.selectedNote.reset();
-            view.headPressMs.reset();
-            view.modifiedWhileHeld = false;
-        }
+        handleTimedPadRelease(view, ev, actions);
         return actions;
     }
-
-    if (targetTick >= clip.loopLength().value()) {
-        return actions;
-    }
-
-    // Check held-head extension gesture (same row, pad strictly to the right of held head).
-    if (view.grid.heldHeadPad.has_value() && view.grid.selectedNote.has_value() &&
-        view.grid.heldHeadPad->row == ev.pad.row && ev.pad.col > view.grid.heldHeadPad->col) {
-        for (const auto& note : clip.notes()) {
-            if (note.id() == *view.grid.selectedNote && note.pitch().value() == targetPitch &&
-                targetTick > note.onset().value()) {
-                const std::uint64_t newDur64 =
-                    static_cast<std::uint64_t>(targetTick - note.onset().value()) +
-                    static_cast<std::uint64_t>(view.grid.ticksPerCol);
-                const std::uint64_t clamped = std::min<std::uint64_t>(newDur64, clip.loopLength().value());
-                if (auto dur = core::TickDuration::create(clamped)) {
-                    actions.push_back(ExtendHeldNoteAction{note.id(), *dur});
-                    view.modifiedWhileHeld = true; // Cancels quick-tap delete on release (P012).
-                    return actions;
-                }
-            }
-        }
-    }
+    if (targetTick >= clip.loopLength().value()) return actions;
+    if (tryExtendTimedHeldNote(clip, view, ev, targetPitch, targetTick, actions)) return actions;
 
     const auto hit = findNoteAtTick(clip, targetPitch, targetTick);
     if (!hit) {
-        // Empty pad -> enter note immediately and audition only while stopped.
         auto pos = core::TickPosition::create(targetTick);
         auto p = core::Pitch::create(targetPitch);
         auto d = core::TickDuration::create(std::min<std::uint32_t>(view.grid.ticksPerCol, clip.loopLength().value()));
@@ -151,9 +159,7 @@ std::vector<ExtendedUiAction> handleTimedClipPad(
     }
 
     const core::Note* note = hit->first;
-    const bool isHead = hit->second;
-    if (isHead) {
-        // Select head on press; quick release deletes unless held > threshold or modified (P012).
+    if (hit->second) {
         view.grid.heldHeadPad = ev.pad;
         view.grid.selectedNote = note->id();
         view.headPressMs = ev.timestampMs;
@@ -163,16 +169,11 @@ std::vector<ExtendedUiAction> handleTimedClipPad(
             view.grid.activeStepAudition = note->pitch();
         }
     } else {
-        // Tail tap shortens note to tail start (never creates a new onset, CORE-003/P012).
         const std::uint64_t loopLen = clip.loopLength().value();
         const std::uint64_t onset = note->onset().value();
-        const std::uint64_t dist = (targetTick >= onset)
-                                       ? (targetTick - onset)
-                                       : ((loopLen - onset) + targetTick);
+        const std::uint64_t dist = (targetTick >= onset) ? (targetTick - onset) : ((loopLen - onset) + targetTick);
         if (dist >= 1) {
-            if (auto newDur = core::TickDuration::create(dist)) {
-                actions.push_back(ShortenNoteTailAction{note->id(), *newDur});
-            }
+            if (auto newDur = core::TickDuration::create(dist)) actions.push_back(ShortenNoteTailAction{note->id(), *newDur});
         }
     }
     return actions;

@@ -82,109 +82,101 @@ bool MidiMpeInputAdapter::isMemberChannel(std::uint8_t ch) const noexcept {
     return ch >= mpeZone_->firstMemberChannel.value() && ch <= mpeZone_->lastMemberChannel.value();
 }
 
+namespace {
+
+std::expected<void, MidiInputError> decodeStandardMidiMessage(
+    const TimedMidiMessage& msg,
+    std::optional<MidiChannel> listenChannel,
+    std::vector<MidiInputEvent>& staged) {
+    if (listenChannel.has_value() && msg.channel != listenChannel->value()) return {};
+    if (msg.kind == MidiMessageKind::NoteOn) {
+        auto p = core::Pitch::create(static_cast<std::int32_t>(msg.data1));
+        if (!p) return std::unexpected(MidiInputError::InvalidMidiDataByte);
+        if (msg.data2 == 0) {
+            staged.push_back(MidiInputNoteOff{msg.tick, *p, msg.channel});
+            return {};
+        }
+        auto v = core::Velocity::create(msg.data2);
+        if (!v) return std::unexpected(MidiInputError::InvalidMidiDataByte);
+        staged.push_back(MidiInputNoteOn{msg.tick, *p, *v, msg.channel});
+    } else if (msg.kind == MidiMessageKind::NoteOff) {
+        auto p = core::Pitch::create(static_cast<std::int32_t>(msg.data1));
+        if (!p) return std::unexpected(MidiInputError::InvalidMidiDataByte);
+        staged.push_back(MidiInputNoteOff{msg.tick, *p, msg.channel});
+    }
+    return {};
+}
+
+template <typename MemberState>
+std::expected<void, MidiInputError> decodeMpeMemberMessage(
+    const TimedMidiMessage& msg, MemberState& st, std::vector<MidiInputEvent>& staged) {
+    if (msg.kind == MidiMessageKind::NoteOn) {
+        auto p = core::Pitch::create(static_cast<std::int32_t>(msg.data1));
+        if (!p) return std::unexpected(MidiInputError::InvalidMidiDataByte);
+        if (msg.data2 == 0) {
+            staged.push_back(MidiInputNoteOff{msg.tick, *p, msg.channel});
+            if (st.activePitch == *p) st.activePitch.reset();
+            return {};
+        }
+        auto v = core::Velocity::create(msg.data2);
+        if (!v) return std::unexpected(MidiInputError::InvalidMidiDataByte);
+        if (st.activePitch.has_value()) staged.push_back(MidiInputNoteOff{msg.tick, *st.activePitch, msg.channel});
+        st.activePitch = *p;
+        st.pitchBend = 0;
+        st.pressure = 0;
+        st.slideCc74 = 64;
+        staged.push_back(MidiInputNoteOn{msg.tick, *p, *v, msg.channel});
+        return {};
+    }
+    if (msg.kind == MidiMessageKind::NoteOff) {
+        auto p = core::Pitch::create(static_cast<std::int32_t>(msg.data1));
+        if (!p) return std::unexpected(MidiInputError::InvalidMidiDataByte);
+        staged.push_back(MidiInputNoteOff{msg.tick, *p, msg.channel});
+        if (st.activePitch == *p) st.activePitch.reset();
+        return {};
+    }
+    if (msg.kind == MidiMessageKind::PitchBend) {
+        const std::uint16_t raw14 =
+            static_cast<std::uint16_t>(msg.data1) |
+            static_cast<std::uint16_t>(static_cast<std::uint16_t>(msg.data2) << 7u);
+        st.pitchBend = static_cast<std::int16_t>(static_cast<int>(raw14) - 8192);
+    } else if (msg.kind == MidiMessageKind::ChannelPressure) {
+        st.pressure = msg.data1;
+    } else if (msg.kind == MidiMessageKind::ControlChange && msg.data1 == 74) {
+        st.slideCc74 = msg.data2;
+    } else {
+        return {};
+    }
+    if (st.activePitch.has_value()) {
+        staged.push_back(MidiInputMpeExpression{
+            msg.tick, *st.activePitch, msg.channel, st.pitchBend, st.pressure, st.slideCc74});
+    }
+    return {};
+}
+
+} // namespace
+
 std::expected<void, MidiInputError> MidiMpeInputAdapter::consumeMessages(
     std::span<const TimedMidiMessage> messages,
     std::vector<MidiInputEvent>& out) {
-    // Stage into temporary vector for atomicity on error.
     std::vector<MidiInputEvent> staged;
     staged.reserve(messages.size());
     auto nextStates = memberStates_;
     std::uint64_t nextPulses = clockPulses_;
 
     for (const auto& msg : messages) {
-        if (msg.kind == MidiMessageKind::ClockPulse) {
-            staged.push_back(MidiInputClockPulse{msg.tick, nextPulses++});
-            continue;
-        }
-        if (msg.kind == MidiMessageKind::Start) {
-            staged.push_back(MidiInputTransport{msg.tick, MidiTransportCommandKind::Start});
-            continue;
-        }
-        if (msg.kind == MidiMessageKind::Continue) {
-            staged.push_back(MidiInputTransport{msg.tick, MidiTransportCommandKind::Continue});
-            continue;
-        }
-        if (msg.kind == MidiMessageKind::Stop) {
-            staged.push_back(MidiInputTransport{msg.tick, MidiTransportCommandKind::Stop});
-            continue;
-        }
+        if (msg.kind == MidiMessageKind::ClockPulse) { staged.push_back(MidiInputClockPulse{msg.tick, nextPulses++}); continue; }
+        if (msg.kind == MidiMessageKind::Start) { staged.push_back(MidiInputTransport{msg.tick, MidiTransportCommandKind::Start}); continue; }
+        if (msg.kind == MidiMessageKind::Continue) { staged.push_back(MidiInputTransport{msg.tick, MidiTransportCommandKind::Continue}); continue; }
+        if (msg.kind == MidiMessageKind::Stop) { staged.push_back(MidiInputTransport{msg.tick, MidiTransportCommandKind::Stop}); continue; }
 
         if (msg.channel < 1 || msg.channel > 16 || msg.data1 > 127 || msg.data2 > 127) {
             return std::unexpected(MidiInputError::InvalidMidiDataByte);
         }
-
         if (!mpeEnabled_) {
-            if (listenChannel_.has_value() && msg.channel != listenChannel_->value()) {
-                continue;
-            }
-            if (msg.kind == MidiMessageKind::NoteOn) {
-                auto p = core::Pitch::create(static_cast<std::int32_t>(msg.data1));
-                if (!p) return std::unexpected(MidiInputError::InvalidMidiDataByte);
-                if (msg.data2 == 0) {
-                    staged.push_back(MidiInputNoteOff{msg.tick, *p, msg.channel});
-                } else {
-                    auto v = core::Velocity::create(msg.data2);
-                    if (!v) return std::unexpected(MidiInputError::InvalidMidiDataByte);
-                    staged.push_back(MidiInputNoteOn{msg.tick, *p, *v, msg.channel});
-                }
-            } else if (msg.kind == MidiMessageKind::NoteOff) {
-                auto p = core::Pitch::create(static_cast<std::int32_t>(msg.data1));
-                if (!p) return std::unexpected(MidiInputError::InvalidMidiDataByte);
-                staged.push_back(MidiInputNoteOff{msg.tick, *p, msg.channel});
-            }
-            continue;
-        }
-
-        // MPE mode: process member channels.
-        if (!isMemberChannel(msg.channel)) {
-            continue;
-        }
-        auto& st = nextStates[msg.channel];
-
-        if (msg.kind == MidiMessageKind::NoteOn) {
-            auto p = core::Pitch::create(static_cast<std::int32_t>(msg.data1));
-            if (!p) return std::unexpected(MidiInputError::InvalidMidiDataByte);
-            if (msg.data2 == 0) {
-                staged.push_back(MidiInputNoteOff{msg.tick, *p, msg.channel});
-                if (st.activePitch == *p) st.activePitch.reset();
-            } else {
-                auto v = core::Velocity::create(msg.data2);
-                if (!v) return std::unexpected(MidiInputError::InvalidMidiDataByte);
-                if (st.activePitch.has_value()) {
-                    staged.push_back(MidiInputNoteOff{msg.tick, *st.activePitch, msg.channel});
-                }
-                st.activePitch = *p;
-                st.pitchBend = 0;
-                st.pressure = 0;
-                st.slideCc74 = 64;
-                staged.push_back(MidiInputNoteOn{msg.tick, *p, *v, msg.channel});
-            }
-        } else if (msg.kind == MidiMessageKind::NoteOff) {
-            auto p = core::Pitch::create(static_cast<std::int32_t>(msg.data1));
-            if (!p) return std::unexpected(MidiInputError::InvalidMidiDataByte);
-            staged.push_back(MidiInputNoteOff{msg.tick, *p, msg.channel});
-            if (st.activePitch == *p) st.activePitch.reset();
-        } else if (msg.kind == MidiMessageKind::PitchBend) {
-            const std::uint16_t raw14 =
-                static_cast<std::uint16_t>(msg.data1) |
-                static_cast<std::uint16_t>(static_cast<std::uint16_t>(msg.data2) << 7u);
-            st.pitchBend = static_cast<std::int16_t>(static_cast<int>(raw14) - 8192);
-            if (st.activePitch.has_value()) {
-                staged.push_back(MidiInputMpeExpression{
-                    msg.tick, *st.activePitch, msg.channel, st.pitchBend, st.pressure, st.slideCc74});
-            }
-        } else if (msg.kind == MidiMessageKind::ChannelPressure) {
-            st.pressure = msg.data1;
-            if (st.activePitch.has_value()) {
-                staged.push_back(MidiInputMpeExpression{
-                    msg.tick, *st.activePitch, msg.channel, st.pitchBend, st.pressure, st.slideCc74});
-            }
-        } else if (msg.kind == MidiMessageKind::ControlChange && msg.data1 == 74) {
-            st.slideCc74 = msg.data2;
-            if (st.activePitch.has_value()) {
-                staged.push_back(MidiInputMpeExpression{
-                    msg.tick, *st.activePitch, msg.channel, st.pitchBend, st.pressure, st.slideCc74});
-            }
+            if (auto ok = decodeStandardMidiMessage(msg, listenChannel_, staged); !ok) return std::unexpected(ok.error());
+        } else if (isMemberChannel(msg.channel)) {
+            if (auto ok = decodeMpeMemberMessage(msg, nextStates[msg.channel], staged); !ok) return std::unexpected(ok.error());
         }
     }
 

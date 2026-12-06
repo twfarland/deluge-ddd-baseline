@@ -58,32 +58,14 @@ struct ActiveVoice {
     Voice voice;
     std::size_t group, previous, next;
 };
-} // namespace
-std::expected<RenderedBlock, RenderError> renderBlock(
-    const Renderer& current, SampleFrame begin, SampleFrame end,
-    std::span<const SampleEvent> events, RenderLimits limits) {
-    if (begin != current.cursor_ || end.value() < begin.value())
-        return std::unexpected(RenderError::InvalidWindow);
-    const auto count = end.value() - begin.value();
-    if (!std::in_range<std::size_t>(count) || count > limits.frames)
-        return std::unexpected(RenderError::FrameLimit);
-    if (current.voices_.size() > limits.voices) return std::unexpected(RenderError::VoiceLimit);
-    if (events.size() > limits.events) return std::unexpected(RenderError::EventLimit);
-    auto previous = begin.value();
-    for (const auto& event : events) {
-        const auto t = event.frame.value();
-        if (t < previous || t < begin.value() || t >= end.value() ||
-            (event.kind != EventKind::On && event.kind != EventKind::Off))
-            return std::unexpected(RenderError::InvalidEvent);
-        previous = t;
-    }
-    RenderedBlock result{current, std::vector<float>(static_cast<std::size_t>(count), 0.0F)};
-    if (count == 0) return result;
-    const auto groups = identityGroups(current.voices_, events);
-    std::vector<std::size_t> slots(groups.size(), absent);
+struct ActivePool final {
+    std::vector<std::size_t> slots;
     std::vector<ActiveVoice> active;
-    std::size_t head = absent, tail = absent, free = absent, live = 0;
-    const auto add = [&](Voice voice, std::size_t group) {
+    std::size_t head{absent}, tail{absent}, free{absent}, live{0};
+
+    explicit ActivePool(std::size_t groupCount) : slots(groupCount, absent) {}
+
+    void add(Voice voice, std::size_t group) {
         std::size_t slot;
         if (free != absent) {
             slot = free;
@@ -98,8 +80,9 @@ std::expected<RenderedBlock, RenderError> renderBlock(
         tail = slot;
         slots[group] = slot;
         ++live;
-    };
-    const auto retire = [&](std::size_t slot) {
+    }
+
+    void retire(std::size_t slot) {
         auto& node = active[slot];
         if (node.previous == absent) head = node.next;
         else active[node.previous].next = node.next;
@@ -109,68 +92,106 @@ std::expected<RenderedBlock, RenderError> renderBlock(
         node.next = free;
         free = slot;
         --live;
-    };
-    for (std::size_t i = 0; i < current.voices_.size(); ++i) add(current.voices_[i], groups[i]);
+    }
+};
+
+std::expected<void, RenderError> applySynthesisEvent(
+    ActivePool& pool, const SampleEvent& event, std::size_t group,
+    std::uint32_t sampleRate, std::uint64_t release, std::size_t maxVoices) {
+    const auto slot = pool.slots[group];
+    if (event.kind == EventKind::On) {
+        if (slot != absent) return std::unexpected(RenderError::DuplicateVoice);
+        const auto pitch = event.pitch.value();
+        if (pitch < 0 || pitch > 127) return std::unexpected(RenderError::UnsupportedPitch);
+        const double hz = 440.0 * std::exp2((pitch - 69) / 12.0);
+        if (hz >= sampleRate / 2.0) return std::unexpected(RenderError::UnsupportedPitch);
+        if (pool.live >= maxVoices) return std::unexpected(RenderError::VoiceLimit);
+        pool.add({event.identity, event.pitch, event.velocity, 0.0, hz / sampleRate, 0, 0.0, false, 0, 0.0}, group);
+        return {};
+    }
+    if (slot == absent) return std::unexpected(RenderError::UnknownVoice);
+    auto& voice = pool.active[slot].voice;
+    if (voice.pitch != event.pitch || voice.velocity != event.velocity) {
+        return std::unexpected(RenderError::VoiceMismatch);
+    }
+    if (voice.releasing) return std::unexpected(RenderError::DuplicateOff);
+    if (release == 0 || voice.lastLevel == 0.0) pool.retire(slot);
+    else {
+        voice.releasing = true;
+        voice.releaseAge = 0;
+        voice.releaseLevel = voice.lastLevel;
+    }
+    return {};
+}
+
+double stepSynthesisVoices(
+    ActivePool& pool, std::uint64_t attack, std::uint64_t decay,
+    std::uint64_t release, double sustain) {
+    double mixed = 0.0;
+    for (auto slot = pool.head; slot != absent;) {
+        auto& node = pool.active[slot];
+        const auto following = node.next;
+        auto& v = node.voice;
+        double level;
+        if (v.releasing) level = v.releaseLevel * (1.0 - static_cast<double>(v.releaseAge + 1) / static_cast<double>(release));
+        else if (v.age < attack) level = static_cast<double>(v.age + 1) / static_cast<double>(attack);
+        else if (v.age < attack + decay) level = 1.0 - (1.0 - sustain) * static_cast<double>(v.age - attack + 1) / static_cast<double>(decay);
+        else level = sustain;
+        mixed += std::sin(6.283185307179586476925286766559 * v.phaseCycles) * level * (v.velocity.value() / 127.0);
+        v.lastLevel = level;
+        v.phaseCycles += v.phaseStep;
+        v.phaseCycles -= std::floor(v.phaseCycles);
+        ++v.age;
+        if (v.releasing && ++v.releaseAge == release) pool.retire(slot);
+        slot = following;
+    }
+    return mixed;
+}
+
+} // namespace
+std::expected<RenderedBlock, RenderError> renderBlock(
+    const Renderer& current, SampleFrame begin, SampleFrame end,
+    std::span<const SampleEvent> events, RenderLimits limits) {
+    if (begin != current.cursor_ || end.value() < begin.value()) return std::unexpected(RenderError::InvalidWindow);
+    const auto count = end.value() - begin.value();
+    if (!std::in_range<std::size_t>(count) || count > limits.frames) return std::unexpected(RenderError::FrameLimit);
+    if (current.voices_.size() > limits.voices) return std::unexpected(RenderError::VoiceLimit);
+    if (events.size() > limits.events) return std::unexpected(RenderError::EventLimit);
+    auto previous = begin.value();
+    for (const auto& event : events) {
+        const auto t = event.frame.value();
+        if (t < previous || t < begin.value() || t >= end.value() ||
+            (event.kind != EventKind::On && event.kind != EventKind::Off)) {
+            return std::unexpected(RenderError::InvalidEvent);
+        }
+        previous = t;
+    }
+    RenderedBlock result{current, std::vector<float>(static_cast<std::size_t>(count), 0.0F)};
+    if (count == 0) return result;
+
+    const auto groups = identityGroups(current.voices_, events);
+    ActivePool pool(groups.size());
+    for (std::size_t i = 0; i < current.voices_.size(); ++i) pool.add(current.voices_[i], groups[i]);
+
     const auto& patch = current.patch_;
-    const std::uint64_t attack = patch.attack().value(), decay = patch.decay().value();
-    const std::uint64_t release = patch.release().value();
+    const std::uint64_t attack = patch.attack().value(), decay = patch.decay().value(), release = patch.release().value();
     const double sustain = patch.sustain().value() / 1000.0;
     std::size_t next = 0;
     for (std::size_t sample = 0; sample < result.mono.size(); ++sample) {
         const auto frame = begin.value() + sample;
         while (next < events.size() && events[next].frame.value() == frame) {
             const auto group = groups[current.voices_.size() + next];
-            const auto& event = events[next++];
-            const auto slot = slots[group];
-            if (event.kind == EventKind::On) {
-                if (slot != absent) return std::unexpected(RenderError::DuplicateVoice);
-                const auto pitch = event.pitch.value();
-                if (pitch < 0 || pitch > 127) return std::unexpected(RenderError::UnsupportedPitch);
-                const double hz = 440.0 * std::exp2((pitch - 69) / 12.0);
-                if (hz >= current.rate_.value() / 2.0) return std::unexpected(RenderError::UnsupportedPitch);
-                if (live >= limits.voices) return std::unexpected(RenderError::VoiceLimit);
-                add({event.identity, event.pitch, event.velocity, 0.0, hz / current.rate_.value(), 0, 0.0, false, 0, 0.0}, group);
-            } else {
-                if (slot == absent) return std::unexpected(RenderError::UnknownVoice);
-                auto& voice = active[slot].voice;
-                if (voice.pitch != event.pitch || voice.velocity != event.velocity)
-                    return std::unexpected(RenderError::VoiceMismatch);
-                if (voice.releasing) return std::unexpected(RenderError::DuplicateOff);
-                if (release == 0 || voice.lastLevel == 0.0) retire(slot);
-                else {
-                    voice.releasing = true;
-                    voice.releaseAge = 0;
-                    voice.releaseLevel = voice.lastLevel;
-                }
+            if (auto ok = applySynthesisEvent(pool, events[next++], group, current.rate_.value(), release, limits.voices); !ok) {
+                return std::unexpected(ok.error());
             }
         }
-        double mixed = 0.0;
-        for (auto slot = head; slot != absent;) {
-            auto& node = active[slot];
-            const auto following = node.next;
-            auto& v = node.voice;
-            double level;
-            if (v.releasing) level = v.releaseLevel * (1.0 - static_cast<double>(v.releaseAge + 1) / static_cast<double>(release));
-            else if (v.age < attack) level = static_cast<double>(v.age + 1) / static_cast<double>(attack);
-            else if (v.age < attack + decay) level = 1.0 - (1.0 - sustain) * static_cast<double>(v.age - attack + 1) / static_cast<double>(decay);
-            else level = sustain;
-            mixed += std::sin(6.283185307179586476925286766559 * v.phaseCycles) * level * (v.velocity.value() / 127.0);
-            v.lastLevel = level;
-            v.phaseCycles += v.phaseStep;
-            v.phaseCycles -= std::floor(v.phaseCycles);
-            // At most UINT64_MAX samples can be rendered from a uint64 origin to
-            // cursor MAX. These increments cannot overflow a reachable renderer.
-            ++v.age;
-            if (v.releasing && ++v.releaseAge == release) retire(slot);
-            slot = following;
-        }
+        const double mixed = stepSynthesisVoices(pool, attack, decay, release, sustain);
         result.mono[sample] = static_cast<float>(std::clamp(mixed * (patch.gain().value() / 1000.0), -1.0, 1.0));
     }
-    // One stable materialization, never repeated vector erasure. Reused slots
-    // append to the active order; summation and public inspection retain order.
+
     auto& voices = result.proposed.voices_;
     voices.clear();
-    for (auto slot = head; slot != absent; slot = active[slot].next) voices.push_back(active[slot].voice);
+    for (auto slot = pool.head; slot != absent; slot = pool.active[slot].next) voices.push_back(pool.active[slot].voice);
     result.proposed.cursor_ = end;
     return result;
 }
