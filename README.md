@@ -2,7 +2,7 @@
 
 An independent, core-first, Domain-Driven Design (DDD) redesign of the [Synthstrom Audible Deluge](https://synthstrom.com/product/deluge/) firmware.
 
-> **Status:** **Layers 1–4 complete (`47/50` tasks integrated) + Shift-bootable RZ/A1L OLED `.bin` built & audited on PC (`build-oled/deluge-ddd-oled.bin`, `439.8 KiB`)** — **physical Deluge hardware execution remains `hardware-unverified`** (Layer 5 `T048`–`T050` is pending for on-Deluge Shift-boot QA and legacy deletion). Always run `sd_backup.py backup` + `verify` before staging onto a physical Deluge SD card. For daily-driver firmware today, use [Deluge Community Firmware](https://delugecommunity.com/) or official Synthstrom Audible releases.
+> **Status:** **Layers 1–4 complete (`47/50` tasks integrated) + Shift-bootable RZ/A1L OLED `.bin` built & audited on PC (`build-oled/deluge-ddd-oled.bin`, `463.6 KiB`, 18×8 RGB pad grid, 6 hardware encoders, 5-pin DIN MIDI, live zero-alloc SPSC controls & Official 4.x hex/fractional-BPM XML fidelity)** — **physical Deluge hardware execution remains `hardware-unverified`** (Layer 5 `T048`–`T050` is pending for on-Deluge Shift-boot QA and legacy deletion). Always run `sd_backup.py backup` + `verify` before staging onto a physical Deluge SD card. For daily-driver firmware today, use [Deluge Community Firmware](https://delugecommunity.com/) or official Synthstrom Audible releases.
 
 ## Goals of This Fork
 

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "official_xml_importer.hpp"
+#include "mini_xml_parser.hpp"
 #include <algorithm>
 #include <cctype>
 #include <charconv>
@@ -10,210 +11,8 @@
 namespace deluge::adapters::persistence {
 namespace {
 
+using detail::XmlNode;
 constexpr std::size_t kMaxInputBytes = 1024u * 1024u;
-constexpr std::size_t kMaxXmlDepth = 32u;
-
-struct XmlNode final {
-    std::string name;
-    std::vector<std::pair<std::string, std::string>> attributes;
-    std::vector<XmlNode> children;
-
-    std::optional<std::string_view> attr(std::string_view key) const noexcept {
-        for (const auto& kv : attributes) {
-            if (kv.first == key) return kv.second;
-        }
-        return std::nullopt;
-    }
-
-    const XmlNode* firstChild(std::string_view tag) const noexcept {
-        for (const auto& c : children) {
-            if (c.name == tag) return &c;
-        }
-        return nullptr;
-    }
-};
-
-class XmlParser final {
-public:
-    explicit XmlParser(std::string_view input) : in_(input) {}
-
-    std::expected<XmlNode, ImportError> parseRoot() {
-        if (auto ok = skipMisc(); !ok) return std::unexpected(ok.error());
-        if (pos_ >= in_.size() || in_[pos_] != '<') {
-            return std::unexpected(ImportError::MalformedXml);
-        }
-        auto root = parseElement(0);
-        if (!root) return std::unexpected(root.error());
-        if (auto ok = skipMisc(); !ok) return std::unexpected(ok.error());
-        if (pos_ != in_.size()) return std::unexpected(ImportError::MalformedXml);
-        return root;
-    }
-
-private:
-    void skipWs() noexcept {
-        while (pos_ < in_.size() && std::isspace(static_cast<unsigned char>(in_[pos_]))) ++pos_;
-    }
-
-    std::expected<void, ImportError> skipMisc() {
-        for (;;) {
-            skipWs();
-            if (startsWith("<?")) {
-                const auto end = in_.find("?>", pos_ + 2);
-                if (end == std::string_view::npos) {
-                    return std::unexpected(ImportError::MalformedXml);
-                }
-                pos_ = end + 2;
-            } else if (startsWith("<!--")) {
-                const auto end = in_.find("-->", pos_ + 4);
-                if (end == std::string_view::npos) {
-                    return std::unexpected(ImportError::MalformedXml);
-                }
-                pos_ = end + 3;
-            } else {
-                return {};
-            }
-        }
-    }
-
-    static bool appendUtf8(std::string& out, std::uint32_t cp) {
-        if (cp == 0 || cp > 0x10FFFFu || (cp >= 0xD800u && cp <= 0xDFFFu)) {
-            return false;
-        }
-        if (cp <= 0x7Fu) {
-            out.push_back(static_cast<char>(cp));
-        } else if (cp <= 0x7FFu) {
-            out.push_back(static_cast<char>(0xC0u | (cp >> 6)));
-            out.push_back(static_cast<char>(0x80u | (cp & 0x3Fu)));
-        } else if (cp <= 0xFFFFu) {
-            out.push_back(static_cast<char>(0xE0u | (cp >> 12)));
-            out.push_back(static_cast<char>(0x80u | ((cp >> 6) & 0x3Fu)));
-            out.push_back(static_cast<char>(0x80u | (cp & 0x3Fu)));
-        } else {
-            out.push_back(static_cast<char>(0xF0u | (cp >> 18)));
-            out.push_back(static_cast<char>(0x80u | ((cp >> 12) & 0x3Fu)));
-            out.push_back(static_cast<char>(0x80u | ((cp >> 6) & 0x3Fu)));
-            out.push_back(static_cast<char>(0x80u | (cp & 0x3Fu)));
-        }
-        return true;
-    }
-
-    static std::expected<std::string, ImportError> decodeAttrEntities(std::string_view raw) {
-        std::string out;
-        out.reserve(raw.size());
-        for (std::size_t i = 0; i < raw.size(); ++i) {
-            if (raw[i] != '&') {
-                out.push_back(raw[i]);
-                continue;
-            }
-            const auto semi = raw.find(';', i + 1);
-            if (semi == std::string_view::npos) return std::unexpected(ImportError::MalformedXml);
-            const auto ent = raw.substr(i + 1, semi - (i + 1));
-            if (ent == "amp") out.push_back('&');
-            else if (ent == "lt") out.push_back('<');
-            else if (ent == "gt") out.push_back('>');
-            else if (ent == "quot") out.push_back('"');
-            else if (ent == "apos") out.push_back('\'');
-            else if (ent.size() >= 2 && ent[0] == '#') {
-                std::uint32_t cp = 0;
-                const bool isHex = (ent[1] == 'x' || ent[1] == 'X');
-                const auto digits = isHex ? ent.substr(2) : ent.substr(1);
-                if (digits.empty()) return std::unexpected(ImportError::MalformedXml);
-                const int base = isHex ? 16 : 10;
-                const auto* first = digits.data();
-                const auto* last = digits.data() + digits.size();
-                auto [ptr, ec] = std::from_chars(first, last, cp, base);
-                if (ec != std::errc{} || ptr != last || !appendUtf8(out, cp)) {
-                    return std::unexpected(ImportError::MalformedXml);
-                }
-            } else {
-                return std::unexpected(ImportError::MalformedXml);
-            }
-            i = semi;
-        }
-        return out;
-    }
-
-    bool startsWith(std::string_view prefix) const noexcept {
-        return in_.substr(pos_).starts_with(prefix);
-    }
-
-    std::string_view readName() noexcept {
-        const std::size_t start = pos_;
-        while (pos_ < in_.size()) {
-            const unsigned char c = static_cast<unsigned char>(in_[pos_]);
-            if (std::isalnum(c) || c == '_' || c == '-' || c == ':' || c == '.') ++pos_;
-            else break;
-        }
-        return in_.substr(start, pos_ - start);
-    }
-
-    std::expected<XmlNode, ImportError> parseElement(std::size_t depth) {
-        if (depth >= kMaxXmlDepth) return std::unexpected(ImportError::MalformedXml);
-        if (pos_ >= in_.size() || in_[pos_] != '<') return std::unexpected(ImportError::MalformedXml);
-        ++pos_;
-        const auto name = readName();
-        if (name.empty()) return std::unexpected(ImportError::MalformedXml);
-
-        XmlNode node{std::string(name), {}, {}};
-
-        for (;;) {
-            skipWs();
-            if (pos_ >= in_.size()) return std::unexpected(ImportError::MalformedXml);
-            if (startsWith("/>")) {
-                pos_ += 2;
-                return node;
-            }
-            if (in_[pos_] == '>') {
-                ++pos_;
-                break;
-            }
-            const auto attrName = readName();
-            if (attrName.empty()) return std::unexpected(ImportError::MalformedXml);
-            skipWs();
-            if (pos_ >= in_.size() || in_[pos_] != '=') return std::unexpected(ImportError::MalformedXml);
-            ++pos_;
-            skipWs();
-            if (pos_ >= in_.size() || (in_[pos_] != '"' && in_[pos_] != '\'')) {
-                return std::unexpected(ImportError::MalformedXml);
-            }
-            const char quote = in_[pos_++];
-            const std::size_t valStart = pos_;
-            while (pos_ < in_.size() && in_[pos_] != quote) ++pos_;
-            if (pos_ >= in_.size()) return std::unexpected(ImportError::MalformedXml);
-            const auto val = in_.substr(valStart, pos_ - valStart);
-            ++pos_;
-            auto decoded = decodeAttrEntities(val);
-            if (!decoded) return std::unexpected(decoded.error());
-            node.attributes.emplace_back(std::string(attrName), std::move(*decoded));
-        }
-
-        for (;;) {
-            if (auto ok = skipMisc(); !ok) return std::unexpected(ok.error());
-            if (pos_ >= in_.size()) return std::unexpected(ImportError::MalformedXml);
-            if (startsWith("</")) {
-                pos_ += 2;
-                const auto closeName = readName();
-                skipWs();
-                if (closeName != node.name || pos_ >= in_.size() || in_[pos_] != '>') {
-                    return std::unexpected(ImportError::MalformedXml);
-                }
-                ++pos_;
-                return node;
-            }
-            if (in_[pos_] == '<') {
-                auto child = parseElement(depth + 1);
-                if (!child) return std::unexpected(child.error());
-                node.children.push_back(std::move(*child));
-            } else {
-                // Skip text content until next tag.
-                while (pos_ < in_.size() && in_[pos_] != '<') ++pos_;
-            }
-        }
-    }
-
-    std::string_view in_;
-    std::size_t pos_{0};
-};
 
 template <typename Int>
 std::optional<Int> parseInt(std::string_view sv) noexcept {
@@ -237,6 +36,17 @@ std::optional<std::uint32_t> parseHexU32(std::string_view sv) noexcept {
         else return std::nullopt;
     }
     return value;
+}
+
+// Official 4.x XML encodes <defaultParams> values as signed 32-bit hex (e.g. "0x80000000")
+// or signed decimal integers.
+std::optional<std::int32_t> parseOfficialParamInt32(std::string_view sv) noexcept {
+    if (sv.starts_with("0x") || sv.starts_with("0X")) {
+        auto u = parseHexU32(sv.substr(2));
+        if (!u) return std::nullopt;
+        return static_cast<std::int32_t>(*u);
+    }
+    return parseInt<std::int32_t>(sv);
 }
 
 // Official 4.x single-byte probability/iteration table (bytes 21..55 = 35 N-of-M presets).
@@ -343,12 +153,28 @@ ImportedPatchSummary parseSoundPatchSummary(const XmlNode& soundNode) {
         if (auto type = osc2->attr("type")) patch.osc2Type = std::string(*type);
     }
     if (const auto* params = soundNode.firstChild("defaultParams")) {
-        if (auto a = params->attr("env1Attack")) patch.attack = parseInt<std::int32_t>(*a).value_or(0);
-        if (auto d = params->attr("env1Decay")) patch.decay = parseInt<std::int32_t>(*d).value_or(0);
-        if (auto s = params->attr("env1Sustain")) patch.sustain = parseInt<std::int32_t>(*s).value_or(0);
-        if (auto r = params->attr("env1Release")) patch.release = parseInt<std::int32_t>(*r).value_or(0);
-        if (auto f = params->attr("lpfFrequency")) patch.lpfFrequency = parseInt<std::int32_t>(*f).value_or(0);
-        if (auto q = params->attr("lpfResonance")) patch.lpfResonance = parseInt<std::int32_t>(*q).value_or(0);
+        if (auto a = params->attr("env1Attack")) patch.attack = parseOfficialParamInt32(*a).value_or(0);
+        if (auto d = params->attr("env1Decay")) patch.decay = parseOfficialParamInt32(*d).value_or(0);
+        if (auto s = params->attr("env1Sustain")) patch.sustain = parseOfficialParamInt32(*s).value_or(0);
+        if (auto r = params->attr("env1Release")) patch.release = parseOfficialParamInt32(*r).value_or(0);
+        if (auto f = params->attr("lpfFrequency")) {
+            if (auto v = parseOfficialParamInt32(*f)) { patch.lpfFrequency = *v; patch.hasLpfFrequency = true; }
+        }
+        if (auto q = params->attr("lpfResonance")) {
+            if (auto v = parseOfficialParamInt32(*q)) { patch.lpfResonance = *v; patch.hasLpfResonance = true; }
+        }
+        if (auto vAttr = params->attr("volume")) {
+            if (auto v = parseOfficialParamInt32(*vAttr)) { patch.volume = *v; patch.hasVolume = true; }
+        }
+        if (auto pAttr = params->attr("pan")) {
+            if (auto v = parseOfficialParamInt32(*pAttr)) { patch.pan = *v; patch.hasPan = true; }
+        }
+        if (auto rvAttr = params->attr("reverbAmount")) {
+            if (auto v = parseOfficialParamInt32(*rvAttr)) { patch.reverbAmount = *v; patch.hasReverbAmount = true; }
+        }
+        if (auto dlAttr = params->attr("delayFeedback")) {
+            if (auto v = parseOfficialParamInt32(*dlAttr)) { patch.delayFeedback = *v; patch.hasDelayFeedback = true; }
+        }
     }
     return patch;
 }
@@ -646,9 +472,24 @@ std::expected<std::optional<core::Arrangement>, ImportError> parseArrangementSec
 
 std::uint16_t parseSongBpm(const XmlNode& root) noexcept {
     if (auto tpttAttr = root.attr("timePerTimerTick")) {
-        if (auto tptt = parseInt<std::uint64_t>(*tpttAttr); tptt && *tptt > 0u) {
-            const std::uint64_t computed = (44100ULL * 60ULL + (*tptt * 12ULL)) / (*tptt * 24ULL);
-            return static_cast<std::uint16_t>(std::clamp<std::uint64_t>(computed, 20ULL, 300ULL));
+        if (auto tpttInt = parseInt<std::uint64_t>(*tpttAttr); tpttInt && *tpttInt > 0u) {
+            double tptt = static_cast<double>(*tpttInt);
+            if (auto fracAttr = root.attr("timerTickFraction")) {
+                if (auto frac = parseInt<std::uint64_t>(*fracAttr)) {
+                    tptt += static_cast<double>(*frac) / 4294967296.0;
+                }
+            }
+            // Official 4.x Song::setBPM: timePerTimerTick = 110250 / (bpm * 2^insideWorldTickMagnitude)
+            double bpm = 110250.0 / tptt;
+            if (auto magAttr = root.attr("insideWorldTickMagnitude")) {
+                if (auto mag = parseInt<int>(*magAttr)) {
+                    const int clampedMag = std::clamp(*mag, -4, 4);
+                    if (clampedMag > 0) bpm /= static_cast<double>(1u << clampedMag);
+                    else if (clampedMag < 0) bpm *= static_cast<double>(1u << (-clampedMag));
+                }
+            }
+            const auto rounded = static_cast<std::uint64_t>(bpm + 0.5);
+            return static_cast<std::uint16_t>(std::clamp<std::uint64_t>(rounded, 20ULL, 300ULL));
         }
     }
     return 120u;
@@ -658,8 +499,7 @@ std::uint16_t parseSongBpm(const XmlNode& root) noexcept {
 
 std::expected<ImportedSong, ImportError> importOfficialSongXml(std::string_view xmlBytes) {
     if (xmlBytes.size() > kMaxInputBytes) return std::unexpected(ImportError::InputTooLarge);
-    XmlParser parser(xmlBytes);
-    auto root = parser.parseRoot();
+    auto root = detail::parseXmlDocument(xmlBytes);
     if (!root) return std::unexpected(root.error());
     if (root->name != "song") return std::unexpected(ImportError::UnexpectedRootElement);
 
@@ -723,8 +563,7 @@ std::expected<ImportedSong, ImportError> importOfficialSongXml(std::string_view 
 
 std::expected<ImportedSynthPreset, ImportError> importOfficialSynthPresetXml(std::string_view xmlBytes) {
     if (xmlBytes.size() > kMaxInputBytes) return std::unexpected(ImportError::InputTooLarge);
-    XmlParser parser(xmlBytes);
-    auto root = parser.parseRoot();
+    auto root = detail::parseXmlDocument(xmlBytes);
     if (!root) return std::unexpected(root.error());
     if (root->name != "sound") return std::unexpected(ImportError::UnexpectedRootElement);
 
@@ -751,8 +590,7 @@ std::expected<ImportedSynthPreset, ImportError> importOfficialSynthPresetXml(std
 
 std::expected<ImportedKitPreset, ImportError> importOfficialKitPresetXml(std::string_view xmlBytes) {
     if (xmlBytes.size() > kMaxInputBytes) return std::unexpected(ImportError::InputTooLarge);
-    XmlParser parser(xmlBytes);
-    auto root = parser.parseRoot();
+    auto root = detail::parseXmlDocument(xmlBytes);
     if (!root) return std::unexpected(root.error());
     if (root->name != "kit") return std::unexpected(ImportError::UnexpectedRootElement);
 

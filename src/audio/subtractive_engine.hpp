@@ -125,6 +125,9 @@ public:
         float aftertouch01,
         float slide01) noexcept;
 
+    // Steady-state RT live filter cutoff/resonance update (0 allocations, clamped safely).
+    void setLiveFilter(float cutoffNormalized, float resonanceNormalized) noexcept;
+
     void reset(core::SampleFrame origin) noexcept;
     core::SampleRate sampleRate() const noexcept { return sampleRate_; }
     core::SampleFrame cursor() const noexcept { return cursor_; }

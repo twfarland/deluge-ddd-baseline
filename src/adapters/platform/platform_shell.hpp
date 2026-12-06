@@ -110,7 +110,12 @@ enum class IsrCommandKind : std::uint8_t {
     SetTrackMute = 1,
     SetStutter = 2,
     StopTransport = 3,
-    StartTransport = 4
+    StartTransport = 4,
+    SetTempoBpm = 5,     // targetId = bpm [20..300]
+    SetTrackFilter = 6,  // targetId = trackId, paramTick = (res0_1000 << 16) | cutoff0_1000
+    AuditionNoteOn = 7,  // targetId = trackId, paramTick = (vel << 8) | pitch
+    AuditionNoteOff = 8, // targetId = trackId, paramTick = pitch
+    AdjustTrackFx = 9    // targetId = trackId, paramTick = (reverb0_1000 << 16) | delay0_1000
 };
 
 struct IsrCommand final {
@@ -200,10 +205,15 @@ public:
     core::AbsoluteTick transportTick() const noexcept { return tickCursor_; }
     core::SampleFrame sampleCursor() const noexcept { return sampleCursor_; }
     bool transportPlaying() const noexcept { return scheduler_.playing(); }
+    std::uint16_t currentBpm() const noexcept { return clock_.bpm.value(); }
     std::optional<core::SectionId> activeSection() const noexcept { return scheduler_.activeSection(); }
     const core::Project& project() const noexcept { return project_; }
     std::size_t hydratedTrackCount() const noexcept { return tracks_.size(); }
     std::optional<HydratedEngineKind> hydratedEngineKind(std::size_t trackIndex) const noexcept;
+    std::optional<core::TrackId> trackIdAt(std::size_t trackIndex) const noexcept;
+    bool isTrackMuted(std::size_t trackIndex) const noexcept;
+    float trackCutoffNormalized(std::size_t trackIndex) const noexcept;
+    float trackResonanceNormalized(std::size_t trackIndex) const noexcept;
     std::size_t wavSamplesLoadedCount() const noexcept { return wavSamplesLoaded_; }
     std::size_t synthFallbackSamplesCount() const noexcept { return synthFallbackSamples_; }
 
@@ -222,6 +232,9 @@ private:
         float pan{0.0f};
         float delaySend{0.12f};
         float reverbSend{0.18f};
+        float liveCutoff{0.72f};
+        float liveResonance{0.18f};
+        bool muted{false};
         std::vector<core::TimedEvent> tickEvents;
         std::vector<core::SampleEvent> sampleEvents;
         std::size_t tickCount{0};
@@ -241,8 +254,28 @@ private:
         std::size_t wavSamplesLoaded,
         std::size_t synthFallbackSamples);
 
+    void recomputeClockRatio() noexcept;
     void routeEventToTrack(const core::TrackTimedEvent& tev) noexcept;
+    void applyAuditionCommand(const IsrCommand& cmd, bool isNoteOn) noexcept;
+    void applyTrackParamCommand(const IsrCommand& cmd) noexcept;
     void drainIsrCommands() noexcept;
+    static std::expected<HydratedTrackSlot, ShellError> hydrateTrackSlot(
+        const core::Track& tr,
+        const persistence::ImportedPatchSummary& patch,
+        std::size_t trackIndex,
+        std::size_t totalTracks,
+        float busGainScale,
+        std::span<const float> builtInWt,
+        core::SampleRate sampleRate,
+        core::SampleFrame originFrame,
+        const SdPathPolicy& sdPolicy,
+        const PlatformStorageBackend* sampleStorage,
+        media::ClusterSampleCache& cache,
+        std::uint32_t& nextAssetId,
+        std::size_t& wavLoaded,
+        std::size_t& fallbackLoaded,
+        const core::TimedEvent& dummyTick,
+        const core::SampleEvent& dummySample);
     bool renderTrackSlot(
         HydratedTrackSlot& slot,
         core::SampleFrame beginFrame,

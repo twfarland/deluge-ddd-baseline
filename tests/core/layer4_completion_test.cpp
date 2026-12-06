@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "host_storage.hpp"
 #include "oled_framebuffer.hpp"
+#include "pad_grid_renderer.hpp"
+#include "din_midi_stream.hpp"
 #include "platform_shell.hpp"
 #include "sd_safety.hpp"
 #include "wav_codec.hpp"
@@ -393,4 +395,125 @@ TEST(Layer4PlatformAndSafety, OledFramebufferRenders128x48StatusAndSongBrowserDe
     renderOledSongBrowser(fb, songs, 1u);
     // Selection row 1 spans y=[24..34); background pixels outside glyphs become lit via invertRowBand.
     CHECK(fb.getPixel(120, 25));
+}
+
+TEST(Layer4PlatformAndSafety, Official4xHexParamsFractionalBpmAndLiveSpscControls) {
+    // Official 4.x XML uses 0xXXXXXXXX signed hex for <defaultParams> and
+    // timePerTimerTick + timerTickFraction + insideWorldTickMagnitude for BPM.
+    // 140 BPM at magnitude 0 -> 110250 / 140 = 787.5 -> int=787, frac=0x80000000 (2147483648).
+    const std::string xml =
+        "<song firmwareVersion=\"4.1.4\" timePerTimerTick=\"787\" timerTickFraction=\"2147483648\" insideWorldTickMagnitude=\"0\">\n"
+        "  <instruments>\n"
+        "    <sound name=\"HexLead\">\n"
+        "      <osc1 type=\"saw\" />\n"
+        "      <defaultParams env1Attack=\"0x80000000\" lpfFrequency=\"0x00000000\" lpfResonance=\"0x20000000\" volume=\"0x40000000\" pan=\"0x00000000\" reverbAmount=\"0x20000000\" delayFeedback=\"0x00000000\" />\n"
+        "    </sound>\n"
+        "  </instruments>\n"
+        "  <sections><section id=\"0\" numRepeats=\"-1\" /></sections>\n"
+        "  <sessionClips>\n"
+        "    <instrumentClip instrumentPresetName=\"HexLead\" length=\"8\" section=\"0\"><noteRows><noteRow y=\"60\" noteDataWithLift=\"0x0000000000000004644014\" /></noteRows></instrumentClip>\n"
+        "  </sessionClips>\n"
+        "</song>\n";
+
+    auto imported = deluge::adapters::persistence::importOfficialSongXml(xml);
+    CHECK(imported.has_value());
+    CHECK_EQUAL(140u, imported->bpm);
+    CHECK_EQUAL(1u, imported->trackPatches.size());
+    CHECK(imported->trackPatches[0].hasLpfFrequency);
+    CHECK_EQUAL(0, imported->trackPatches[0].lpfFrequency);
+    CHECK(imported->trackPatches[0].hasVolume);
+    CHECK_EQUAL(0x40000000, imported->trackPatches[0].volume);
+
+    auto shellRes = DelugeApplicationShell::create(
+        imported->project, imported->trackPatches, *SampleRate::create(44100), *BPM::create(imported->bpm), *TicksPerQuarter::create(24));
+    CHECK(shellRes.has_value());
+    auto& shell = *shellRes;
+    CHECK_EQUAL(140u, shell.currentBpm());
+
+    // Live BPM, filter cutoff/resonance, FX send, and audition commands work cleanly.
+    CHECK(shell.enqueueIsrCommand({IsrCommandKind::SetTempoBpm, 160u, 0u, false}).has_value());
+    const std::uint64_t filtArg = (450ULL << 16u) | 300ULL; // cutoff=0.30, res=0.45
+    CHECK(shell.enqueueIsrCommand({IsrCommandKind::SetTrackFilter, 1u, filtArg, false}).has_value());
+    const std::uint64_t audArg = (110ULL << 8u) | 64ULL; // pitch 64, vel 110
+    CHECK(shell.enqueueIsrCommand({IsrCommandKind::AuditionNoteOn, 1u, audArg, false}).has_value());
+
+    std::array<float, 128> outL{}, outR{};
+    CHECK(shell.processAudioIsrBlock({outL, outR}).has_value());
+    CHECK_EQUAL(160u, shell.currentBpm());
+    DOUBLES_EQUAL(0.30, shell.trackCutoffNormalized(0), 0.01);
+    DOUBLES_EQUAL(0.45, shell.trackResonanceNormalized(0), 0.01);
+
+    // Audition release + more blocks produce finite non-silent audio without jumping backwards.
+    const auto prevTick = shell.transportTick().value();
+    CHECK(shell.enqueueIsrCommand({IsrCommandKind::AuditionNoteOff, 1u, 64u, false}).has_value());
+    double energy = 0.0;
+    for (int i = 0; i < 8; ++i) {
+        CHECK(shell.processAudioIsrBlock({outL, outR}).has_value());
+        for (float s : outL) energy += static_cast<double>(s) * s;
+    }
+    CHECK(shell.transportTick().value() >= prevTick);
+    CHECK(energy > 0.01);
+}
+
+TEST(Layer4PlatformAndSafety, PadGridRgbPicProtocolEncodersAndDinMidiParser) {
+    using namespace deluge::adapters::ui;
+    using namespace deluge::adapters::io;
+
+    // 1. Pad grid render + PIC 49-byte column pair packet + PIC pad byte decode.
+    PadGridRgbFrame grid;
+    PadGridSessionSnapshot snap{};
+    snap.trackCount = 2;
+    snap.selectedTrack = 0;
+    snap.activeSection = 1;
+    snap.playheadCol = 3;
+    snap.playing = true;
+    snap.trackMuted[1] = true;
+    snap.activeStepMask[0] = 0x0005u;
+    renderPadGridSession(grid, snap);
+
+    // Playhead column 3 on active tracks is white; muted sidebar col 16 row 1 is amber.
+    const PadRgb expectedWhite{255, 255, 255};
+    CHECK(grid.get(3, 0) == expectedWhite);
+    CHECK(grid.get(16, 0).g > 150);
+    CHECK(grid.get(16, 1).r > 150);
+    std::array<std::uint8_t, PadGridRgbFrame::kPicPairPacketBytes> pkt{};
+    grid.encodePicColumnPairPacket(8u, pkt, 64u); // sidebar pair (cols 16 & 17)
+    CHECK_EQUAL(9u, pkt[0]); // SET_COLOUR_FOR_TWO_COLUMNS (1) + 8
+
+    auto p00 = decodePicPadByte(0u);
+    CHECK(p00.has_value() && p00->x == 0u && p00->y == 0u);
+    auto p17_7 = decodePicPadByte(143u); // row 7, odd col 17
+    CHECK(p17_7.has_value() && p17_7->x == 17u && p17_7->y == 7u);
+    CHECK(!decodePicPadByte(144u).has_value()); // button range starts at 144
+
+    // 2. Quadrature encoder 4-edge full detent cycles (CW: 00->10->11->01->00 = +1, CCW = -1).
+    QuadratureEncoderState enc;
+    enc.initialize(false, false);
+    enc.observe(true, false, false);
+    enc.observe(true, true, false);
+    enc.observe(false, true, false);
+    enc.observe(false, false, false);
+    const int cwDetent = enc.consumeDetents(4);
+    CHECK_EQUAL(1, cwDetent);
+    enc.observe(false, true, false);
+    enc.observe(true, true, false);
+    enc.observe(true, false, false);
+    enc.observe(false, false, false);
+    const int ccwDetent = enc.consumeDetents(4);
+    CHECK_EQUAL(-1, ccwDetent);
+
+    // 3. 5-pin DIN MIDI byte parser: Note On + interleaved Clock 0xF8 + running status vel 0 Note Off.
+    DinMidiByteParser midi;
+    CHECK(!midi.feed(0x90u).has_value());
+    CHECK(!midi.feed(60u).has_value());
+    auto clk = midi.feed(0xF8u); // Real-time interleaved mid-message!
+    CHECK(clk.has_value() && clk->kind == DinMidiEventKind::ClockPulse);
+    auto on = midi.feed(100u);
+    CHECK(on.has_value() && on->kind == DinMidiEventKind::NoteOn && on->data1 == 60u && on->data2 == 100u);
+    // Running status Note On with velocity 0 -> Note Off!
+    CHECK(!midi.feed(60u).has_value());
+    auto off = midi.feed(0u);
+    CHECK(off.has_value() && off->kind == DinMidiEventKind::NoteOff && off->data1 == 60u);
+    auto startEv = midi.feed(0xFAu);
+    CHECK(startEv.has_value() && startEv->kind == DinMidiEventKind::Start);
 }

@@ -15,9 +15,12 @@
  * If not, see <https://www.gnu.org/licenses/>.
  */
 
+#include "din_midi_stream.hpp"
 #include "fatfs_sandbox_storage.hpp"
 #include "oled_framebuffer.hpp"
+#include "pad_grid_renderer.hpp"
 #include "platform_shell.hpp"
+#include "rza1_hardware_io.hpp"
 
 #include <algorithm>
 #include <array>
@@ -58,9 +61,11 @@ namespace {
 
 namespace core = deluge::core;
 namespace audio = deluge::audio;
+namespace io = deluge::adapters::io;
 namespace platform = deluge::adapters::platform;
 namespace ui = deluge::adapters::ui;
 using deluge::firmware::rza1::FatFsSandboxedStorageBackend;
+using deluge::firmware::rza1::HardwareEncoderBank;
 
 // Deluge 144-pad / OLED hardware pin coordinates (from definitions_cxx.hpp)
 constexpr uint8_t kCodecPort = 6, kCodecPin = 12;
@@ -140,6 +145,17 @@ struct FirmwareRuntime final {
 	uint16_t oledTimerDue{0};
 	uint16_t lastSlowTick50ms{0};
 	uint16_t lastUiRefreshTick{0};
+
+	// RGB 18x8 pad grid, 6 hardware encoders, and 5-pin DIN MIDI state
+	ui::PadGridRgbFrame padGrid{};
+	std::array<uint16_t, ui::PadGridRgbFrame::kRows> trackStepMask{};
+	std::size_t nextPadColPair{0};
+	uint8_t selectedTrackIdx{0};
+	uint16_t lastPadStreamTick{0};
+	HardwareEncoderBank encoders{};
+	io::DinMidiByteParser midiInParser{};
+	uint64_t lastMidiClockTick{0};
+	bool lastTransportPlaying{false};
 };
 
 FirmwareRuntime g_rt;
@@ -338,6 +354,34 @@ std::unique_ptr<platform::DelugeApplicationShell> buildBuiltInDemoShell() {
 	return std::make_unique<platform::DelugeApplicationShell>(std::move(*shell));
 }
 
+void rebuildTrackStepMasks() noexcept {
+	g_rt.trackStepMask.fill(0u);
+	if (!g_rt.shell) return;
+	const auto& tracks = g_rt.shell->project().tracks();
+	const std::size_t rows = std::min<std::size_t>(tracks.size(), ui::PadGridRgbFrame::kRows);
+	for (std::size_t y = 0; y < rows; ++y) {
+		uint16_t mask = 0u;
+		for (const auto& cd : tracks[y].clips()) {
+			if (const auto* sc = std::get_if<core::SynthClip>(&cd)) {
+				const uint64_t loopLen = std::max<uint64_t>(1u, sc->clip.loopLength().value());
+				for (const auto& n : sc->clip.notes()) {
+					const std::size_t col = static_cast<std::size_t>((n.onset().value() * 16u) / loopLen) & 15u;
+					mask |= static_cast<uint16_t>(1u << col);
+				}
+			} else if (const auto* kc = std::get_if<core::KitClip>(&cd)) {
+				const uint64_t loopLen = std::max<uint64_t>(1u, kc->loopLength().value());
+				for (const auto& r : kc->rows()) {
+					for (const auto& n : r.notes()) {
+						const std::size_t col = static_cast<std::size_t>((n.onset().value() * 16u) / loopLen) & 15u;
+						mask |= static_cast<uint16_t>(1u << col);
+					}
+				}
+			}
+		}
+		g_rt.trackStepMask[y] = mask;
+	}
+}
+
 void loadSongByIndex(std::size_t index) {
 	if (index >= g_rt.songFiles.size()) {
 		return;
@@ -351,11 +395,132 @@ void loadSongByIndex(std::size_t index) {
 	}
 	g_rt.shell = std::make_unique<platform::DelugeApplicationShell>(std::move(loaded->first));
 	g_rt.selectedSongIdx = index;
+	g_rt.selectedTrackIdx = 0u;
 	g_rt.activeSongName = filename;
 	g_rt.activeSongPath = fullPath;
 	g_rt.browserOpen = false;
 	g_rt.stutterActive = false;
+	g_rt.lastMidiClockTick = g_rt.shell->transportTick().value();
+	rebuildTrackStepMasks();
 	setPopup("LOADED");
+}
+
+void handlePadEvent(ui::PicPadCoord pad, bool isPress) {
+	if (!g_rt.shell) return;
+	if (pad.x == 16u) {
+		if (isPress && pad.y < g_rt.shell->hydratedTrackCount()) {
+			if (auto tid = g_rt.shell->trackIdAt(pad.y)) {
+				const bool nextMute = !g_rt.shell->isTrackMuted(pad.y);
+				(void)g_rt.shell->enqueueIsrCommand(
+				    platform::IsrCommand{platform::IsrCommandKind::SetTrackMute, tid->value(), 0u, nextMute});
+				g_rt.oledDirty = true;
+			}
+		}
+		return;
+	}
+	if (pad.x == 17u) {
+		if (isPress && pad.y < 4u) {
+			(void)g_rt.shell->enqueueIsrCommand(
+			    platform::IsrCommand{platform::IsrCommandKind::LaunchSection, pad.y, 0u, false});
+			g_rt.oledDirty = true;
+		}
+		return;
+	}
+	if (pad.y < g_rt.shell->hydratedTrackCount()) {
+		g_rt.selectedTrackIdx = pad.y;
+		if (auto tid = g_rt.shell->trackIdAt(pad.y)) {
+			const bool isKit = g_rt.shell->hydratedEngineKind(pad.y) == platform::HydratedEngineKind::SampleKit;
+			const uint8_t pitch = isKit ? static_cast<uint8_t>(36u + (pad.x & 7u)) : static_cast<uint8_t>(48u + pad.x);
+			const auto kind = isPress ? platform::IsrCommandKind::AuditionNoteOn : platform::IsrCommandKind::AuditionNoteOff;
+			const uint64_t arg = isPress ? ((105ULL << 8u) | pitch) : pitch;
+			(void)g_rt.shell->enqueueIsrCommand(platform::IsrCommand{kind, tid->value(), arg, false});
+		}
+	}
+}
+
+void pollHardwareEncoders() {
+	g_rt.encoders.samplePins();
+	if (!g_rt.shell) return;
+	const auto d = g_rt.encoders.consumeDeltas();
+
+	if (d.select != 0) {
+		if (g_rt.browserOpen && !g_rt.songFiles.empty()) {
+			const std::size_t n = g_rt.songFiles.size();
+			const int next = (static_cast<int>(g_rt.selectedSongIdx) + d.select % static_cast<int>(n) + static_cast<int>(n)) % static_cast<int>(n);
+			g_rt.selectedSongIdx = static_cast<std::size_t>(next);
+		} else if (g_rt.shell->hydratedTrackCount() > 0u) {
+			const int n = static_cast<int>(std::min<std::size_t>(g_rt.shell->hydratedTrackCount(), 8u));
+			const int next = (static_cast<int>(g_rt.selectedTrackIdx) + d.select % n + n) % n;
+			g_rt.selectedTrackIdx = static_cast<uint8_t>(next);
+		}
+		g_rt.oledDirty = true;
+	}
+	if (d.scrollY != 0 && g_rt.shell->hydratedTrackCount() > 0u) {
+		const int n = static_cast<int>(std::min<std::size_t>(g_rt.shell->hydratedTrackCount(), 8u));
+		g_rt.selectedTrackIdx = static_cast<uint8_t>((static_cast<int>(g_rt.selectedTrackIdx) + d.scrollY + n) % n);
+	}
+	if (d.tempo != 0) {
+		const int step = g_rt.shiftHeld ? 5 : 1;
+		const int nextBpm = std::clamp<int>(static_cast<int>(g_rt.shell->currentBpm()) + d.tempo * step, 20, 300);
+		(void)g_rt.shell->enqueueIsrCommand(
+		    platform::IsrCommand{platform::IsrCommandKind::SetTempoBpm, static_cast<uint32_t>(nextBpm), 0u, false});
+		g_rt.oledDirty = true;
+	}
+	if (d.mod0 != 0 || d.mod1 != 0) {
+		if (auto tid = g_rt.shell->trackIdAt(g_rt.selectedTrackIdx)) {
+			const float curCut = g_rt.shell->trackCutoffNormalized(g_rt.selectedTrackIdx);
+			const float curRes = g_rt.shell->trackResonanceNormalized(g_rt.selectedTrackIdx);
+			const float nextCut = std::clamp(curCut + static_cast<float>(d.mod0) * 0.015f, 0.04f, 0.98f);
+			const float nextRes = std::clamp(curRes + static_cast<float>(d.mod1) * 0.015f, 0.0f, 0.90f);
+			const uint64_t arg = (static_cast<uint64_t>(nextRes * 1000.0f) << 16u) |
+			                     static_cast<uint64_t>(nextCut * 1000.0f);
+			const auto kind = g_rt.shiftHeld ? platform::IsrCommandKind::AdjustTrackFx : platform::IsrCommandKind::SetTrackFilter;
+			(void)g_rt.shell->enqueueIsrCommand(platform::IsrCommand{kind, tid->value(), arg, false});
+		}
+	}
+}
+
+void pollDinMidiBridge() {
+	if (!g_rt.shell) return;
+	std::array<io::DinMidiEvent, 8> events{};
+	const std::size_t count = deluge::firmware::rza1::pollDinMidiInput(g_rt.midiInParser, events.data(), events.size());
+	const uint32_t activeTid = g_rt.shell->trackIdAt(g_rt.selectedTrackIdx)
+	    ? g_rt.shell->trackIdAt(g_rt.selectedTrackIdx)->value() : 1u;
+
+	for (std::size_t i = 0; i < count; ++i) {
+		const auto& ev = events[i];
+		if (ev.kind == io::DinMidiEventKind::NoteOn) {
+			const uint64_t arg = (static_cast<uint64_t>(ev.data2) << 8u) | ev.data1;
+			(void)g_rt.shell->enqueueIsrCommand(platform::IsrCommand{platform::IsrCommandKind::AuditionNoteOn, activeTid, arg, false});
+		} else if (ev.kind == io::DinMidiEventKind::NoteOff) {
+			(void)g_rt.shell->enqueueIsrCommand(platform::IsrCommand{platform::IsrCommandKind::AuditionNoteOff, activeTid, ev.data1, false});
+		} else if (ev.kind == io::DinMidiEventKind::Start || ev.kind == io::DinMidiEventKind::Continue) {
+			(void)g_rt.shell->enqueueIsrCommand(platform::IsrCommand{platform::IsrCommandKind::StartTransport, 0u, 0u, false});
+			g_rt.oledDirty = true;
+		} else if (ev.kind == io::DinMidiEventKind::Stop) {
+			(void)g_rt.shell->enqueueIsrCommand(platform::IsrCommand{platform::IsrCommandKind::StopTransport, 0u, 0u, false});
+			g_rt.oledDirty = true;
+		}
+	}
+
+	// 5-pin DIN MIDI Clock Out (24 PPQN + Start 0xFA / Stop 0xFC)
+	const bool playing = g_rt.shell->transportPlaying();
+	if (playing && !g_rt.lastTransportPlaying) {
+		deluge::firmware::rza1::sendDinMidiRealtimeByte(0xFAu);
+		g_rt.lastMidiClockTick = g_rt.shell->transportTick().value();
+	} else if (!playing && g_rt.lastTransportPlaying) {
+		deluge::firmware::rza1::sendDinMidiRealtimeByte(0xFCu);
+	}
+	g_rt.lastTransportPlaying = playing;
+	if (playing) {
+		const uint64_t nowTick = g_rt.shell->transportTick().value();
+		uint8_t pulses = 0u;
+		while (g_rt.lastMidiClockTick < nowTick && pulses < 4u) {
+			++g_rt.lastMidiClockTick;
+			++pulses;
+			deluge::firmware::rza1::sendDinMidiRealtimeByte(0xF8u);
+		}
+	}
 }
 
 void handleButtonPress(uint8_t code) {
@@ -429,7 +594,9 @@ void pollPicAndOledHandshake() {
 		} else if (value < kPicPadButtonsEnd) {
 			const bool isPress = g_rt.nextEventIsPress;
 			g_rt.nextEventIsPress = true;
-			if (value == kBtnShift) {
+			if (auto pad = ui::decodePicPadByte(value)) {
+				handlePadEvent(*pad, isPress);
+			} else if (value == kBtnShift) {
 				g_rt.shiftHeld = isPress;
 			} else if (isPress) {
 				handleButtonPress(value);
@@ -476,7 +643,7 @@ void refreshOledAndButtonLeds() {
 	} else {
 		ui::OledStatusSnapshot snap{};
 		snap.songName = g_rt.activeSongName;
-		snap.bpm = 120u;
+		snap.bpm = g_rt.shell ? g_rt.shell->currentBpm() : 120u;
 		snap.trackCount = g_rt.shell ? static_cast<uint8_t>(g_rt.shell->hydratedTrackCount()) : 0u;
 		snap.activeSection = g_rt.shell && g_rt.shell->activeSection()
 		    ? static_cast<uint8_t>(g_rt.shell->activeSection()->value())
@@ -497,10 +664,34 @@ void refreshOledAndButtonLeds() {
 	enqueueOLEDFrame(dst.data());
 	g_rt.oledBufIndex ^= 1u;
 
+	ui::PadGridSessionSnapshot gridSnap{};
+	gridSnap.trackCount = g_rt.shell ? static_cast<uint8_t>(std::min<std::size_t>(g_rt.shell->hydratedTrackCount(), 8u)) : 0u;
+	gridSnap.selectedTrack = g_rt.selectedTrackIdx;
+	gridSnap.activeSection = g_rt.shell && g_rt.shell->activeSection()
+	    ? static_cast<uint8_t>(g_rt.shell->activeSection()->value()) : 0u;
+	gridSnap.playheadCol = g_rt.shell ? static_cast<uint8_t>((g_rt.shell->transportTick().value() / 6u) & 15u) : 0u;
+	gridSnap.playing = g_rt.shell && g_rt.shell->transportPlaying();
+	gridSnap.browserOpen = g_rt.browserOpen;
+	gridSnap.activeStepMask = g_rt.trackStepMask;
+	for (std::size_t y = 0; y < gridSnap.trackCount; ++y) {
+		gridSnap.trackMuted[y] = g_rt.shell->isTrackMuted(y);
+		gridSnap.trackIsKit[y] = (g_rt.shell->hydratedEngineKind(y) == platform::HydratedEngineKind::SampleKit);
+	}
+	ui::renderPadGridSession(g_rt.padGrid, gridSnap);
+
 	const bool playing = g_rt.shell && g_rt.shell->transportPlaying();
 	picSendByte(static_cast<uint8_t>((playing ? kPicSetLedOn : kPicSetLedOff) + kLedPlay));
 	picSendByte(static_cast<uint8_t>((g_rt.browserOpen ? kPicSetLedOn : kPicSetLedOff) + kLedLoad));
 	uartFlushIfNotSending(UART_ITEM_PIC);
+}
+
+void streamPadGridLeds() noexcept {
+	const uint16_t now = *TCNT[TIMER_SYSTEM_SLOW];
+	if (static_cast<uint16_t>(now - g_rt.lastPadStreamTick) < msToSlowTimerCount(8u)) {
+		return;
+	}
+	g_rt.lastPadStreamTick = now;
+	g_rt.nextPadColPair = deluge::firmware::rza1::streamNextPadColumnPairToPic(g_rt.padGrid, g_rt.nextPadColPair, 56u);
 }
 
 void mountSdAndLoadInitialSong() {
@@ -515,6 +706,7 @@ void mountSdAndLoadInitialSong() {
 	}
 	g_rt.shell = buildBuiltInDemoShell();
 	g_rt.activeSongName = g_rt.storage.isMounted() ? "NO /SONGS XML" : "NO SD - DEMO";
+	rebuildTrackStepMasks();
 	g_rt.oledDirty = true;
 }
 
@@ -522,6 +714,7 @@ void mountSdAndLoadInitialSong() {
 
 extern "C" void deluge_ddd_audio_pump(void) {
 	pumpSsiAudioDma();
+	g_rt.encoders.samplePins();
 }
 
 extern "C" void deluge_ddd_on_sd_ejected(void) {
@@ -533,6 +726,7 @@ extern "C" int main(void) {
 	initClocksUartAndSdPins();
 	ENABLE_ALL_INTERRUPTS();
 	initOledAndAudioHardware();
+	g_rt.encoders.init();
 	L2CacheUnlockData();
 
 	mountSdAndLoadInitialSong();
@@ -540,8 +734,11 @@ extern "C" int main(void) {
 
 	for (;;) {
 		pumpSsiAudioDma();
+		pollHardwareEncoders();
 		pollPicAndOledHandshake();
+		pollDinMidiBridge();
 		pollAudioJacksAndDiskTimer();
 		refreshOledAndButtonLeds();
+		streamPadGridLeds();
 	}
 }

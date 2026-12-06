@@ -403,4 +403,16 @@ std::expected<RenderBlockResult, EngineError> SubtractiveVoiceEngine::renderSter
     return RenderBlockResult{frameCount, activeVoiceCount()};
 }
 
+void SubtractiveVoiceEngine::setLiveFilter(
+    float cutoffNormalized,
+    float resonanceNormalized) noexcept {
+    if (!std::isfinite(cutoffNormalized) || !std::isfinite(resonanceNormalized)) return;
+    SubtractivePatchSpec updated = patch_.spec();
+    updated.cutoffNormalized = std::clamp(cutoffNormalized, 0.02f, 0.99f);
+    updated.resonanceNormalized = std::clamp(resonanceNormalized, 0.0f, 0.92f);
+    if (auto p = SubtractivePatch::create(updated)) {
+        patch_ = *p;
+    }
+}
+
 } // namespace deluge::audio

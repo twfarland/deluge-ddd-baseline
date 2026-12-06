@@ -54,6 +54,16 @@ struct ImportedPatchSummary final {
     std::string samplePath;
     std::int32_t lpfFrequency{0};
     std::int32_t lpfResonance{0};
+    std::int32_t volume{0};
+    std::int32_t pan{0};
+    std::int32_t reverbAmount{0};
+    std::int32_t delayFeedback{0};
+    bool hasLpfFrequency{false};
+    bool hasLpfResonance{false};
+    bool hasVolume{false};
+    bool hasPan{false};
+    bool hasReverbAmount{false};
+    bool hasDelayFeedback{false};
     std::vector<std::string> drumSamplePaths;
     bool operator==(const ImportedPatchSummary&) const = default;
 };

@@ -124,6 +124,7 @@ add_executable(deluge-ddd-oled.elf
     rza1_ddd_resetprg.c
     rza1_bsp_shims.c
     fatfs_sandbox_storage.cpp
+    rza1_hardware_io.cpp
     rza1_oled_main.cpp
 )
 

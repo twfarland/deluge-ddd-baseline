@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "allocation_observer.hpp"
 #include "oled_framebuffer.hpp"
+#include "pad_grid_renderer.hpp"
+#include "din_midi_stream.hpp"
 #include "platform_shell.hpp"
 #include "CppUTest/TestHarness.h"
 #include <array>
@@ -125,7 +127,11 @@ TEST(Layer4ZeroAllocIsr, MultiTrackFourEngineHydratedShellPerformsZeroHeapAlloca
     {
         allocation_observer::Scope guard(1);
         for (std::size_t blk = 0; blk < 32; ++blk) {
+            if (blk == 4) allOk = allOk && shell.enqueueIsrCommand({IsrCommandKind::SetTempoBpm, 136u, 0u, false}).has_value();
+            if (blk == 6) allOk = allOk && shell.enqueueIsrCommand({IsrCommandKind::SetTrackFilter, 1u, (350ULL << 16u) | 400ULL, false}).has_value();
+            if (blk == 8) allOk = allOk && shell.enqueueIsrCommand({IsrCommandKind::AuditionNoteOn, 1u, (100ULL << 8u) | 64ULL, false}).has_value();
             if (blk == 10) allOk = allOk && shell.enqueueIsrCommand({IsrCommandKind::SetTrackMute, 4u, 0u, true}).has_value();
+            if (blk == 14) allOk = allOk && shell.enqueueIsrCommand({IsrCommandKind::AuditionNoteOff, 1u, 64u, false}).has_value();
             if (blk == 18) allOk = allOk && shell.enqueueIsrCommand({IsrCommandKind::SetTrackMute, 4u, 0u, false}).has_value();
             allOk = allOk && shell.processAudioIsrBlock({outL, outR}).has_value();
         }
@@ -146,12 +152,25 @@ TEST(Layer4ZeroAllocIsr, MultiTrackFourEngineHydratedShellPerformsZeroHeapAlloca
     snap.playing = true;
     snap.sdMounted = true;
     const std::array<std::string_view, 2> songs{"A.XML", "B.XML"};
+    deluge::adapters::ui::PadGridRgbFrame grid;
+    deluge::adapters::ui::PadGridSessionSnapshot gsnap{};
+    gsnap.trackCount = 4;
+    gsnap.playing = true;
+    std::array<std::uint8_t, deluge::adapters::ui::PadGridRgbFrame::kPicPairPacketBytes> pkt{};
+    deluge::adapters::ui::QuadratureEncoderState enc;
+    deluge::adapters::io::DinMidiByteParser midi;
     std::size_t oledObs = 999;
     bool oledHit = true;
     {
         allocation_observer::Scope guard(1);
         deluge::adapters::ui::renderOledStatusScreen(fb, snap);
         deluge::adapters::ui::renderOledSongBrowser(fb, songs, 1u);
+        deluge::adapters::ui::renderPadGridSession(grid, gsnap);
+        grid.encodePicColumnPairPacket(0u, pkt);
+        (void)enc.observe(true, false, false);
+        (void)midi.feed(0x90u);
+        (void)midi.feed(60u);
+        (void)midi.feed(100u);
         oledObs = allocation_observer::observed;
         oledHit = allocation_observer::hit;
     }
