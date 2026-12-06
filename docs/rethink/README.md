@@ -2,7 +2,7 @@
 
 Status: **Layers 1–4 (`src/core` + `src/audio` + `src/adapters/{persistence,dsp,io,ui,media,platform}`) are 100% complete — 47/50 tasks (`T001`–`T047`) are `integrated`, with Layer 5 (`T048`–`T050`) carved out for physical on-Deluge hardware bring-up, manual QA, and legacy deletion** on `rethink/core-first` (see [core-layer1-complete.md](core-layer1-complete.md), [core-layer2-complete.md](core-layer2-complete.md), [core-layer3-complete.md](core-layer3-complete.md), and [core-layer4-complete.md](core-layer4-complete.md)). All targets pass 64-bit Debug, 32-bit Debug, ASan/UBSan/LSan, ARMv7-A Cortex-A9/NEON + `qemu-arm` (**19/19 CTest entries** including the 10,000-block `CoreLayer4Battery` soak), bare-metal `arm-none-eabi-g++` 14.2.1 RZ/A1L ELF linking (`175,036 B .text`, **0 B `.data`/`.bss`** across all 7 libraries), and **111/111** Python tests (including `sd_backup.py`). Physical-device timing/SD/DMA/display behavior remains honestly `hardware-unverified` until Layer 5 (`T048`–`T049`), guided by the manual QA suite in [docs/rethink/qa/](qa/00-sd-backup-and-rollback.md).
 
-This private fork prioritizes an elegant musical core and the original Deluge feature set before extensions. Upstream acceptance, maintaining every community feature, and keeping every intermediate firmware playable are **not** constraints. Testable behavior, honest evidence, and real hardware limits are constraints.
+This independent public fork prioritizes an elegant musical core and the original Deluge feature set before extensions. Upstream acceptance, maintaining every community feature, and keeping every intermediate firmware playable are **not** constraints. Testable behavior, honest evidence, and real hardware limits are constraints.
 
 ## Read in order
 
@@ -26,16 +26,16 @@ The earlier review optimized for upstream-friendly incremental work. These docum
 - The agent may make reversible design decisions without asking. Record uncertainties and proceed with an explicit provisional choice; do not invent source evidence.
 - Automatic flashing, remote publishing, and exposing the host filesystem are not required for hands-off software development.
 
-## Working layout (core/tests created under T003; other targets proposed)
+## Working layout (Layers 1–4 implemented)
 
 ```text
-src/core/                 composition, editing, performance; portable C++
-src/audio/                patch/voice/rendering; explicit state and buffers
-src/adapters/             legacy bridge, codecs, platform/device integration
-tests/core/               host behavior/property/trace tests
- docs/rethink/            scope, decisions, evidence, task graph
+src/core/                 composition, editing, performance, RT step, multi-track Project/Kit/Arranger; portable C++23
+src/audio/                stereo Subtractive/ModMatrix, 2-op FM, Wavetable, Stereo FX/Mixer, Sample/Looper DSP
+src/adapters/             persistence (XML), DSP, I/O (MIDI/MPE/CV/Clock), UI (OLED/7-seg), media cache, platform shell & SD safety
+tests/core/               host, allocation-failure, zero-alloc RT, 10,000-block soak battery & ARMv7-A/QEMU tests
+docs/rethink/             scope, decisions, ledgers, legacy deletion map, manual on-Deluge QA suite (qa/00..04), task graph
 .pi/prompts/              reusable agent role prompts
-scripts/rethink/          deterministic planning/validation tooling
+scripts/rethink/          plan checker, SHA-256 SD backup/stage/restore CLI (sd_backup.py), Docker/ARM/bare-metal scripts
 ```
 
 Do not relocate the legacy tree wholesale. Add meaningful new targets and migrate ownership, not just filenames.

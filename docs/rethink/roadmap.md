@@ -1,6 +1,6 @@
 # Roadmap and task policy
 
-Machine-readable queue: [tasks.json](tasks.json). This is the initial backlog. T008 is bootstrapped by the current development session; T009 commissions one live task, T001 establishes the real baseline, and T010 extends the loop to bounded batches. Runtime agent completion is recorded separately under `.agent-runs/state.json`.
+Machine-readable queue: [tasks.json](tasks.json). **Current state:** **47 / 50 tasks integrated** across Layers 1–4 (`T001`–`T047`, 100% complete through bare-metal RZ/A1L ELF link, SD safety sandbox/CLI, zero-alloc SPSC shell, 10,000-block soak battery, and manual QA scripts `00`–`04`); **Layer 5 (`T048`–`T050`)** is `pending` for physical on-Deluge driver bring-up, hardware QA sign-off, and post-QA legacy deletion. Runtime agent completion is recorded separately under `.agent-runs/state.json`.
 
 ## Milestones
 

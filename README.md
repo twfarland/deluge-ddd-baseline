@@ -2,7 +2,7 @@
 
 An independent, core-first, Domain-Driven Design (DDD) redesign of the [Synthstrom Audible Deluge](https://synthstrom.com/product/deluge/) firmware.
 
-> **Status:** Early architectural replacement — **no bootable/flashable replacement firmware exists yet.** If you want firmware to install on your Deluge today, use the [Deluge Community Firmware](https://delugecommunity.com/) or official Synthstrom Audible releases.
+> **Status:** **Layers 1–4 complete (`47/50` tasks integrated; bare-metal RZ/A1L ELF verified)** — **no flashable physical-hardware `.bin` exists yet** (Layer 5 `T048`–`T050` is pending for physical RZ/A1L driver bring-up and on-Deluge QA). If you want firmware to install on your Deluge today, use the [Deluge Community Firmware](https://delugecommunity.com/) or official Synthstrom Audible releases.
 
 ## Goals of This Fork
 
@@ -83,7 +83,8 @@ docker run --rm -v "$PWD:/workspace:ro" deluge-rethink-baremetal:local bash /wor
 - [Scope & community feature disposition](docs/rethink/scope.md)
 - [Domain architecture & ADR register](docs/rethink/architecture.md)
 - [Roadmap](docs/rethink/roadmap.md) & [executable task queue](docs/rethink/tasks.json)
-- [Layer 1–4 completion ledgers](docs/rethink/core-layer4-complete.md) & [legacy deletion map](docs/rethink/legacy-deletion-map.md)
+- [Layer 1](docs/rethink/core-layer1-complete.md), [Layer 2](docs/rethink/core-layer2-complete.md), [Layer 3](docs/rethink/core-layer3-complete.md), and [Layer 4](docs/rethink/core-layer4-complete.md) completion ledgers
+- [Legacy deletion map](docs/rethink/legacy-deletion-map.md)
 - [Manual on-Deluge QA suite (`00-sd-backup-and-rollback` .. `04-midi-cv-and-persistence`)](docs/rethink/qa/00-sd-backup-and-rollback.md)
 
 ## Hardware & Upstream Attribution
