@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "platform_shell.hpp"
 #include <algorithm>
+#include <cctype>
+#include <cmath>
 #include <numeric>
 
 namespace deluge::adapters::platform {
@@ -8,10 +10,242 @@ namespace {
 
 std::uint64_t framesToTickFloor(
     std::uint64_t frames, std::uint64_t num, std::uint64_t den) noexcept {
-    // Portable exact floor(frames * num / den) without overflow for normal song lengths.
     const std::uint64_t q = frames / den;
     const std::uint64_t r = frames % den;
     return q * num + (r * num) / den;
+}
+
+std::string toLowerAscii(std::string_view sv) {
+    std::string out;
+    out.reserve(sv.size());
+    for (char c : sv) {
+        out.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(c))));
+    }
+    return out;
+}
+
+audio::Waveform parseOscWaveform(std::string_view oscType, audio::Waveform fallback) noexcept {
+    const std::string lower = toLowerAscii(oscType);
+    if (lower.find("square") != std::string::npos || lower.find("pulse") != std::string::npos) {
+        return audio::Waveform::Square;
+    }
+    if (lower.find("tri") != std::string::npos) return audio::Waveform::Triangle;
+    if (lower.find("sine") != std::string::npos) return audio::Waveform::Sine;
+    if (lower.find("saw") != std::string::npos) return audio::Waveform::Saw;
+    return fallback;
+}
+
+float mapDelugeSignedParam01(std::int32_t raw, float fallback) noexcept {
+    if (raw == 0) return fallback;
+    // Official Deluge XML stores normalized params in [-2147483648, +2147483647].
+    const double norm = (static_cast<double>(raw) + 2147483648.0) / 4294967295.0;
+    return std::clamp(static_cast<float>(norm), 0.0f, 1.0f);
+}
+
+std::uint32_t mapEnvFrames(std::int32_t raw, std::uint32_t minFrames, std::uint32_t maxFrames, std::uint32_t fallback) noexcept {
+    if (raw == 0) return fallback;
+    const float n = mapDelugeSignedParam01(raw, 0.25f);
+    const float shaped = n * n;
+    return minFrames + static_cast<std::uint32_t>(shaped * static_cast<float>(maxFrames - minFrames));
+}
+
+std::vector<float> buildBuiltInWavetable() {
+    std::vector<float> data(256, 0.0f);
+    for (std::size_t i = 0; i < 64; ++i) {
+        const double ph = static_cast<double>(i) / 64.0;
+        data[i] = static_cast<float>(std::sin(6.283185307179586 * ph));
+        data[64 + i] = static_cast<float>(2.0 * ph - 1.0);
+        data[128 + i] = (ph < 0.5) ? 0.85f : -0.85f;
+        data[192 + i] = static_cast<float>(std::sin(6.283185307179586 * ph) * 0.6 + std::sin(18.84955592153876 * ph) * 0.3);
+    }
+    return data;
+}
+
+std::vector<float> synthesizeFallbackDrum(std::size_t rowIndex, std::uint32_t sampleRate) {
+    const std::size_t frames = std::max<std::size_t>(512u, sampleRate / 12u);
+    std::vector<float> pcm(frames, 0.0f);
+    std::uint32_t noise = 0x9E3779B9u ^ static_cast<std::uint32_t>(rowIndex * 2654435761u);
+    const std::size_t flavor = rowIndex % 4u;
+    double phase = 0.0;
+    for (std::size_t i = 0; i < frames; ++i) {
+        const double t = static_cast<double>(i) / static_cast<double>(sampleRate);
+        noise ^= noise << 13;
+        noise ^= noise >> 17;
+        noise ^= noise << 5;
+        const double white = (static_cast<double>(noise & 0xFFFFu) / 32768.0) - 1.0;
+        if (flavor == 0u) {
+            // Kick: fast pitch sweep 140 Hz -> 48 Hz
+            const double freq = 48.0 + 95.0 * std::exp(-t * 32.0);
+            phase += 6.283185307179586 * freq / static_cast<double>(sampleRate);
+            pcm[i] = static_cast<float>(std::sin(phase) * std::exp(-t * 14.0) * 0.9);
+        } else if (flavor == 1u) {
+            // Snare: body tone + crisp noise burst
+            phase += 6.283185307179586 * 195.0 / static_cast<double>(sampleRate);
+            pcm[i] = static_cast<float>((std::sin(phase) * 0.45 + white * 0.55) * std::exp(-t * 22.0));
+        } else if (flavor == 2u) {
+            // Closed hat: tight high-energy noise tick
+            pcm[i] = static_cast<float>(white * std::exp(-t * 65.0) * 0.65);
+        } else {
+            // Perc tom / rim
+            const double freq = 240.0 + 160.0 * std::exp(-t * 45.0);
+            phase += 6.283185307179586 * freq / static_cast<double>(sampleRate);
+            pcm[i] = static_cast<float>(std::sin(phase) * std::exp(-t * 24.0) * 0.75);
+        }
+    }
+    return pcm;
+}
+
+std::optional<core::media::SampleAssetMetadata> registerWavOrFallback(
+    std::string_view samplePath,
+    std::size_t fallbackFlavor,
+    core::SampleRate sampleRate,
+    const SdPathPolicy& sdPolicy,
+    const PlatformStorageBackend* storage,
+    media::ClusterSampleCache& cache,
+    std::uint32_t& nextAssetId,
+    std::size_t& wavLoaded,
+    std::size_t& fallbackLoaded) {
+    if (storage != nullptr && !samplePath.empty()) {
+        if (auto safePath = sdPolicy.validateRead(samplePath)) {
+            if (auto bytes = storage->readBinaryFile(*safePath)) {
+                if (auto wav = media::decodeWavBytes(*bytes)) {
+                    auto aid = core::media::AssetId::create(nextAssetId++);
+                    auto sr = core::SampleRate::create(wav->sampleRate);
+                    auto total = core::SampleFrame::create(wav->monoSamples.size());
+                    if (aid && sr && total) {
+                        const core::media::SampleAssetMetadata meta{*aid, *sr, 1u, *total};
+                        if (cache.registerBackingAsset(meta, wav->monoSamples).has_value()) {
+                            ++wavLoaded;
+                            return meta;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    auto aid = core::media::AssetId::create(nextAssetId++);
+    auto pcm = synthesizeFallbackDrum(fallbackFlavor, sampleRate.value());
+    auto total = core::SampleFrame::create(pcm.size());
+    if (!aid || !total) return std::nullopt;
+    const core::media::SampleAssetMetadata meta{*aid, sampleRate, 1u, *total};
+    if (!cache.registerBackingAsset(meta, pcm).has_value()) return std::nullopt;
+    ++fallbackLoaded;
+    return meta;
+}
+
+std::vector<persistence::ImportedPatchSummary> ensureDefaultTrackPatches(
+    const core::Project& project,
+    std::vector<persistence::ImportedPatchSummary> trackPatches) {
+    if (!trackPatches.empty() || project.tracks().empty()) return trackPatches;
+    trackPatches.reserve(project.tracks().size());
+    for (std::size_t i = 0; i < project.tracks().size(); ++i) {
+        persistence::ImportedPatchSummary p{};
+        p.name = "Track" + std::to_string(i + 1u);
+        p.osc1Type = (i == 1u && project.tracks()[i].kind() == core::TrackKind::Synth) ? "fm" : "saw";
+        trackPatches.push_back(std::move(p));
+    }
+    return trackPatches;
+}
+
+std::expected<audio::SampleVoiceEngine, ShellError> buildSampleKitEngine(
+    const core::Track& track,
+    const persistence::ImportedPatchSummary& patch,
+    std::size_t trackIndex,
+    core::SampleRate sampleRate,
+    core::SampleFrame originFrame,
+    const SdPathPolicy& sdPolicy,
+    const PlatformStorageBackend* sampleStorage,
+    media::ClusterSampleCache& cache,
+    std::uint32_t& nextAssetId,
+    std::size_t& wavLoaded,
+    std::size_t& fallbackLoaded) {
+    std::vector<audio::MultisampleZone> zones;
+    if (track.kind() == core::TrackKind::Kit) {
+        std::vector<std::int32_t> kitPitches;
+        for (const auto& cd : track.clips()) {
+            if (const auto* kc = std::get_if<core::KitClip>(&cd)) {
+                for (const auto& row : kc->rows()) {
+                    const auto p = row.triggerPitch().value();
+                    if (std::find(kitPitches.begin(), kitPitches.end(), p) == kitPitches.end()) {
+                        kitPitches.push_back(p);
+                    }
+                }
+            }
+        }
+        if (kitPitches.empty()) kitPitches.push_back(36);
+        for (std::size_t r = 0; r < kitPitches.size(); ++r) {
+            const std::string_view sp =
+                (r < patch.drumSamplePaths.size()) ? std::string_view(patch.drumSamplePaths[r]) : std::string_view{};
+            auto meta = registerWavOrFallback(
+                sp, r, sampleRate, sdPolicy, sampleStorage, cache, nextAssetId, wavLoaded, fallbackLoaded);
+            if (!meta) return std::unexpected(ShellError::InitFailed);
+            zones.push_back(audio::MultisampleZone{
+                kitPitches[r], kitPitches[r], kitPitches[r], *meta,
+                audio::SamplePlayMode::Once, 0u, meta->totalFrames.value(), 1.0f, 0.9f, 0.0f});
+        }
+    } else {
+        auto meta = registerWavOrFallback(
+            patch.samplePath, trackIndex, sampleRate, sdPolicy, sampleStorage, cache, nextAssetId, wavLoaded, fallbackLoaded);
+        if (!meta) return std::unexpected(ShellError::InitFailed);
+        zones.push_back(audio::MultisampleZone{
+            0, 127, 60, *meta, audio::SamplePlayMode::Cut, 0u, meta->totalFrames.value(), 1.0f, 0.85f, 0.0f});
+    }
+
+    auto sampEng = audio::SampleVoiceEngine::create(sampleRate, zones, 8, originFrame);
+    if (!sampEng) return std::unexpected(ShellError::InitFailed);
+    return std::move(*sampEng);
+}
+
+std::expected<audio::OriginalFmVoiceEngine, ShellError> buildFmEngine(
+    const persistence::ImportedPatchSummary& patch,
+    core::SampleRate sampleRate,
+    core::SampleFrame originFrame) {
+    audio::OriginalFmPatchSpec fmSpec{};
+    fmSpec.ampEnv.attackFrames = mapEnvFrames(patch.attack, 4u, 2048u, 16u);
+    fmSpec.ampEnv.decayFrames = mapEnvFrames(patch.decay, 16u, 8192u, 64u);
+    fmSpec.ampEnv.sustainLevel = mapDelugeSignedParam01(patch.sustain, 0.7f);
+    fmSpec.ampEnv.releaseFrames = mapEnvFrames(patch.release, 16u, 4096u, 96u);
+    auto fmPatch = audio::OriginalFmPatch::create(fmSpec);
+    if (!fmPatch) return std::unexpected(ShellError::InitFailed);
+    auto fmEng = audio::OriginalFmVoiceEngine::create(sampleRate, *fmPatch, 8, originFrame);
+    if (!fmEng) return std::unexpected(ShellError::InitFailed);
+    return std::move(*fmEng);
+}
+
+std::expected<audio::WavetableVoiceEngine, ShellError> buildWavetableEngine(
+    std::span<const float> builtInWt,
+    core::SampleRate sampleRate,
+    core::SampleFrame originFrame) {
+    auto wtAsset = audio::WavetableAsset::create(4, 64, builtInWt);
+    auto wtPatch = audio::WavetablePatch::create(audio::WavetablePatchSpec{});
+    if (!wtAsset || !wtPatch) return std::unexpected(ShellError::InitFailed);
+    auto wtEng = audio::WavetableVoiceEngine::create(sampleRate, *wtAsset, *wtPatch, 8, originFrame);
+    if (!wtEng) return std::unexpected(ShellError::InitFailed);
+    return std::move(*wtEng);
+}
+
+std::expected<audio::SubtractiveVoiceEngine, ShellError> buildSubtractiveEngine(
+    const persistence::ImportedPatchSummary& patch,
+    core::SampleRate sampleRate,
+    core::SampleFrame originFrame) {
+    audio::SubtractivePatchSpec subSpec{};
+    subSpec.osc1.waveform = parseOscWaveform(patch.osc1Type, audio::Waveform::Saw);
+    subSpec.osc2.waveform = parseOscWaveform(patch.osc2Type, audio::Waveform::Square);
+    subSpec.ampEnv.attackFrames = mapEnvFrames(patch.attack, 4u, 2048u, 16u);
+    subSpec.ampEnv.decayFrames = mapEnvFrames(patch.decay, 16u, 8192u, 48u);
+    subSpec.ampEnv.sustainLevel = mapDelugeSignedParam01(patch.sustain, 0.7f);
+    subSpec.ampEnv.releaseFrames = mapEnvFrames(patch.release, 16u, 4096u, 64u);
+    subSpec.cutoffNormalized = std::clamp(mapDelugeSignedParam01(patch.lpfFrequency, 0.72f), 0.08f, 0.98f);
+    subSpec.resonanceNormalized = std::clamp(mapDelugeSignedParam01(patch.lpfResonance, 0.18f), 0.0f, 0.85f);
+    subSpec.modRoutes[0] = {audio::ModSource::Env2, audio::ModDest::Cutoff, 0.30f};
+    subSpec.modRoutes[1] = {audio::ModSource::Lfo1, audio::ModDest::Pan, 0.18f};
+    subSpec.modRouteCount = 2;
+    auto subPatch = audio::SubtractivePatch::create(subSpec);
+    if (!subPatch) return std::unexpected(ShellError::InitFailed);
+    auto subEng = audio::SubtractiveVoiceEngine::create(sampleRate, *subPatch, 8, originFrame);
+    if (!subEng) return std::unexpected(ShellError::InitFailed);
+    return std::move(*subEng);
 }
 
 } // namespace
@@ -22,17 +256,21 @@ DelugeApplicationShell::DelugeApplicationShell(
     SdPathPolicy sdPolicy,
     core::SampleClock clock,
     core::RtProjectScheduler scheduler,
-    audio::SubtractiveVoiceEngine subtractive,
-    audio::OriginalFmVoiceEngine fm,
-    audio::StereoMasterMixer mixer)
+    media::ClusterSampleCache sampleCache,
+    std::vector<HydratedTrackSlot> tracks,
+    audio::StereoMasterMixer mixer,
+    std::size_t wavSamplesLoaded,
+    std::size_t synthFallbackSamples)
     : project_(std::move(project)),
       trackPatches_(std::move(trackPatches)),
       sdPolicy_(std::move(sdPolicy)),
       clock_(clock),
       scheduler_(std::move(scheduler)),
-      subtractive_(std::move(subtractive)),
-      fm_(std::move(fm)),
-      mixer_(std::move(mixer)) {
+      sampleCache_(std::move(sampleCache)),
+      tracks_(std::move(tracks)),
+      mixer_(std::move(mixer)),
+      wavSamplesLoaded_(wavSamplesLoaded),
+      synthFallbackSamples_(synthFallbackSamples) {
     const std::uint64_t rawNum =
         static_cast<std::uint64_t>(clock_.bpm.value()) * static_cast<std::uint64_t>(clock_.ticksPerQuarter.value());
     const std::uint64_t rawDen = 60ULL * static_cast<std::uint64_t>(clock_.rate.value());
@@ -46,15 +284,7 @@ DelugeApplicationShell::DelugeApplicationShell(
         *core::Pitch::create(60), *core::Velocity::create(1)};
     const core::TrackTimedEvent dummyTrack{
         *core::TrackId::create(1), *core::ClipId::create(1), std::nullopt, dummyTick};
-    const core::SampleEvent dummySample{
-        *core::SampleFrame::create(0), core::EventKind::Off,
-        dummyTick.identity, dummyTick.pitch, dummyTick.velocity};
-
-    schedBuf_.assign(64, dummyTrack);
-    tr1Ticks_.assign(64, dummyTick);
-    tr2Ticks_.assign(64, dummyTick);
-    tr1Samples_.assign(64, dummySample);
-    tr2Samples_.assign(64, dummySample);
+    schedBuf_.assign(128, dummyTrack);
 }
 
 std::expected<DelugeApplicationShell, ShellError> DelugeApplicationShell::create(
@@ -63,41 +293,87 @@ std::expected<DelugeApplicationShell, ShellError> DelugeApplicationShell::create
     core::SampleRate sampleRate,
     core::BPM bpm,
     core::TicksPerQuarter tpqn,
-    SdPathPolicy sdPolicy) {
-    if (trackPatches.empty() && !project.tracks().empty()) {
-        trackPatches.reserve(project.tracks().size());
-        for (std::size_t i = 0; i < project.tracks().size(); ++i) {
-            persistence::ImportedPatchSummary p{};
-            p.name = "Track" + std::to_string(i + 1u);
-            p.osc1Type = "saw";
-            trackPatches.push_back(std::move(p));
-        }
-    }
+    SdPathPolicy sdPolicy,
+    const PlatformStorageBackend* sampleStorage) {
+    if (project.tracks().size() > kMaxHydratedTracks) return std::unexpected(ShellError::InitFailed);
+    trackPatches = ensureDefaultTrackPatches(project, std::move(trackPatches));
 
-    auto sched = core::RtProjectScheduler::create(project, 16, 64);
+    auto sched = core::RtProjectScheduler::create(project, 16, 128);
     if (!sched) return std::unexpected(ShellError::InitFailed);
 
     const auto originTick = *core::AbsoluteTick::create(0);
     const auto originFrame = *core::SampleFrame::create(0);
-    if (!project.sections().empty()) {
-        if (!sched->startFromStopped(originTick, project.sections().front().id())) {
-            return std::unexpected(ShellError::InitFailed);
-        }
+    if (!project.sections().empty() && !sched->startFromStopped(originTick, project.sections().front().id())) {
+        return std::unexpected(ShellError::InitFailed);
     }
 
-    audio::SubtractivePatchSpec subSpec{};
-    subSpec.modRoutes[0] = {audio::ModSource::Env2, audio::ModDest::Cutoff, 0.35f};
-    subSpec.modRoutes[1] = {audio::ModSource::Lfo1, audio::ModDest::Pan, 0.2f};
-    subSpec.modRouteCount = 2;
-    auto subPatch = audio::SubtractivePatch::create(subSpec);
-    if (!subPatch) return std::unexpected(ShellError::InitFailed);
-    auto subEng = audio::SubtractiveVoiceEngine::create(sampleRate, *subPatch, 8, originFrame);
-    if (!subEng) return std::unexpected(ShellError::InitFailed);
+    auto cache = media::ClusterSampleCache::create(256, 32);
+    if (!cache) return std::unexpected(ShellError::InitFailed);
 
-    auto fmPatch = audio::OriginalFmPatch::create(audio::OriginalFmPatchSpec{});
-    if (!fmPatch) return std::unexpected(ShellError::InitFailed);
-    auto fmEng = audio::OriginalFmVoiceEngine::create(sampleRate, *fmPatch, 8, originFrame);
-    if (!fmEng) return std::unexpected(ShellError::InitFailed);
+    const core::TimedEvent dummyTick{
+        originTick, core::EventKind::Off,
+        {*core::ActivationId::create(1), *core::NoteId::create(1), originTick},
+        *core::Pitch::create(60), *core::Velocity::create(1)};
+    const core::SampleEvent dummySample{
+        originFrame, core::EventKind::Off, dummyTick.identity, dummyTick.pitch, dummyTick.velocity};
+
+    std::vector<HydratedTrackSlot> hydrated;
+    hydrated.reserve(project.tracks().size());
+    std::uint32_t nextAssetId = 1;
+    std::size_t wavLoaded = 0;
+    std::size_t fallbackLoaded = 0;
+    const auto builtInWt = buildBuiltInWavetable();
+    const std::size_t trackCount = std::max<std::size_t>(1u, project.tracks().size());
+    const float busGainScale = std::clamp(1.1f / std::sqrt(static_cast<float>(trackCount)), 0.25f, 0.75f);
+
+    for (std::size_t ti = 0; ti < project.tracks().size(); ++ti) {
+        const auto& tr = project.tracks()[ti];
+        const persistence::ImportedPatchSummary emptyPatch{};
+        const auto& patch = (ti < trackPatches.size()) ? trackPatches[ti] : emptyPatch;
+        const std::string modeLower = toLowerAscii(patch.mode);
+        const std::string osc1Lower = toLowerAscii(patch.osc1Type);
+        const float pan = (project.tracks().size() <= 1u)
+                              ? 0.0f
+                              : -0.35f + 0.70f * (static_cast<float>(ti) / static_cast<float>(project.tracks().size() - 1u));
+
+        HydratedTrackSlot slot{
+            tr.id(), HydratedEngineKind::Subtractive,
+            audio::SubtractiveVoiceEngine(*audio::SubtractiveVoiceEngine::create(
+                sampleRate, *audio::SubtractivePatch::create(audio::SubtractivePatchSpec{}), 1, originFrame)),
+            busGainScale, pan, 0.15f, 0.20f, {}, {}, 0u, {}, {}};
+
+        if (tr.kind() == core::TrackKind::Kit || osc1Lower == "sample" || !patch.samplePath.empty()) {
+            auto eng = buildSampleKitEngine(
+                tr, patch, ti, sampleRate, originFrame, sdPolicy, sampleStorage,
+                *cache, nextAssetId, wavLoaded, fallbackLoaded);
+            if (!eng) return std::unexpected(eng.error());
+            slot.kind = HydratedEngineKind::SampleKit;
+            slot.engine.emplace<audio::SampleVoiceEngine>(std::move(*eng));
+            slot.delaySend = 0.08f;
+            slot.reverbSend = 0.12f;
+        } else if (modeLower == "fm" || osc1Lower == "fm") {
+            auto eng = buildFmEngine(patch, sampleRate, originFrame);
+            if (!eng) return std::unexpected(eng.error());
+            slot.kind = HydratedEngineKind::Fm;
+            slot.engine.emplace<audio::OriginalFmVoiceEngine>(std::move(*eng));
+            slot.delaySend = 0.14f;
+        } else if (osc1Lower == "wavetable") {
+            auto eng = buildWavetableEngine(builtInWt, sampleRate, originFrame);
+            if (!eng) return std::unexpected(eng.error());
+            slot.kind = HydratedEngineKind::Wavetable;
+            slot.engine.emplace<audio::WavetableVoiceEngine>(std::move(*eng));
+            slot.reverbSend = 0.22f;
+        } else {
+            auto eng = buildSubtractiveEngine(patch, sampleRate, originFrame);
+            if (!eng) return std::unexpected(eng.error());
+            slot.kind = HydratedEngineKind::Subtractive;
+            slot.engine.emplace<audio::SubtractiveVoiceEngine>(std::move(*eng));
+        }
+
+        slot.tickEvents.assign(64, dummyTick);
+        slot.sampleEvents.assign(64, dummySample);
+        hydrated.push_back(std::move(slot));
+    }
 
     auto mixer = audio::StereoMasterMixer::create(sampleRate, kHardwareBlockFrames, 2048, 512);
     if (!mixer) return std::unexpected(ShellError::InitFailed);
@@ -105,7 +381,51 @@ std::expected<DelugeApplicationShell, ShellError> DelugeApplicationShell::create
     const core::SampleClock clock{sampleRate, bpm, tpqn, originTick, originFrame};
     return DelugeApplicationShell(
         std::move(project), std::move(trackPatches), std::move(sdPolicy),
-        clock, std::move(*sched), std::move(*subEng), std::move(*fmEng), std::move(*mixer));
+        clock, std::move(*sched), std::move(*cache), std::move(hydrated),
+        std::move(*mixer), wavLoaded, fallbackLoaded);
+}
+
+std::expected<std::pair<DelugeApplicationShell, SongLoadSummary>, ShellError>
+DelugeApplicationShell::createFromSongFile(
+    std::string_view requestedSongPath,
+    const PlatformStorageBackend& storage,
+    core::SampleRate sampleRate,
+    core::TicksPerQuarter tpqn,
+    SdPathPolicy sdPolicy) {
+    auto safePath = sdPolicy.validateRead(requestedSongPath);
+    if (!safePath) return std::unexpected(ShellError::SdPolicyViolation);
+    auto xml = storage.readTextFile(*safePath);
+    if (!xml) return std::unexpected(ShellError::StorageFailure);
+    auto imported = persistence::importOfficialSongXml(*xml);
+    if (!imported) return std::unexpected(ShellError::PersistenceFailure);
+
+    auto bpm = core::BPM::create(imported->bpm);
+    if (!bpm) bpm = core::BPM::create(120);
+
+    SongLoadSummary summary{};
+    summary.firmwareVersion = imported->firmwareVersion;
+    summary.bpm = bpm->value();
+    summary.diagnostics = imported->diagnostics;
+
+    auto shell = DelugeApplicationShell::create(
+        std::move(imported->project),
+        std::move(imported->trackPatches),
+        sampleRate,
+        *bpm,
+        tpqn,
+        std::move(sdPolicy),
+        &storage);
+    if (!shell) return std::unexpected(shell.error());
+
+    summary.hydratedTracks = shell->hydratedTrackCount();
+    summary.wavSamplesLoaded = shell->wavSamplesLoadedCount();
+    summary.synthFallbackSamples = shell->synthFallbackSamplesCount();
+    return std::make_pair(std::move(*shell), std::move(summary));
+}
+
+std::optional<HydratedEngineKind> DelugeApplicationShell::hydratedEngineKind(std::size_t trackIndex) const noexcept {
+    if (trackIndex >= tracks_.size()) return std::nullopt;
+    return tracks_[trackIndex].kind;
 }
 
 std::expected<void, ShellError> DelugeApplicationShell::enqueueIsrCommand(IsrCommand cmd) noexcept {
@@ -115,15 +435,21 @@ std::expected<void, ShellError> DelugeApplicationShell::enqueueIsrCommand(IsrCom
     return {};
 }
 
-void DelugeApplicationShell::drainIsrCommands(
-    std::size_t& tr1Count, std::size_t& tr2Count) noexcept {
-    auto routeEvents = [&](std::size_t count) noexcept {
-        for (std::size_t i = 0; i < count; ++i) {
-            if (schedBuf_[i].track.value() == 1u) {
-                if (tr1Count < tr1Ticks_.size()) tr1Ticks_[tr1Count++] = schedBuf_[i].event;
-            } else {
-                if (tr2Count < tr2Ticks_.size()) tr2Ticks_[tr2Count++] = schedBuf_[i].event;
+void DelugeApplicationShell::routeEventToTrack(const core::TrackTimedEvent& tev) noexcept {
+    for (auto& slot : tracks_) {
+        if (slot.trackId == tev.track) {
+            if (slot.tickCount < slot.tickEvents.size()) {
+                slot.tickEvents[slot.tickCount++] = tev.event;
             }
+            return;
+        }
+    }
+}
+
+void DelugeApplicationShell::drainIsrCommands() noexcept {
+    auto routeAll = [&](std::size_t count) noexcept {
+        for (std::size_t i = 0; i < count; ++i) {
+            routeEventToTrack(schedBuf_[i]);
         }
     };
 
@@ -143,7 +469,7 @@ void DelugeApplicationShell::drainIsrCommands(
             case IsrCommandKind::SetTrackMute: {
                 if (auto tid = core::TrackId::create(cmd.targetId)) {
                     if (auto rel = scheduler_.setTrackMuteInto(*tid, cmd.flag, tickCursor_, schedBuf_)) {
-                        routeEvents(*rel);
+                        routeAll(*rel);
                     }
                 }
                 break;
@@ -161,7 +487,7 @@ void DelugeApplicationShell::drainIsrCommands(
             case IsrCommandKind::StopTransport: {
                 if (scheduler_.playing()) {
                     if (auto rel = scheduler_.stopInto(tickCursor_, schedBuf_)) {
-                        routeEvents(*rel);
+                        routeAll(*rel);
                     }
                 }
                 break;
@@ -178,6 +504,46 @@ void DelugeApplicationShell::drainIsrCommands(
     }
 }
 
+bool DelugeApplicationShell::renderTrackSlot(
+    HydratedTrackSlot& slot,
+    core::SampleFrame beginFrame,
+    core::SampleFrame endFrame,
+    std::size_t frameCount) noexcept {
+    std::size_t sampCount = 0u;
+    if (slot.tickCount > 0u) {
+        auto mapped = core::rt::mapSampleEventsInto(
+            clock_,
+            std::span<const core::TimedEvent>{slot.tickEvents.data(), slot.tickCount},
+            slot.sampleEvents);
+        if (!mapped) return false;
+        sampCount = *mapped;
+        for (std::size_t i = 0; i < sampCount; ++i) {
+            auto& f = slot.sampleEvents[i].frame;
+            if (f.value() < beginFrame.value()) f = beginFrame;
+            if (f.value() >= endFrame.value()) f = *core::SampleFrame::create(endFrame.value() - 1u);
+        }
+    }
+
+    const audio::StereoBufferView busView{
+        std::span<float>{slot.busL.data(), frameCount},
+        std::span<float>{slot.busR.data(), frameCount}};
+    const std::span<const core::SampleEvent> evSpan{slot.sampleEvents.data(), sampCount};
+
+    if (auto* sub = std::get_if<audio::SubtractiveVoiceEngine>(&slot.engine)) {
+        return sub->renderStereoBlock(beginFrame, endFrame, evSpan, busView).has_value();
+    }
+    if (auto* fm = std::get_if<audio::OriginalFmVoiceEngine>(&slot.engine)) {
+        return fm->renderStereoBlock(beginFrame, endFrame, evSpan, busView).has_value();
+    }
+    if (auto* wt = std::get_if<audio::WavetableVoiceEngine>(&slot.engine)) {
+        return wt->renderStereoBlock(beginFrame, endFrame, evSpan, busView).has_value();
+    }
+    if (auto* samp = std::get_if<audio::SampleVoiceEngine>(&slot.engine)) {
+        return samp->renderStereoBlock(beginFrame, endFrame, evSpan, sampleCache_, busView).has_value();
+    }
+    return false;
+}
+
 std::expected<void, ShellError> DelugeApplicationShell::processAudioIsrBlock(
     audio::StereoBufferView out) noexcept {
     const std::size_t n = out.left.size();
@@ -185,9 +551,8 @@ std::expected<void, ShellError> DelugeApplicationShell::processAudioIsrBlock(
         return std::unexpected(ShellError::AudioBlockFailure);
     }
 
-    std::size_t tr1Count = 0;
-    std::size_t tr2Count = 0;
-    drainIsrCommands(tr1Count, tr2Count);
+    for (auto& slot : tracks_) slot.tickCount = 0u;
+    drainIsrCommands();
 
     const core::SampleFrame beginFrame = sampleCursor_;
     auto endFrame = core::SampleFrame::create(beginFrame.value() + n);
@@ -209,67 +574,31 @@ std::expected<void, ShellError> DelugeApplicationShell::processAudioIsrBlock(
             t = static_cast<int>(x % 20u); // 20 probability buckets (5% steps: 0..19)
         }
         auto stepRes = scheduler_.stepInto(
-            tickCursor_, *endTick, tickets, schedBuf_, core::SchedulingLimits{64, 16, 64});
+            tickCursor_, *endTick, tickets, schedBuf_, core::SchedulingLimits{128, 16, 128});
         if (!stepRes) return std::unexpected(ShellError::AudioBlockFailure);
         stats_.eventsScheduled += stepRes->eventCount;
-        for (std::size_t i = 0; i < stepRes->eventCount; ++i) {
-            if (schedBuf_[i].track.value() == 1u) {
-                if (tr1Count < tr1Ticks_.size()) tr1Ticks_[tr1Count++] = schedBuf_[i].event;
-            } else {
-                if (tr2Count < tr2Ticks_.size()) tr2Ticks_[tr2Count++] = schedBuf_[i].event;
-            }
-        }
+        for (std::size_t i = 0; i < stepRes->eventCount; ++i) routeEventToTrack(schedBuf_[i]);
         tickCursor_ = *endTick;
     } else if (!scheduler_.playing()) {
         tickCursor_ = *endTick;
     }
 
-    auto clampSampleEvents = [&](std::span<core::SampleEvent> evs) noexcept {
-        for (auto& e : evs) {
-            if (e.frame.value() < beginFrame.value()) e.frame = beginFrame;
-            if (e.frame.value() >= endFrame->value()) {
-                e.frame = *core::SampleFrame::create(endFrame->value() - 1u);
-            }
+    std::array<audio::StereoBusInput, kMaxHydratedTracks> buses{};
+    std::size_t busCount = 0u;
+    for (auto& slot : tracks_) {
+        if (!renderTrackSlot(slot, beginFrame, *endFrame, n)) {
+            return std::unexpected(ShellError::AudioBlockFailure);
         }
-    };
-
-    std::size_t tr1SampCount = 0;
-    if (tr1Count > 0u) {
-        auto mapped = core::rt::mapSampleEventsInto(
-            clock_, std::span<const core::TimedEvent>{tr1Ticks_.data(), tr1Count}, tr1Samples_);
-        if (!mapped) return std::unexpected(ShellError::AudioBlockFailure);
-        tr1SampCount = *mapped;
-        clampSampleEvents(std::span<core::SampleEvent>{tr1Samples_.data(), tr1SampCount});
+        buses[busCount++] = audio::StereoBusInput{
+            std::span<const float>{slot.busL.data(), n},
+            std::span<const float>{slot.busR.data(), n},
+            slot.gain, slot.pan, slot.delaySend, slot.reverbSend};
     }
 
-    std::size_t tr2SampCount = 0;
-    if (tr2Count > 0u) {
-        auto mapped = core::rt::mapSampleEventsInto(
-            clock_, std::span<const core::TimedEvent>{tr2Ticks_.data(), tr2Count}, tr2Samples_);
-        if (!mapped) return std::unexpected(ShellError::AudioBlockFailure);
-        tr2SampCount = *mapped;
-        clampSampleEvents(std::span<core::SampleEvent>{tr2Samples_.data(), tr2SampCount});
-    }
-
-    audio::StereoBufferView b1{std::span<float>{bus1L_.data(), n}, std::span<float>{bus1R_.data(), n}};
-    audio::StereoBufferView b2{std::span<float>{bus2L_.data(), n}, std::span<float>{bus2R_.data(), n}};
-
-    if (!subtractive_.renderStereoBlock(
-            beginFrame, *endFrame,
-            std::span<const core::SampleEvent>{tr1Samples_.data(), tr1SampCount}, b1)) {
-        return std::unexpected(ShellError::AudioBlockFailure);
-    }
-    if (!fm_.renderStereoBlock(
-            beginFrame, *endFrame,
-            std::span<const core::SampleEvent>{tr2Samples_.data(), tr2SampCount}, b2)) {
-        return std::unexpected(ShellError::AudioBlockFailure);
-    }
-
-    const std::array<audio::StereoBusInput, 2> buses{
-        audio::StereoBusInput{b1.left, b1.right, 0.7f, -0.2f, 0.15f, 0.2f},
-        audio::StereoBusInput{b2.left, b2.right, 0.6f, 0.2f, 0.1f, 0.2f}
-    };
-    if (!mixer_.mixAndProcess(buses, out)) {
+    if (busCount == 0u) {
+        std::fill(out.left.begin(), out.left.end(), 0.0f);
+        std::fill(out.right.begin(), out.right.end(), 0.0f);
+    } else if (!mixer_.mixAndProcess(std::span<const audio::StereoBusInput>{buses.data(), busCount}, out)) {
         return std::unexpected(ShellError::AudioBlockFailure);
     }
 

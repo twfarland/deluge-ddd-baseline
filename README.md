@@ -29,15 +29,15 @@ src/adapters/
   dsp/                    Q31 fixed-point DSP adapter boundary
   io/                     MIDI / MPE / CV / Gate / Clock adapters
   ui/                     Semantic gesture interpreter & OLED / 7-segment numeric view models
-  media/                  LRU cluster sample cache & audio media region boundaries
-  platform/               Bare-metal DelugeApplicationShell, zero-alloc SPSC ISR queue,
-                          /DELUGE_DDD/ SD sandbox policy & RZ/A1L bare-metal link harness
-tests/core/               Deterministic host, allocation-failure, zero-alloc RT, 10,000-block
-                          soak battery (`CoreLayer4Battery`) & ARMv7-A/QEMU tests
+  media/                  LRU cluster sample cache, RIFF WAV codec (16/24-bit PCM & 32-bit float) & audio regions
+  platform/               Bare-metal multi-track DelugeApplicationShell (up to 16 hydrated engines),
+                          zero-alloc SPSC ISR queue, /DELUGE_DDD/ SD sandbox & bare-metal Cortex-A9 QEMU harness
+tests/core/               Deterministic host, allocation-failure, zero-alloc RT, 10,000-block soak battery
+                          (`CoreLayer4Battery`), real-SD song audition CLI (`CoreSongAudition`) & ARMv7-A/QEMU tests
 docs/rethink/             Scope, ADRs, behavioral contracts, roadmaps, ledgers, legacy deletion
                           map, manual on-Deluge QA scripts (`qa/00`..`04`), and task queue
-scripts/rethink/          Plan checker, SHA-256 SD backup/stage/restore CLI (`sd_backup.py`),
-                          Docker host/ARM/bare-metal verification scripts & harness tests
+scripts/rethink/          Plan checker, code hygiene guard (`check_code_hygiene.py`), SHA-256 SD backup/stage/restore
+                          CLI (`sd_backup.py`), interactive PC OLED/pad simulator (`deluge_sim.py`), Docker scripts
 src/deluge/               Untouched legacy firmware tree (reference until Layer 5 deletion)
 ```
 
@@ -56,25 +56,28 @@ src/deluge/               Untouched legacy firmware tree (reference until Layer 
 ## Verification
 
 ```sh
-# Plan consistency & harness + SD backup CLI tests (host Python — 111 tests)
+# Plan consistency, code-hygiene modularity guard & Python tests (113 tests)
 python scripts/rethink/check_plan.py
+python scripts/rethink/check_code_hygiene.py
 python -m unittest discover -s scripts/rethink -p "test_*.py"
 
-# Preserve your existing Deluge SD card before any hardware testing
+# Preserve your existing Deluge SD card & audition your songs on PC before touching hardware
 python scripts/rethink/sd_backup.py backup --sd <SD_MOUNT> --out <BACKUP_DIR>
 python scripts/rethink/sd_backup.py verify --sd <SD_MOUNT> --backup <BACKUP_DIR>
+python scripts/rethink/deluge_sim.py --sd <BACKUP_DIR>/files --port 8765
 
-# 64-bit Debug, 32-bit Debug, and 64-bit ASan/UBSan/LSan (Docker GCC 14 — 19/19, 19/19, 18/18)
+# 64-bit Debug, 32-bit Debug, and 64-bit ASan/UBSan/LSan (Docker GCC 14 — 20/20, 20/20, 19/19)
 docker build -t deluge-rethink:local -f scripts/rethink/Dockerfile scripts/rethink
 docker run --rm -v "$PWD:/workspace:ro" deluge-rethink:local bash /workspace/scripts/rethink/check_host.sh /workspace
 
-# ARMv7-A Cortex-A9/NEON cross-compile, footprint, and qemu-arm tests (19/19)
+# ARMv7-A Cortex-A9/NEON cross-compile, footprint, and qemu-arm tests (20/20)
 docker build -t deluge-rethink-arm:local -f scripts/rethink/Dockerfile.arm scripts/rethink
 docker run --rm -v "$PWD:/workspace:ro" deluge-rethink-arm:local bash /workspace/scripts/rethink/check_arm.sh /workspace
 
-# Bare-metal arm-none-eabi 14.2.rel1 RZ/A1L ELF link & memory budget verification
+# Bare-metal arm-none-eabi 14.2.rel1 RZ/A1L ELF link + zero-OS Cortex-A9 qemu-system-arm execution
 docker build -t deluge-rethink-baremetal:local -f scripts/rethink/Dockerfile.baremetal scripts/rethink
 docker run --rm -v "$PWD:/workspace:ro" deluge-rethink-baremetal:local bash /workspace/scripts/rethink/check_baremetal.sh /workspace
+docker run --rm -v "$PWD:/workspace:ro" deluge-rethink-baremetal:local bash /workspace/scripts/rethink/check_qemu_baremetal.sh /workspace
 ```
 
 ## Key Documents

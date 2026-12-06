@@ -1,9 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include "host_storage.hpp"
 #include "platform_shell.hpp"
 #include "sd_safety.hpp"
+#include "wav_codec.hpp"
 #include "CppUTest/TestHarness.h"
 #include <array>
 #include <cmath>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
 #include <map>
 #include <string>
 #include <vector>
@@ -226,4 +231,131 @@ TEST(Layer4PlatformAndSafety, ApplicationShellProcessesSpscCommandsAndRendersBou
     CHECK(shell.isrStats().eventsScheduled > 0u);
     CHECK(shell.transportPlaying());
     CHECK(energy > 0.5);
+}
+
+TEST(Layer4PlatformAndSafety, WavCodecRoundTrips16Bit24BitFloatAndRejectsMalformed) {
+    using namespace deluge::adapters::media;
+
+    // 1. 16-bit stereo encode -> decode roundtrip.
+    std::vector<float> l(64), r(64);
+    for (std::size_t i = 0; i < 64; ++i) {
+        l[i] = static_cast<float>(std::sin(6.283185307179586 * static_cast<double>(i) / 32.0) * 0.75);
+        r[i] = static_cast<float>(std::cos(6.283185307179586 * static_cast<double>(i) / 32.0) * 0.5);
+    }
+    auto wav16 = encodeStereoWav16(l, r, 44100u);
+    CHECK(wav16.has_value());
+    auto dec16 = decodeWavBytes(*wav16);
+    CHECK(dec16.has_value());
+    CHECK_EQUAL(44100u, dec16->sampleRate);
+    CHECK_EQUAL(2u, dec16->sourceChannels);
+    CHECK_EQUAL(16u, dec16->bitsPerSample);
+    CHECK_EQUAL(64u, dec16->left.size());
+    for (std::size_t i = 0; i < 64; ++i) {
+        CHECK(std::abs(dec16->left[i] - l[i]) < 0.001f);
+        CHECK(std::abs(dec16->right[i] - r[i]) < 0.001f);
+    }
+
+    // 2. 24-bit mono PCM decode with unknown JUNK chunk skipped cleanly.
+    std::vector<std::uint8_t> wav24 = {
+        'R','I','F','F', 0,0,0,0, 'W','A','V','E',
+        'J','U','N','K', 4,0,0,0, 1,2,3,4,
+        'f','m','t',' ', 16,0,0,0, 1,0, 1,0, 0x44,0xAC,0,0, 0xCC,0x04,2,0, 3,0, 24,0,
+        'd','a','t','a', 6,0,0,0,
+        0x00, 0x00, 0x40, // +0.5 in signed 24-bit
+        0x00, 0x00, 0xC0  // -0.5 in signed 24-bit
+    };
+    auto dec24 = decodeWavBytes(wav24);
+    CHECK(dec24.has_value());
+    CHECK_EQUAL(24u, dec24->bitsPerSample);
+    CHECK_EQUAL(2u, dec24->monoSamples.size());
+    CHECK(std::abs(dec24->monoSamples[0] - 0.5f) < 0.001f);
+    CHECK(std::abs(dec24->monoSamples[1] + 0.5f) < 0.001f);
+
+    // 3. 32-bit IEEE float mono decode.
+    std::vector<std::uint8_t> wavF = {
+        'R','I','F','F', 0,0,0,0, 'W','A','V','E',
+        'f','m','t',' ', 16,0,0,0, 3,0, 1,0, 0x44,0xAC,0,0, 0x10,0xB1,2,0, 4,0, 32,0,
+        'd','a','t','a', 4,0,0,0, 0,0,0,0
+    };
+    const float sampleVal = -0.25f;
+    std::memcpy(wavF.data() + wavF.size() - 4, &sampleVal, sizeof(float));
+    auto decF = decodeWavBytes(wavF);
+    CHECK(decF.has_value());
+    CHECK_EQUAL(32u, decF->bitsPerSample);
+    CHECK(std::abs(decF->monoSamples[0] + 0.25f) < 0.0001f);
+
+    // 4. Malformed, truncated, and frame-limit rejections.
+    std::array<std::uint8_t, 4> tiny{1, 2, 3, 4};
+    CHECK(!decodeWavBytes(tiny).has_value());
+    auto truncated = std::span<const std::uint8_t>(wav16->data(), wav16->size() - 5);
+    CHECK(!decodeWavBytes(truncated).has_value());
+    CHECK(!decodeWavBytes(*wav16, 16u).has_value()); // exceeds maxFrames=16
+}
+
+TEST(Layer4PlatformAndSafety, MultiTrackXmlHydrationWithRealWavSamplesAndHostSandbox) {
+    namespace fs = std::filesystem;
+    const fs::path root = fs::temp_directory_path() / "deluge_ddd_layer4_host_test";
+    std::error_code ec;
+    fs::remove_all(root, ec);
+    fs::create_directories(root / "SONGS", ec);
+    fs::create_directories(root / "SAMPLES", ec);
+
+    std::vector<float> hit(512, 0.0f);
+    for (std::size_t i = 0; i < 512; ++i) {
+        hit[i] = static_cast<float>(std::sin(6.283185307179586 * static_cast<double>(i) / 32.0) * 0.8);
+    }
+    auto wavBytes = *deluge::adapters::media::encodeStereoWav16(hit, hit, 44100u);
+    {
+        std::ofstream ofs(root / "SAMPLES" / "HIT.WAV", std::ios::binary);
+        ofs.write(reinterpret_cast<const char*>(wavBytes.data()), static_cast<std::streamsize>(wavBytes.size()));
+    }
+
+    const std::string xml =
+        "<song firmwareVersion=\"4.1.4\" timePerTimerTick=\"919\">\n"
+        "  <instruments>\n"
+        "    <sound name=\"Lead\"><osc1 type=\"saw\" /><osc2 type=\"square\" /></sound>\n"
+        "    <sound name=\"FmBass\" mode=\"fm\"><osc1 type=\"fm\" /></sound>\n"
+        "    <sound name=\"WtPad\"><osc1 type=\"wavetable\" /></sound>\n"
+        "    <kit name=\"MyKit\"><soundSources><sound name=\"Hit\"><osc1 type=\"sample\" fileName=\"samples/hit.wav\" /></sound></soundSources></kit>\n"
+        "  </instruments>\n"
+        "  <sections><section id=\"0\" numRepeats=\"-1\" /></sections>\n"
+        "  <sessionClips>\n"
+        "    <instrumentClip instrumentPresetName=\"Lead\" length=\"8\" section=\"0\"><noteRows><noteRow y=\"60\" noteDataWithLift=\"0x0000000000000004644014\" /></noteRows></instrumentClip>\n"
+        "    <instrumentClip instrumentPresetName=\"FmBass\" length=\"8\" section=\"0\"><noteRows><noteRow y=\"48\" noteDataWithLift=\"0x0000000000000004644014\" /></noteRows></instrumentClip>\n"
+        "    <instrumentClip instrumentPresetName=\"WtPad\" length=\"8\" section=\"0\"><noteRows><noteRow y=\"55\" noteDataWithLift=\"0x0000000000000008644014\" /></noteRows></instrumentClip>\n"
+        "    <instrumentClip instrumentPresetName=\"MyKit\" length=\"8\" section=\"0\"><noteRows><noteRow y=\"36\" length=\"4\" noteDataWithLift=\"0x0000000000000002784014\" /></noteRows></instrumentClip>\n"
+        "  </sessionClips>\n"
+        "</song>\n";
+    {
+        std::ofstream ofs(root / "SONGS" / "TEST.XML", std::ios::binary);
+        ofs << xml;
+    }
+
+    deluge::host::HostDirectoryStorageBackend hostStore(root);
+    auto loaded = DelugeApplicationShell::createFromSongFile("/songs/test.xml", hostStore);
+    CHECK(loaded.has_value());
+    auto& [shell, summary] = *loaded;
+    CHECK_EQUAL(4u, summary.hydratedTracks);
+    CHECK_EQUAL(1u, summary.wavSamplesLoaded);
+    CHECK(*shell.hydratedEngineKind(0) == HydratedEngineKind::Subtractive);
+    CHECK(*shell.hydratedEngineKind(1) == HydratedEngineKind::Fm);
+    CHECK(*shell.hydratedEngineKind(2) == HydratedEngineKind::Wavetable);
+    CHECK(*shell.hydratedEngineKind(3) == HydratedEngineKind::SampleKit);
+
+    std::array<float, 128> outL{}, outR{};
+    double e = 0.0;
+    for (int b = 0; b < 24; ++b) {
+        CHECK(shell.processAudioIsrBlock({outL, outR}).has_value());
+        for (std::size_t i = 0; i < 128; ++i) e += static_cast<double>(outL[i]) * outL[i];
+    }
+    CHECK(e > 0.1);
+
+    // Host storage refuses direct write outside /DELUGE_DDD/ and redirects saveSongSandboxed safely.
+    CHECK(!hostStore.writeTextFile("/SONGS/TEST.XML", "OVERWRITE").has_value());
+    auto saved = shell.saveSongSandboxed("/SONGS/TEST.XML", hostStore);
+    CHECK(saved.has_value());
+    CHECK(*saved == "/DELUGE_DDD/SONGS/TEST.XML");
+    CHECK(*hostStore.readTextFile("/SONGS/TEST.XML") == xml);
+
+    fs::remove_all(root, ec);
 }

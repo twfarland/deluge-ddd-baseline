@@ -45,7 +45,17 @@ All commands were executed directly against the repository tree (no skipped or d
 
 **Zero bytes of static mutable `.data` or `.bss`** exist in any of the seven new C++23 libraries.
 
-## 4. Layer 5 Handoff — Physical On-Deluge Bring-Up (`T048`–`T050`)
+## 4. PC Pre-Hardware Hardening Addendum (Multi-Track Hydration, WAV Codec, Zero-OS Bare-Metal QEMU & Modularity Refactor)
+
+Following Layer 4 completion, an additional PC pre-hardware tightening pass strengthened everything verifiable without physical RZ/A1L silicon:
+
+- **RIFF WAV Codec (`src/adapters/media/wav_codec.{hpp,cpp}`):** Pure byte-span 16-bit PCM, 24-bit PCM, and 32-bit IEEE float mono/stereo decoder + canonical 16-bit stereo encoder.
+- **Full Multi-Track Official 4.x XML → Layer 3 DSP Hydration (`src/adapters/platform/platform_shell.{hpp,cpp}`):** `DelugeApplicationShell` dynamically hydrates up to 16 simultaneous tracks (Subtractive, 2-op FM, Wavetable, WAV-backed Multisample/Kit with fallback drum synth) via `createFromSongFile(...)` while maintaining **0 heap allocations** in `processAudioIsrBlock` across all 4 engine types simultaneously.
+- **PC Song Audition & Batch-Audit CLI (`CoreSongAudition`, 20th CTest target) + Interactive Browser 128x48 OLED & Pad Simulator (`scripts/rethink/deluge_sim.py`):** Loads real backed-up `/SONGS/*.XML` + `/SAMPLES/*.WAV` strictly read-only, renders playable `.wav` previews, batch-audits entire SD song libraries, and confines saves to `/DELUGE_DDD/`.
+- **Zero-OS Bare-Metal Cortex-A9 Execution (`scripts/rethink/check_qemu_baremetal.sh`):** Boots a raw `arm-none-eabi` Cortex-A9 ELF (`qemu_vexpress_a9_boot.S` enabling CP10/CP11 VFPv3/NEON + C++ `__libc_init_array`) under `qemu-system-arm -M vexpress-a9` (no Linux kernel / no glibc), executing 4-track synthesis (8,192 stereo frames), SPSC stutter, `SdPathPolicy`, and WAV round-trip (`BAREMETAL_QEMU_CORTEX_A9_PASSED`, exit `0`).
+- **Modularity & Hygiene Guard (`scripts/rethink/check_code_hygiene.py`):** Decomposed the five longest functions across `official_xml_importer.cpp`, `official_xml_exporter.cpp`, `subtractive_engine.cpp`, `sample_looper_engine.cpp`, and `platform_shell.cpp` into single-responsibility helpers and verified **20/20** CTest on 64-bit/32-bit/ARMv7-A (`19/19` ASan+UBSan+LSan), **113/113** Python tests, and `201,760 B .text` / **0 B `.data`/`.bss`** bare-metal RZ/A1L ELF footprint.
+
+## 5. Layer 5 Handoff — Physical On-Deluge Bring-Up (`T048`–`T050`)
 
 Layer 4 completes everything verifiable without physical RZ/A1L hardware. Layer 5 (`pending`) covers:
 1. **`T048`:** Wire concrete RZ/A1L peripheral drivers (I2S SSI DMA audio, PIC UART pad/encoder, OLED SPI / 7-segment display, MIDI UART/USB, DAC CV/Gate, FatFs SD-sandboxed backend) into `DelugeApplicationShell` and emit a Shift-bootable `.bin` image with `/DELUGE_DDD/` write isolation enabled by default.

@@ -76,6 +76,94 @@ float SampleVoiceEngine::readLinear(
     return pair[0] + (pair[1] - pair[0]) * frac;
 }
 
+std::expected<void, EngineError> SampleVoiceEngine::applyEvent(const core::SampleEvent& ev, double sr) noexcept {
+    if (ev.kind == core::EventKind::On) {
+        std::size_t zoneIdx = zones_.size();
+        for (std::size_t z = 0; z < zones_.size(); ++z) {
+            if (ev.pitch.value() >= zones_[z].minPitch && ev.pitch.value() <= zones_[z].maxPitch) {
+                zoneIdx = z;
+                break;
+            }
+        }
+        if (zoneIdx == zones_.size()) return {}; // unmapped pitch skipped cleanly
+
+        std::size_t freeIdx = voices_.size();
+        for (std::size_t i = 0; i < voices_.size(); ++i) {
+            if (voices_[i].active && voices_[i].identity == ev.identity) {
+                return std::unexpected(EngineError::DuplicateVoiceIdentity);
+            }
+            if (!voices_[i].active && freeIdx == voices_.size()) freeIdx = i;
+        }
+        if (freeIdx == voices_.size()) return std::unexpected(EngineError::VoiceCapacityExceeded);
+
+        const auto& zone = zones_[zoneIdx];
+        auto& v = voices_[freeIdx];
+        v = VoiceSlot{};
+        v.active = true;
+        v.zoneIndex = zoneIdx;
+        v.identity = ev.identity;
+        v.pitch = ev.pitch;
+        v.velocityNorm = static_cast<float>(ev.velocity.value()) / 127.0f;
+        const double rateScale = static_cast<double>(zone.asset.sampleRate.value()) / sr;
+        const double semiDiff = static_cast<double>(ev.pitch.value() - zone.rootPitch);
+        v.pitchStep = rateScale * std::exp2(semiDiff / 12.0);
+        v.grainPhaseB = kOlaHopSize;
+        return {};
+    }
+
+    for (auto& v : voices_) {
+        if (v.active && v.identity == ev.identity) {
+            if (zones_[v.zoneIndex].mode == SamplePlayMode::Once) return {};
+            if (v.releasing) return std::unexpected(EngineError::DuplicateVoiceOff);
+            v.releasing = true;
+            return {};
+        }
+    }
+    return {}; // one-shot voice may already have finished naturally
+}
+
+void SampleVoiceEngine::stepVoiceSample(
+    VoiceSlot& v, const core::media::SampleFrameReader& reader,
+    float& mixL, float& mixR) noexcept {
+    const auto& zone = zones_[v.zoneIndex];
+    const std::uint64_t total = zone.asset.totalFrames.value();
+    const std::uint64_t loopEnd = (zone.loopEnd == 0u) ? total : zone.loopEnd;
+
+    float sample = 0.0f;
+    if (zone.mode == SamplePlayMode::Stretch) {
+        const float sA = readLinear(reader, zone, v.grainPosA) * hannWindow_[v.grainPhaseA];
+        const float sB = readLinear(reader, zone, v.grainPosB) * hannWindow_[v.grainPhaseB];
+        sample = sA + sB;
+        v.grainPosA += v.pitchStep;
+        v.grainPosB += v.pitchStep;
+        v.stretchAnchor += static_cast<double>(zone.stretchRatio);
+        if (++v.grainPhaseA >= kOlaGrainSize) { v.grainPhaseA = 0; v.grainPosA = v.stretchAnchor; }
+        if (++v.grainPhaseB >= kOlaGrainSize) { v.grainPhaseB = 0; v.grainPosB = v.stretchAnchor; }
+        if (v.stretchAnchor >= static_cast<double>(total)) v.active = false;
+    } else {
+        sample = readLinear(reader, zone, v.readPos);
+        v.readPos += v.pitchStep;
+        if (zone.mode == SamplePlayMode::Loop && !v.releasing) {
+            if (v.readPos >= static_cast<double>(loopEnd)) {
+                const double loopSpan = static_cast<double>(loopEnd - zone.loopStart);
+                v.readPos = static_cast<double>(zone.loopStart) +
+                            std::fmod(v.readPos - static_cast<double>(zone.loopStart), loopSpan);
+            }
+        } else if (v.readPos >= static_cast<double>(total)) {
+            v.active = false;
+        }
+    }
+
+    if (v.releasing) {
+        v.releaseGain -= 1.0f / 32.0f;
+        if (v.releaseGain <= 0.0f) { v.releaseGain = 0.0f; v.active = false; }
+    }
+
+    const float out = sample * v.velocityNorm * zone.gain * v.releaseGain;
+    mixL += out * std::sqrt(0.5f * (1.0f - zone.pan));
+    mixR += out * std::sqrt(0.5f * (1.0f + zone.pan));
+}
+
 std::expected<RenderBlockResult, EngineError> SampleVoiceEngine::renderStereoBlock(
     core::SampleFrame begin,
     core::SampleFrame end,
@@ -110,133 +198,16 @@ std::expected<RenderBlockResult, EngineError> SampleVoiceEngine::renderStereoBlo
     for (std::size_t s = 0; s < frameCount; ++s) {
         const std::uint64_t curFrame = begin.value() + s;
         while (evIdx < events.size() && events[evIdx].frame.value() == curFrame) {
-            const auto& ev = events[evIdx++];
-            if (ev.kind == core::EventKind::On) {
-                std::size_t zoneIdx = zones_.size();
-                for (std::size_t z = 0; z < zones_.size(); ++z) {
-                    if (ev.pitch.value() >= zones_[z].minPitch && ev.pitch.value() <= zones_[z].maxPitch) {
-                        zoneIdx = z;
-                        break;
-                    }
-                }
-                if (zoneIdx == zones_.size()) {
-                    // Pitch unmapped in kit/multisample -> skip cleanly.
-                    continue;
-                }
-                std::size_t freeIdx = voices_.size();
-                for (std::size_t i = 0; i < voices_.size(); ++i) {
-                    if (voices_[i].active && voices_[i].identity == ev.identity) {
-                        restore();
-                        return std::unexpected(EngineError::DuplicateVoiceIdentity);
-                    }
-                    if (!voices_[i].active && freeIdx == voices_.size()) freeIdx = i;
-                }
-                if (freeIdx == voices_.size()) {
-                    restore();
-                    return std::unexpected(EngineError::VoiceCapacityExceeded);
-                }
-                const auto& zone = zones_[zoneIdx];
-                auto& v = voices_[freeIdx];
-                v = VoiceSlot{};
-                v.active = true;
-                v.zoneIndex = zoneIdx;
-                v.identity = ev.identity;
-                v.pitch = ev.pitch;
-                v.velocityNorm = static_cast<float>(ev.velocity.value()) / 127.0f;
-                const double rateScale = static_cast<double>(zone.asset.sampleRate.value()) / sr;
-                const double semiDiff = static_cast<double>(ev.pitch.value() - zone.rootPitch);
-                v.pitchStep = rateScale * std::exp2(semiDiff / 12.0);
-                v.readPos = 0.0;
-                v.stretchAnchor = 0.0;
-                v.grainPosA = 0.0;
-                v.grainPosB = 0.0;
-                v.grainPhaseA = 0;
-                v.grainPhaseB = kOlaHopSize;
-            } else {
-                std::size_t matchIdx = voices_.size();
-                for (std::size_t i = 0; i < voices_.size(); ++i) {
-                    if (voices_[i].active && voices_[i].identity == ev.identity) {
-                        matchIdx = i;
-                        break;
-                    }
-                }
-                if (matchIdx == voices_.size()) {
-                    // One-shot voices may already have finished naturally before Off arrives.
-                    continue;
-                }
-                auto& v = voices_[matchIdx];
-                const auto& zone = zones_[v.zoneIndex];
-                if (zone.mode == SamplePlayMode::Once) {
-                    // ONCE plays to sample end regardless of Off.
-                    continue;
-                }
-                if (v.releasing) {
-                    restore();
-                    return std::unexpected(EngineError::DuplicateVoiceOff);
-                }
-                v.releasing = true;
+            if (auto res = applyEvent(events[evIdx++], sr); !res) {
+                restore();
+                return std::unexpected(res.error());
             }
         }
-
         float mixL = 0.0f;
         float mixR = 0.0f;
-
         for (auto& v : voices_) {
-            if (!v.active) continue;
-            const auto& zone = zones_[v.zoneIndex];
-            const std::uint64_t total = zone.asset.totalFrames.value();
-            const std::uint64_t loopEnd = (zone.loopEnd == 0u) ? total : zone.loopEnd;
-
-            float sample = 0.0f;
-            if (zone.mode == SamplePlayMode::Stretch) {
-                // Deterministic 50%-overlap Hann-windowed OLA time-stretch.
-                const float sA = readLinear(reader, zone, v.grainPosA) * hannWindow_[v.grainPhaseA];
-                const float sB = readLinear(reader, zone, v.grainPosB) * hannWindow_[v.grainPhaseB];
-                sample = sA + sB;
-
-                v.grainPosA += v.pitchStep;
-                v.grainPosB += v.pitchStep;
-                v.stretchAnchor += static_cast<double>(zone.stretchRatio);
-                if (++v.grainPhaseA >= kOlaGrainSize) {
-                    v.grainPhaseA = 0;
-                    v.grainPosA = v.stretchAnchor;
-                }
-                if (++v.grainPhaseB >= kOlaGrainSize) {
-                    v.grainPhaseB = 0;
-                    v.grainPosB = v.stretchAnchor;
-                }
-                if (v.stretchAnchor >= static_cast<double>(total)) {
-                    v.active = false;
-                }
-            } else {
-                sample = readLinear(reader, zone, v.readPos);
-                v.readPos += v.pitchStep;
-                if (zone.mode == SamplePlayMode::Loop && !v.releasing) {
-                    if (v.readPos >= static_cast<double>(loopEnd)) {
-                        const double loopSpan = static_cast<double>(loopEnd - zone.loopStart);
-                        v.readPos = static_cast<double>(zone.loopStart) +
-                                    std::fmod(v.readPos - static_cast<double>(zone.loopStart), loopSpan);
-                    }
-                } else if (v.readPos >= static_cast<double>(total)) {
-                    v.active = false;
-                }
-            }
-
-            if (v.releasing) {
-                v.releaseGain -= 1.0f / 32.0f; // smooth 32-frame de-click release
-                if (v.releaseGain <= 0.0f) {
-                    v.releaseGain = 0.0f;
-                    v.active = false;
-                }
-            }
-
-            const float out = sample * v.velocityNorm * zone.gain * v.releaseGain;
-            const float gainL = std::sqrt(0.5f * (1.0f - zone.pan));
-            const float gainR = std::sqrt(0.5f * (1.0f + zone.pan));
-            mixL += out * gainL;
-            mixR += out * gainR;
+            if (v.active) stepVoiceSample(v, reader, mixL, mixR);
         }
-
         stereoOut.left[s] = std::clamp(mixL, -1.0f, 1.0f);
         stereoOut.right[s] = std::clamp(mixR, -1.0f, 1.0f);
     }

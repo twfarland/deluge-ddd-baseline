@@ -130,205 +130,194 @@ std::uint8_t encodeOfficialConditionByte(core::Condition condition) noexcept {
     return static_cast<std::uint8_t>(21u + offset + (it.numerator() - 1u));
 }
 
-std::expected<std::string, ExportError> exportOfficialSongXml(
+struct ClipExportRef final {
+    std::size_t trackIndex;
+    const core::ClipDefinition* clipDef;
+    core::ClipId clipId;
+    std::uint8_t sectionId;
+};
+
+std::expected<void, ExportError> validateSongExportInputs(
     const core::Project& project,
     std::span<const ImportedPatchSummary> trackPatches,
-    const std::optional<core::Arrangement>& arrangement,
-    std::string_view firmwareVersion,
-    std::size_t maxOutputBytes) {
-    if (trackPatches.size() != project.tracks().size()) {
-        return std::unexpected(ExportError::PatchCountMismatch);
-    }
+    const std::optional<core::Arrangement>& arrangement) {
+    if (trackPatches.size() != project.tracks().size()) return std::unexpected(ExportError::PatchCountMismatch);
 
     std::set<std::string_view> seenNames;
     for (const auto& patch : trackPatches) {
         if (patch.name.empty()) return std::unexpected(ExportError::InvalidPatchName);
-        if (!seenNames.insert(patch.name).second) {
-            return std::unexpected(ExportError::DuplicatePatchName);
-        }
+        if (!seenNames.insert(patch.name).second) return std::unexpected(ExportError::DuplicatePatchName);
     }
+    if (!arrangement.has_value()) return {};
 
-    if (arrangement.has_value()) {
-        for (const auto& reg : arrangement->regions()) {
-            bool valid = false;
-            for (const auto& tr : project.tracks()) {
-                if (tr.id() == reg.trackId) {
-                    for (const auto& cd : tr.clips()) {
-                        if (core::clipIdOf(cd) == reg.clipId) {
-                            valid = true;
-                            break;
-                        }
-                    }
-                    break;
+    for (const auto& reg : arrangement->regions()) {
+        bool valid = false;
+        for (const auto& tr : project.tracks()) {
+            if (tr.id() == reg.trackId) {
+                for (const auto& cd : tr.clips()) {
+                    if (core::clipIdOf(cd) == reg.clipId) { valid = true; break; }
                 }
+                break;
             }
-            if (!valid) return std::unexpected(ExportError::InvalidArrangement);
         }
+        if (!valid) return std::unexpected(ExportError::InvalidArrangement);
     }
+    return {};
+}
 
-    std::string out;
-    if (!appendStr(out, "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<song firmwareVersion=\"", maxOutputBytes) ||
-        !appendEscaped(out, firmwareVersion, maxOutputBytes) ||
-        !appendStr(out, "\">\n", maxOutputBytes)) {
-        return std::unexpected(ExportError::ByteLimit);
-    }
-
-    // <instruments>
-    if (!appendStr(out, "  <instruments>\n", maxOutputBytes)) {
-        return std::unexpected(ExportError::ByteLimit);
-    }
+bool appendInstrumentsXml(
+    std::string& out, const core::Project& project,
+    std::span<const ImportedPatchSummary> trackPatches, std::size_t maxBytes) {
+    if (!appendStr(out, "  <instruments>\n", maxBytes)) return false;
     for (std::size_t i = 0; i < project.tracks().size(); ++i) {
         const auto& tr = project.tracks()[i];
         const auto& patch = trackPatches[i];
         if (tr.kind() == core::TrackKind::Synth) {
-            if (!appendSoundBody(out, patch, "    ", maxOutputBytes)) {
-                return std::unexpected(ExportError::ByteLimit);
-            }
+            if (!appendSoundBody(out, patch, "    ", maxBytes)) return false;
         } else {
-            if (!appendStr(out, "    <kit name=\"", maxOutputBytes) ||
-                !appendEscaped(out, patch.name, maxOutputBytes) ||
-                !appendStr(out, "\" />\n", maxOutputBytes)) {
-                return std::unexpected(ExportError::ByteLimit);
+            if (!appendStr(out, "    <kit name=\"", maxBytes) ||
+                !appendEscaped(out, patch.name, maxBytes) ||
+                !appendStr(out, "\" />\n", maxBytes)) {
+                return false;
             }
         }
     }
-    if (!appendStr(out, "  </instruments>\n", maxOutputBytes)) {
-        return std::unexpected(ExportError::ByteLimit);
-    }
+    return appendStr(out, "  </instruments>\n", maxBytes);
+}
 
-    // <sections>
-    if (!appendStr(out, "  <sections>\n", maxOutputBytes)) {
-        return std::unexpected(ExportError::ByteLimit);
-    }
+bool appendSectionsXml(std::string& out, const core::Project& project, std::size_t maxBytes) {
+    if (!appendStr(out, "  <sections>\n", maxBytes)) return false;
     for (const auto& sec : project.sections()) {
         const int repeatsAttr = (sec.maxRepeats() == 0u) ? -1 : static_cast<int>(sec.maxRepeats());
-        if (!appendStr(out, "    <section id=\"", maxOutputBytes) ||
-            !appendStr(out, std::to_string(sec.id().value()), maxOutputBytes) ||
-            !appendStr(out, "\" numRepeats=\"", maxOutputBytes) ||
-            !appendStr(out, std::to_string(repeatsAttr), maxOutputBytes) ||
-            !appendStr(out, "\" />\n", maxOutputBytes)) {
-            return std::unexpected(ExportError::ByteLimit);
+        if (!appendStr(out, "    <section id=\"", maxBytes) ||
+            !appendStr(out, std::to_string(sec.id().value()), maxBytes) ||
+            !appendStr(out, "\" numRepeats=\"", maxBytes) ||
+            !appendStr(out, std::to_string(repeatsAttr), maxBytes) ||
+            !appendStr(out, "\" />\n", maxBytes)) {
+            return false;
         }
     }
-    if (!appendStr(out, "  </sections>\n", maxOutputBytes)) {
-        return std::unexpected(ExportError::ByteLimit);
-    }
+    return appendStr(out, "  </sections>\n", maxBytes);
+}
 
-    // Collect all clips ordered by ClipId ascending so re-import preserves ClipId mapping.
-    struct ClipExportRef final {
-        std::size_t trackIndex;
-        const core::ClipDefinition* clipDef;
-        core::ClipId clipId;
-        std::uint8_t sectionId;
-    };
+std::vector<ClipExportRef> collectOrderedClips(const core::Project& project) {
     std::vector<ClipExportRef> allClips;
     for (std::size_t ti = 0; ti < project.tracks().size(); ++ti) {
         for (const auto& cd : project.tracks()[ti].clips()) {
             const auto cid = core::clipIdOf(cd);
             std::uint8_t secId = 0;
             for (const auto& sec : project.sections()) {
-                for (const auto refCid : sec.clipIds()) {
-                    if (refCid == cid) {
-                        secId = sec.id().value();
-                        break;
-                    }
+                if (std::find(sec.clipIds().begin(), sec.clipIds().end(), cid) != sec.clipIds().end()) {
+                    secId = sec.id().value();
+                    break;
                 }
             }
             allClips.push_back(ClipExportRef{ti, &cd, cid, secId});
         }
     }
-    std::sort(allClips.begin(), allClips.end(), [](const ClipExportRef& a, const ClipExportRef& b) {
-        return a.clipId.value() < b.clipId.value();
-    });
+    std::sort(allClips.begin(), allClips.end(),
+              [](const ClipExportRef& a, const ClipExportRef& b) { return a.clipId.value() < b.clipId.value(); });
+    return allClips;
+}
 
-    // <sessionClips>
-    if (!appendStr(out, "  <sessionClips>\n", maxOutputBytes)) {
-        return std::unexpected(ExportError::ByteLimit);
+bool appendClipNoteRowsXml(std::string& out, const core::ClipDefinition& def, std::size_t maxBytes) {
+    if (!appendStr(out, "      <noteRows>\n", maxBytes)) return false;
+    if (const auto* synth = std::get_if<core::SynthClip>(&def)) {
+        std::map<std::int32_t, std::vector<core::Note>> byPitch;
+        for (const auto& note : synth->clip.notes()) byPitch[note.pitch().value()].push_back(note);
+        for (const auto& [yVal, rowNotes] : byPitch) {
+            if (!appendStr(out, "        <noteRow y=\"", maxBytes) ||
+                !appendStr(out, std::to_string(yVal), maxBytes) ||
+                !appendStr(out, "\" noteDataWithLift=\"", maxBytes) ||
+                !appendNoteDataWithLift(out, rowNotes, synth->clip.loopLength(), maxBytes) ||
+                !appendStr(out, "\" />\n", maxBytes)) {
+                return false;
+            }
+        }
+    } else {
+        const auto& kit = std::get<core::KitClip>(def);
+        for (const auto& row : kit.rows()) {
+            if (!appendStr(out, "        <noteRow y=\"", maxBytes) ||
+                !appendStr(out, std::to_string(row.triggerPitch().value()), maxBytes) ||
+                !appendStr(out, "\" length=\"", maxBytes) ||
+                !appendStr(out, std::to_string(row.loopLength().value()), maxBytes) ||
+                !appendStr(out, "\" noteDataWithLift=\"", maxBytes) ||
+                !appendNoteDataWithLift(out, row.notes(), row.loopLength(), maxBytes) ||
+                !appendStr(out, "\" />\n", maxBytes)) {
+                return false;
+            }
+        }
     }
-    for (const auto& ref : allClips) {
+    return appendStr(out, "      </noteRows>\n", maxBytes);
+}
+
+bool appendSessionClipsXml(
+    std::string& out, const core::Project& project,
+    std::span<const ImportedPatchSummary> trackPatches, std::size_t maxBytes) {
+    if (!appendStr(out, "  <sessionClips>\n", maxBytes)) return false;
+    for (const auto& ref : collectOrderedClips(project)) {
         const auto& patch = trackPatches[ref.trackIndex];
         const auto loopLen = core::clipLoopLengthOf(*ref.clipDef);
-        if (!appendStr(out, "    <instrumentClip instrumentPresetName=\"", maxOutputBytes) ||
-            !appendEscaped(out, patch.name, maxOutputBytes) ||
-            !appendStr(out, "\" length=\"", maxOutputBytes) ||
-            !appendStr(out, std::to_string(loopLen.value()), maxOutputBytes) ||
-            !appendStr(out, "\" section=\"", maxOutputBytes) ||
-            !appendStr(out, std::to_string(ref.sectionId), maxOutputBytes) ||
-            !appendStr(out, "\">\n", maxOutputBytes)) {
-            return std::unexpected(ExportError::ByteLimit);
+        if (!appendStr(out, "    <instrumentClip instrumentPresetName=\"", maxBytes) ||
+            !appendEscaped(out, patch.name, maxBytes) ||
+            !appendStr(out, "\" length=\"", maxBytes) ||
+            !appendStr(out, std::to_string(loopLen.value()), maxBytes) ||
+            !appendStr(out, "\" section=\"", maxBytes) ||
+            !appendStr(out, std::to_string(ref.sectionId), maxBytes) ||
+            !appendStr(out, "\">\n", maxBytes)) {
+            return false;
         }
-        if (patch.hasClipOverride) {
-            if (!appendStr(out, "      <params />\n", maxOutputBytes)) {
-                return std::unexpected(ExportError::ByteLimit);
-            }
-        }
-        if (!appendStr(out, "      <noteRows>\n", maxOutputBytes)) {
-            return std::unexpected(ExportError::ByteLimit);
-        }
-        if (const auto* synth = std::get_if<core::SynthClip>(ref.clipDef)) {
-            std::map<std::int32_t, std::vector<core::Note>> byPitch;
-            for (const auto& note : synth->clip.notes()) {
-                byPitch[note.pitch().value()].push_back(note);
-            }
-            for (const auto& [yVal, rowNotes] : byPitch) {
-                if (!appendStr(out, "        <noteRow y=\"", maxOutputBytes) ||
-                    !appendStr(out, std::to_string(yVal), maxOutputBytes) ||
-                    !appendStr(out, "\" noteDataWithLift=\"", maxOutputBytes) ||
-                    !appendNoteDataWithLift(out, rowNotes, synth->clip.loopLength(), maxOutputBytes) ||
-                    !appendStr(out, "\" />\n", maxOutputBytes)) {
-                    return std::unexpected(ExportError::ByteLimit);
-                }
-            }
-        } else {
-            const auto& kit = std::get<core::KitClip>(*ref.clipDef);
-            for (const auto& row : kit.rows()) {
-                if (!appendStr(out, "        <noteRow y=\"", maxOutputBytes) ||
-                    !appendStr(out, std::to_string(row.triggerPitch().value()), maxOutputBytes) ||
-                    !appendStr(out, "\" length=\"", maxOutputBytes) ||
-                    !appendStr(out, std::to_string(row.loopLength().value()), maxOutputBytes) ||
-                    !appendStr(out, "\" noteDataWithLift=\"", maxOutputBytes) ||
-                    !appendNoteDataWithLift(out, row.notes(), row.loopLength(), maxOutputBytes) ||
-                    !appendStr(out, "\" />\n", maxOutputBytes)) {
-                    return std::unexpected(ExportError::ByteLimit);
-                }
-            }
-        }
-        if (!appendStr(out, "      </noteRows>\n    </instrumentClip>\n", maxOutputBytes)) {
-            return std::unexpected(ExportError::ByteLimit);
+        if (patch.hasClipOverride && !appendStr(out, "      <params />\n", maxBytes)) return false;
+        if (!appendClipNoteRowsXml(out, *ref.clipDef, maxBytes) ||
+            !appendStr(out, "    </instrumentClip>\n", maxBytes)) {
+            return false;
         }
     }
-    if (!appendStr(out, "  </sessionClips>\n", maxOutputBytes)) {
+    return appendStr(out, "  </sessionClips>\n", maxBytes);
+}
+
+bool appendArrangementXml(std::string& out, const core::Arrangement& arrangement, std::size_t maxBytes) {
+    if (!appendStr(out, "  <arrangement>\n", maxBytes)) return false;
+    for (const auto& reg : arrangement.regions()) {
+        if (!appendStr(out, "    <region id=\"", maxBytes) ||
+            !appendStr(out, std::to_string(reg.id.value()), maxBytes) ||
+            !appendStr(out, "\" trackId=\"", maxBytes) ||
+            !appendStr(out, std::to_string(reg.trackId.value()), maxBytes) ||
+            !appendStr(out, "\" clipId=\"", maxBytes) ||
+            !appendStr(out, std::to_string(reg.clipId.value()), maxBytes) ||
+            !appendStr(out, "\" start=\"", maxBytes) ||
+            !appendStr(out, std::to_string(reg.start.value()), maxBytes) ||
+            !appendStr(out, "\" length=\"", maxBytes) ||
+            !appendStr(out, std::to_string(reg.length.value()), maxBytes) ||
+            !appendStr(out, "\" />\n", maxBytes)) {
+            return false;
+        }
+    }
+    return appendStr(out, "  </arrangement>\n", maxBytes);
+}
+
+std::expected<std::string, ExportError> exportOfficialSongXml(
+    const core::Project& project,
+    std::span<const ImportedPatchSummary> trackPatches,
+    const std::optional<core::Arrangement>& arrangement,
+    std::string_view firmwareVersion,
+    std::size_t maxOutputBytes) {
+    if (auto valid = validateSongExportInputs(project, trackPatches, arrangement); !valid) {
+        return std::unexpected(valid.error());
+    }
+    std::string out;
+    if (!appendStr(out, "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<song firmwareVersion=\"", maxOutputBytes) ||
+        !appendEscaped(out, firmwareVersion, maxOutputBytes) ||
+        !appendStr(out, "\">\n", maxOutputBytes) ||
+        !appendInstrumentsXml(out, project, trackPatches, maxOutputBytes) ||
+        !appendSectionsXml(out, project, maxOutputBytes) ||
+        !appendSessionClipsXml(out, project, trackPatches, maxOutputBytes)) {
         return std::unexpected(ExportError::ByteLimit);
     }
-
-    // Optional <arrangement>
-    if (arrangement.has_value()) {
-        if (!appendStr(out, "  <arrangement>\n", maxOutputBytes)) {
-            return std::unexpected(ExportError::ByteLimit);
-        }
-        for (const auto& reg : arrangement->regions()) {
-            if (!appendStr(out, "    <region id=\"", maxOutputBytes) ||
-                !appendStr(out, std::to_string(reg.id.value()), maxOutputBytes) ||
-                !appendStr(out, "\" trackId=\"", maxOutputBytes) ||
-                !appendStr(out, std::to_string(reg.trackId.value()), maxOutputBytes) ||
-                !appendStr(out, "\" clipId=\"", maxOutputBytes) ||
-                !appendStr(out, std::to_string(reg.clipId.value()), maxOutputBytes) ||
-                !appendStr(out, "\" start=\"", maxOutputBytes) ||
-                !appendStr(out, std::to_string(reg.start.value()), maxOutputBytes) ||
-                !appendStr(out, "\" length=\"", maxOutputBytes) ||
-                !appendStr(out, std::to_string(reg.length.value()), maxOutputBytes) ||
-                !appendStr(out, "\" />\n", maxOutputBytes)) {
-                return std::unexpected(ExportError::ByteLimit);
-            }
-        }
-        if (!appendStr(out, "  </arrangement>\n", maxOutputBytes)) {
-            return std::unexpected(ExportError::ByteLimit);
-        }
-    }
-
-    if (!appendStr(out, "</song>\n", maxOutputBytes)) {
+    if (arrangement.has_value() && !appendArrangementXml(out, *arrangement, maxOutputBytes)) {
         return std::unexpected(ExportError::ByteLimit);
     }
+    if (!appendStr(out, "</song>\n", maxOutputBytes)) return std::unexpected(ExportError::ByteLimit);
     return out;
 }
 

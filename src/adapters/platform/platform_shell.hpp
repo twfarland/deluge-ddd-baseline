@@ -9,9 +9,11 @@
 #include "project.hpp"
 #include "rt_step.hpp"
 #include "sample_clock.hpp"
+#include "sample_looper_engine.hpp"
 #include "sd_safety.hpp"
 #include "semantic_ui_flows.hpp"
 #include "subtractive_engine.hpp"
+#include "wav_codec.hpp"
 #include <array>
 #include <atomic>
 #include <cstddef>
@@ -83,12 +85,23 @@ private:
     std::atomic<std::size_t> tail_{0};
 };
 
-// Narrow storage contract (implemented by SD filesystem on RZ/A1L or in-memory fake on host/QEMU).
+// Narrow storage contract (implemented by SD filesystem on RZ/A1L or host/memory backend on PC).
 class PlatformStorageBackend {
 public:
     virtual ~PlatformStorageBackend() = default;
     virtual std::expected<std::string, std::string> readTextFile(std::string_view normalizedPath) const = 0;
     virtual std::expected<void, std::string> writeTextFile(std::string_view normalizedPath, std::string_view content) = 0;
+
+    virtual std::expected<std::vector<std::uint8_t>, std::string> readBinaryFile(std::string_view normalizedPath) const {
+        (void)normalizedPath;
+        return std::unexpected("binary read not implemented");
+    }
+    virtual std::expected<void, std::string> writeBinaryFile(
+        std::string_view normalizedPath, std::span<const std::uint8_t> bytes) {
+        (void)normalizedPath;
+        (void)bytes;
+        return std::unexpected("binary write not implemented");
+    }
 };
 
 // Commands pushed by Main Loop (UI/MIDI/SD) and drained lock-free by Audio ISR.
@@ -114,6 +127,22 @@ struct AudioIsrStats final {
     std::uint64_t eventsScheduled{0};
 };
 
+enum class HydratedEngineKind : std::uint8_t {
+    Subtractive = 0,
+    Fm = 1,
+    Wavetable = 2,
+    SampleKit = 3
+};
+
+struct SongLoadSummary final {
+    std::string firmwareVersion;
+    std::uint16_t bpm{120};
+    std::size_t hydratedTracks{0};
+    std::size_t wavSamplesLoaded{0};
+    std::size_t synthFallbackSamples{0};
+    std::vector<persistence::ImportDiagnostic> diagnostics;
+};
+
 enum class ShellError {
     InitFailed,
     CommandQueueFull,
@@ -123,12 +152,14 @@ enum class ShellError {
     AudioBlockFailure
 };
 
-// Top-level Composition Root wiring Layers 1-3 + SD Sandbox + SPSC Main->Audio ISR handoff.
-// Non-RT setup (`create`, `saveSongSandboxed`, `loadSongReadOnly`) may allocate;
+// Top-level Composition Root wiring Layers 1-3 + Multi-Track XML->DSP Hydration +
+// SD Sandbox + SPSC Main->Audio ISR handoff.
+// Non-RT setup (`create`, `createFromSongFile`, `saveSongSandboxed`, `loadSongReadOnly`) may allocate;
 // steady-state `processAudioIsrBlock` and `enqueueIsrCommand` perform 0 dynamic heap allocations.
 class DelugeApplicationShell final {
 public:
     static constexpr std::size_t kHardwareBlockFrames = 128; // RZ/A1L 128-frame @ 44.1 kHz (2.90 ms)
+    static constexpr std::size_t kMaxHydratedTracks = 16;
 
     static std::expected<DelugeApplicationShell, ShellError> create(
         core::Project project,
@@ -136,13 +167,22 @@ public:
         core::SampleRate sampleRate,
         core::BPM bpm,
         core::TicksPerQuarter tpqn,
+        SdPathPolicy sdPolicy = *SdPathPolicy::create(),
+        const PlatformStorageBackend* sampleStorage = nullptr);
+
+    // Non-RT read-only load + full multi-track XML->DSP + WAV sample hydration from SD/storage.
+    static std::expected<std::pair<DelugeApplicationShell, SongLoadSummary>, ShellError> createFromSongFile(
+        std::string_view requestedSongPath,
+        const PlatformStorageBackend& storage,
+        core::SampleRate sampleRate = *core::SampleRate::create(44100),
+        core::TicksPerQuarter tpqn = *core::TicksPerQuarter::create(24),
         SdPathPolicy sdPolicy = *SdPathPolicy::create());
 
     // Main-loop -> Audio-ISR lock-free enqueue (0 allocations).
     std::expected<void, ShellError> enqueueIsrCommand(IsrCommand cmd) noexcept;
 
     // Steady-state Audio ISR callback: 0 dynamic heap allocations!
-    // Processes `out.left.size()` frames (<= kHardwareBlockFrames) of stereo audio.
+    // Processes `out.left.size()` frames (<= kHardwareBlockFrames) of stereo audio across all hydrated tracks.
     std::expected<void, ShellError> processAudioIsrBlock(audio::StereoBufferView out) noexcept;
 
     // Main-loop SD-safe save: ALWAYS redirects through SdPathPolicy into /DELUGE_DDD/...
@@ -162,28 +202,63 @@ public:
     bool transportPlaying() const noexcept { return scheduler_.playing(); }
     std::optional<core::SectionId> activeSection() const noexcept { return scheduler_.activeSection(); }
     const core::Project& project() const noexcept { return project_; }
+    std::size_t hydratedTrackCount() const noexcept { return tracks_.size(); }
+    std::optional<HydratedEngineKind> hydratedEngineKind(std::size_t trackIndex) const noexcept;
+    std::size_t wavSamplesLoadedCount() const noexcept { return wavSamplesLoaded_; }
+    std::size_t synthFallbackSamplesCount() const noexcept { return synthFallbackSamples_; }
 
 private:
+    using TrackEngineVariant = std::variant<
+        audio::SubtractiveVoiceEngine,
+        audio::OriginalFmVoiceEngine,
+        audio::WavetableVoiceEngine,
+        audio::SampleVoiceEngine>;
+
+    struct HydratedTrackSlot final {
+        core::TrackId trackId{*core::TrackId::create(1)};
+        HydratedEngineKind kind{HydratedEngineKind::Subtractive};
+        TrackEngineVariant engine;
+        float gain{0.55f};
+        float pan{0.0f};
+        float delaySend{0.12f};
+        float reverbSend{0.18f};
+        std::vector<core::TimedEvent> tickEvents;
+        std::vector<core::SampleEvent> sampleEvents;
+        std::size_t tickCount{0};
+        std::array<float, kHardwareBlockFrames> busL{};
+        std::array<float, kHardwareBlockFrames> busR{};
+    };
+
     DelugeApplicationShell(
         core::Project project,
         std::vector<persistence::ImportedPatchSummary> trackPatches,
         SdPathPolicy sdPolicy,
         core::SampleClock clock,
         core::RtProjectScheduler scheduler,
-        audio::SubtractiveVoiceEngine subtractive,
-        audio::OriginalFmVoiceEngine fm,
-        audio::StereoMasterMixer mixer);
+        media::ClusterSampleCache sampleCache,
+        std::vector<HydratedTrackSlot> tracks,
+        audio::StereoMasterMixer mixer,
+        std::size_t wavSamplesLoaded,
+        std::size_t synthFallbackSamples);
 
-    void drainIsrCommands(std::size_t& tr1Count, std::size_t& tr2Count) noexcept;
+    void routeEventToTrack(const core::TrackTimedEvent& tev) noexcept;
+    void drainIsrCommands() noexcept;
+    bool renderTrackSlot(
+        HydratedTrackSlot& slot,
+        core::SampleFrame beginFrame,
+        core::SampleFrame endFrame,
+        std::size_t frameCount) noexcept;
 
     core::Project project_;
     std::vector<persistence::ImportedPatchSummary> trackPatches_;
     SdPathPolicy sdPolicy_;
     core::SampleClock clock_;
     core::RtProjectScheduler scheduler_;
-    audio::SubtractiveVoiceEngine subtractive_;
-    audio::OriginalFmVoiceEngine fm_;
+    media::ClusterSampleCache sampleCache_;
+    std::vector<HydratedTrackSlot> tracks_;
     audio::StereoMasterMixer mixer_;
+    std::size_t wavSamplesLoaded_{0};
+    std::size_t synthFallbackSamples_{0};
 
     SpscRing<IsrCommand, 64> commandQueue_{};
     AudioIsrStats stats_{};
@@ -195,16 +270,8 @@ private:
     // Explicit deterministic PRNG state owned by platform shell for probability tickets.
     std::uint32_t rngState_{0x12345678u};
 
-    // Pre-allocated audio-ISR scratch buffers (0 heap allocations during steady state).
+    // Pre-allocated audio-ISR scheduler scratch (0 heap allocations during steady state).
     std::vector<core::TrackTimedEvent> schedBuf_;
-    std::vector<core::TimedEvent> tr1Ticks_;
-    std::vector<core::TimedEvent> tr2Ticks_;
-    std::vector<core::SampleEvent> tr1Samples_;
-    std::vector<core::SampleEvent> tr2Samples_;
-    std::array<float, kHardwareBlockFrames> bus1L_{};
-    std::array<float, kHardwareBlockFrames> bus1R_{};
-    std::array<float, kHardwareBlockFrames> bus2L_{};
-    std::array<float, kHardwareBlockFrames> bus2R_{};
 };
 
 } // namespace deluge::adapters::platform

@@ -208,6 +208,137 @@ void SubtractiveVoiceEngine::triggerRelease(EnvState& st, const EnvelopeSpec& sp
     }
 }
 
+SubtractiveVoiceEngine::ModOffsets SubtractiveVoiceEngine::evaluateModMatrix(
+    const SubtractivePatchSpec& spec, const VoiceSlot& v,
+    float env2, float lfo1Val, float lfo2Val) noexcept {
+    ModOffsets out{};
+    for (std::size_t r = 0; r < spec.modRouteCount; ++r) {
+        const auto& route = spec.modRoutes[r];
+        float src = 0.0f;
+        switch (route.source) {
+            case ModSource::Env2: src = env2; break;
+            case ModSource::Lfo1: src = lfo1Val; break;
+            case ModSource::Lfo2: src = lfo2Val; break;
+            case ModSource::Velocity: src = v.velocityNorm; break;
+            case ModSource::Aftertouch: src = v.aftertouch; break;
+            case ModSource::Slide: src = v.slide; break;
+        }
+        const float amt = src * route.depth;
+        switch (route.dest) {
+            case ModDest::PitchSemitones: out.pitch += amt * 12.0f; break;
+            case ModDest::Osc2PitchSemitones: out.osc2Pitch += amt * 12.0f; break;
+            case ModDest::OscMix: out.oscMix += amt; break;
+            case ModDest::Cutoff: out.cutoff += amt; break;
+            case ModDest::Resonance: out.resonance += amt; break;
+            case ModDest::Volume: out.volume += amt; break;
+            case ModDest::Pan: out.pan += amt; break;
+        }
+    }
+    return out;
+}
+
+float SubtractiveVoiceEngine::stepFilter(
+    const SubtractivePatchSpec& spec, VoiceSlot& v,
+    float sig, float modCutoff, float modRes, double sr) noexcept {
+    if (spec.filterKind == MultiModeFilterKind::Off) return sig;
+    const float cutNorm = std::clamp(spec.cutoffNormalized + modCutoff, 0.0f, 1.0f);
+    const float resNorm = std::clamp(spec.resonanceNormalized + modRes, 0.0f, 0.95f);
+    const double cutoffHz = std::clamp(30.0 * std::pow(600.0, static_cast<double>(cutNorm)), 30.0, sr * 0.42);
+    const float g = static_cast<float>(std::tan(kPi * cutoffHz / sr));
+    const float k = 2.0f - 1.9f * resNorm;
+    const float a1 = 1.0f / (1.0f + g * (g + k));
+    const float a2 = g * a1;
+    const float a3 = g * a2;
+    const float v3 = sig - v.svfIc2eq;
+    const float v1 = a1 * v.svfIc1eq + a2 * v3;
+    const float v2 = v.svfIc2eq + a2 * v.svfIc1eq + a3 * v3;
+    v.svfIc1eq = 2.0f * v1 - v.svfIc1eq;
+    v.svfIc2eq = 2.0f * v2 - v.svfIc2eq;
+    if (spec.filterKind == MultiModeFilterKind::LowPass) return v2;
+    if (spec.filterKind == MultiModeFilterKind::BandPass) return v1;
+    return sig - k * v1 - v2; // HighPass
+}
+
+std::expected<void, EngineError> SubtractiveVoiceEngine::applyEvent(const core::SampleEvent& ev) noexcept {
+    if (ev.kind == core::EventKind::On) {
+        std::size_t freeIdx = voices_.size();
+        for (std::size_t i = 0; i < voices_.size(); ++i) {
+            if (voices_[i].active && voices_[i].identity == ev.identity) {
+                return std::unexpected(EngineError::DuplicateVoiceIdentity);
+            }
+            if (!voices_[i].active && freeIdx == voices_.size()) freeIdx = i;
+        }
+        if (freeIdx == voices_.size()) return std::unexpected(EngineError::VoiceCapacityExceeded);
+        auto& v = voices_[freeIdx];
+        v = VoiceSlot{};
+        v.active = true;
+        v.identity = ev.identity;
+        v.pitch = ev.pitch;
+        v.velocity = ev.velocity;
+        v.velocityNorm = static_cast<float>(ev.velocity.value()) / 127.0f;
+        v.ampEnv.stage = EnvStage::Attack;
+        v.modEnv.stage = EnvStage::Attack;
+        return {};
+    }
+
+    for (auto& v : voices_) {
+        if (v.active && v.identity == ev.identity) {
+            if (v.ampEnv.stage == EnvStage::Release) return std::unexpected(EngineError::DuplicateVoiceOff);
+            triggerRelease(v.ampEnv, patch_.spec().ampEnv);
+            triggerRelease(v.modEnv, patch_.spec().modEnv);
+            if (v.ampEnv.stage == EnvStage::Idle) v.active = false;
+            return {};
+        }
+    }
+    return std::unexpected(EngineError::MissingVoiceIdentity);
+}
+
+void SubtractiveVoiceEngine::renderVoiceSample(
+    VoiceSlot& v, const SubtractivePatchSpec& spec,
+    float lfo1Val, double lfo2Inc, double sr, float& mixL, float& mixR) noexcept {
+    const float env1 = stepEnv(v.ampEnv, spec.ampEnv);
+    const float env2 = stepEnv(v.modEnv, spec.modEnv);
+    const float lfo2Val = sampleWave(spec.lfo2.waveform, v.lfo2Phase, 0.5f);
+    v.lfo2Phase += lfo2Inc;
+    v.lfo2Phase -= std::floor(v.lfo2Phase);
+
+    const ModOffsets mod = evaluateModMatrix(spec, v, env2, lfo1Val, lfo2Val);
+
+    const double baseSemi = static_cast<double>(v.pitch.value()) + static_cast<double>(mod.pitch);
+    const double semi1 = baseSemi + static_cast<double>(spec.osc1.transposeSemi) +
+                         static_cast<double>(spec.osc1.detuneCents) / 100.0;
+    const double semi2 = baseSemi + static_cast<double>(spec.osc2.transposeSemi) +
+                         static_cast<double>(spec.osc2.detuneCents) / 100.0 +
+                         static_cast<double>(mod.osc2Pitch);
+    const double hz1 = std::clamp(440.0 * std::exp2((semi1 - 69.0) / 12.0), 1.0, sr * 0.45);
+    const double hz2 = std::clamp(440.0 * std::exp2((semi2 - 69.0) / 12.0), 1.0, sr * 0.45);
+
+    const float o1 = sampleWave(spec.osc1.waveform, v.osc1Phase, spec.osc1.pulseWidth);
+    const float o2 = sampleWave(spec.osc2.waveform, v.osc2Phase, spec.osc2.pulseWidth);
+    const float noise = (spec.noiseLevel > 0.0f) ? (nextNoiseFloat(rngState_) * spec.noiseLevel) : 0.0f;
+
+    v.osc1Phase += hz1 / sr;
+    const bool osc1Wrapped = (v.osc1Phase >= 1.0);
+    v.osc1Phase -= std::floor(v.osc1Phase);
+    if (spec.osc2Sync && osc1Wrapped) {
+        v.osc2Phase = 0.0;
+    } else {
+        v.osc2Phase += hz2 / sr;
+        v.osc2Phase -= std::floor(v.osc2Phase);
+    }
+
+    const float lvl1 = std::clamp(spec.osc1.level - mod.oscMix * 0.5f, 0.0f, 1.0f);
+    const float lvl2 = std::clamp(spec.osc2.level + mod.oscMix * 0.5f, 0.0f, 1.0f);
+    const float filtered = stepFilter(spec, v, o1 * lvl1 + o2 * lvl2 + noise, mod.cutoff, mod.resonance, sr);
+
+    const float outSample = filtered * std::clamp(env1 * v.velocityNorm * (1.0f + mod.volume), 0.0f, 2.0f);
+    const float pan = std::clamp(spec.pan + mod.pan, -1.0f, 1.0f);
+    mixL += outSample * std::sqrt(0.5f * (1.0f - pan));
+    mixR += outSample * std::sqrt(0.5f * (1.0f + pan));
+
+    if (v.ampEnv.stage == EnvStage::Idle) v.active = false;
+}
+
 std::expected<RenderBlockResult, EngineError> SubtractiveVoiceEngine::renderStereoBlock(
     core::SampleFrame begin,
     core::SampleFrame end,
@@ -229,11 +360,8 @@ std::expected<RenderBlockResult, EngineError> SubtractiveVoiceEngine::renderSter
         if (f < prevFrame) return std::unexpected(EngineError::UnorderedEvents);
         prevFrame = f;
     }
-    if (frameCount == 0u) {
-        return RenderBlockResult{0u, activeVoiceCount()};
-    }
+    if (frameCount == 0u) return RenderBlockResult{0u, activeVoiceCount()};
 
-    // Zero-allocation rollback snapshot using pre-allocated backupVoices_.
     for (std::size_t i = 0; i < voices_.size(); ++i) backupVoices_[i] = voices_[i];
     const double savedLfo1 = lfo1Phase_;
     const std::uint32_t savedRng = rngState_;
@@ -252,53 +380,9 @@ std::expected<RenderBlockResult, EngineError> SubtractiveVoiceEngine::renderSter
     for (std::size_t s = 0; s < frameCount; ++s) {
         const std::uint64_t curFrame = begin.value() + s;
         while (evIdx < events.size() && events[evIdx].frame.value() == curFrame) {
-            const auto& ev = events[evIdx++];
-            if (ev.kind == core::EventKind::On) {
-                std::size_t freeIdx = voices_.size();
-                for (std::size_t i = 0; i < voices_.size(); ++i) {
-                    if (voices_[i].active && voices_[i].identity == ev.identity) {
-                        restore();
-                        return std::unexpected(EngineError::DuplicateVoiceIdentity);
-                    }
-                    if (!voices_[i].active && freeIdx == voices_.size()) {
-                        freeIdx = i;
-                    }
-                }
-                if (freeIdx == voices_.size()) {
-                    restore();
-                    return std::unexpected(EngineError::VoiceCapacityExceeded);
-                }
-                auto& v = voices_[freeIdx];
-                v = VoiceSlot{};
-                v.active = true;
-                v.identity = ev.identity;
-                v.pitch = ev.pitch;
-                v.velocity = ev.velocity;
-                v.velocityNorm = static_cast<float>(ev.velocity.value()) / 127.0f;
-                v.ampEnv.stage = EnvStage::Attack;
-                v.modEnv.stage = EnvStage::Attack;
-            } else {
-                std::size_t matchIdx = voices_.size();
-                for (std::size_t i = 0; i < voices_.size(); ++i) {
-                    if (voices_[i].active && voices_[i].identity == ev.identity) {
-                        matchIdx = i;
-                        break;
-                    }
-                }
-                if (matchIdx == voices_.size()) {
-                    restore();
-                    return std::unexpected(EngineError::MissingVoiceIdentity);
-                }
-                auto& v = voices_[matchIdx];
-                if (v.ampEnv.stage == EnvStage::Release) {
-                    restore();
-                    return std::unexpected(EngineError::DuplicateVoiceOff);
-                }
-                triggerRelease(v.ampEnv, spec.ampEnv);
-                triggerRelease(v.modEnv, spec.modEnv);
-                if (v.ampEnv.stage == EnvStage::Idle) {
-                    v.active = false;
-                }
+            if (auto res = applyEvent(events[evIdx++]); !res) {
+                restore();
+                return std::unexpected(res.error());
             }
         }
 
@@ -308,109 +392,9 @@ std::expected<RenderBlockResult, EngineError> SubtractiveVoiceEngine::renderSter
 
         float mixL = 0.0f;
         float mixR = 0.0f;
-
         for (auto& v : voices_) {
-            if (!v.active) continue;
-            const float env1 = stepEnv(v.ampEnv, spec.ampEnv);
-            const float env2 = stepEnv(v.modEnv, spec.modEnv);
-            const float lfo2Val = sampleWave(spec.lfo2.waveform, v.lfo2Phase, 0.5f);
-            v.lfo2Phase += lfo2Inc;
-            v.lfo2Phase -= std::floor(v.lfo2Phase);
-
-            // Evaluate modulation matrix.
-            float modPitch = 0.0f;
-            float modOsc2Pitch = 0.0f;
-            float modOscMix = 0.0f;
-            float modCutoff = 0.0f;
-            float modRes = 0.0f;
-            float modVol = 0.0f;
-            float modPan = 0.0f;
-
-            for (std::size_t r = 0; r < spec.modRouteCount; ++r) {
-                const auto& route = spec.modRoutes[r];
-                float src = 0.0f;
-                switch (route.source) {
-                    case ModSource::Env2: src = env2; break;
-                    case ModSource::Lfo1: src = lfo1Val; break;
-                    case ModSource::Lfo2: src = lfo2Val; break;
-                    case ModSource::Velocity: src = v.velocityNorm; break;
-                    case ModSource::Aftertouch: src = v.aftertouch; break;
-                    case ModSource::Slide: src = v.slide; break;
-                }
-                const float amt = src * route.depth;
-                switch (route.dest) {
-                    case ModDest::PitchSemitones: modPitch += amt * 12.0f; break;
-                    case ModDest::Osc2PitchSemitones: modOsc2Pitch += amt * 12.0f; break;
-                    case ModDest::OscMix: modOscMix += amt; break;
-                    case ModDest::Cutoff: modCutoff += amt; break;
-                    case ModDest::Resonance: modRes += amt; break;
-                    case ModDest::Volume: modVol += amt; break;
-                    case ModDest::Pan: modPan += amt; break;
-                }
-            }
-
-            const double baseSemi = static_cast<double>(v.pitch.value()) + static_cast<double>(modPitch);
-            const double semi1 = baseSemi + static_cast<double>(spec.osc1.transposeSemi) +
-                                 static_cast<double>(spec.osc1.detuneCents) / 100.0;
-            const double semi2 = baseSemi + static_cast<double>(spec.osc2.transposeSemi) +
-                                 static_cast<double>(spec.osc2.detuneCents) / 100.0 +
-                                 static_cast<double>(modOsc2Pitch);
-
-            const double hz1 = std::clamp(440.0 * std::exp2((semi1 - 69.0) / 12.0), 1.0, sr * 0.45);
-            const double hz2 = std::clamp(440.0 * std::exp2((semi2 - 69.0) / 12.0), 1.0, sr * 0.45);
-
-            const float o1 = sampleWave(spec.osc1.waveform, v.osc1Phase, spec.osc1.pulseWidth);
-            const float o2 = sampleWave(spec.osc2.waveform, v.osc2Phase, spec.osc2.pulseWidth);
-            const float noise = (spec.noiseLevel > 0.0f) ? (nextNoiseFloat(rngState_) * spec.noiseLevel) : 0.0f;
-
-            v.osc1Phase += hz1 / sr;
-            const bool osc1Wrapped = (v.osc1Phase >= 1.0);
-            v.osc1Phase -= std::floor(v.osc1Phase);
-            if (spec.osc2Sync && osc1Wrapped) {
-                v.osc2Phase = 0.0;
-            } else {
-                v.osc2Phase += hz2 / sr;
-                v.osc2Phase -= std::floor(v.osc2Phase);
-            }
-
-            const float lvl1 = std::clamp(spec.osc1.level - modOscMix * 0.5f, 0.0f, 1.0f);
-            const float lvl2 = std::clamp(spec.osc2.level + modOscMix * 0.5f, 0.0f, 1.0f);
-            float sig = o1 * lvl1 + o2 * lvl2 + noise;
-
-            // TPT SVF (unconditionally stable across pitches 0..127 and extreme modulation).
-            if (spec.filterKind != MultiModeFilterKind::Off) {
-                const float cutNorm = std::clamp(spec.cutoffNormalized + modCutoff, 0.0f, 1.0f);
-                const float resNorm = std::clamp(spec.resonanceNormalized + modRes, 0.0f, 0.95f);
-                const double cutoffHz = std::clamp(
-                    30.0 * std::pow(600.0, static_cast<double>(cutNorm)), 30.0, sr * 0.42);
-                const float g = static_cast<float>(std::tan(kPi * cutoffHz / sr));
-                const float k = 2.0f - 1.9f * resNorm;
-                const float a1 = 1.0f / (1.0f + g * (g + k));
-                const float a2 = g * a1;
-                const float a3 = g * a2;
-                const float v3 = sig - v.svfIc2eq;
-                const float v1 = a1 * v.svfIc1eq + a2 * v3;
-                const float v2 = v.svfIc2eq + a2 * v.svfIc1eq + a3 * v3;
-                v.svfIc1eq = 2.0f * v1 - v.svfIc1eq;
-                v.svfIc2eq = 2.0f * v2 - v.svfIc2eq;
-                if (spec.filterKind == MultiModeFilterKind::LowPass) sig = v2;
-                else if (spec.filterKind == MultiModeFilterKind::BandPass) sig = v1;
-                else sig = sig - k * v1 - v2; // HighPass
-            }
-
-            const float amp = std::clamp(env1 * v.velocityNorm * (1.0f + modVol), 0.0f, 2.0f);
-            const float outSample = sig * amp;
-            const float pan = std::clamp(spec.pan + modPan, -1.0f, 1.0f);
-            const float gainL = std::sqrt(0.5f * (1.0f - pan));
-            const float gainR = std::sqrt(0.5f * (1.0f + pan));
-            mixL += outSample * gainL;
-            mixR += outSample * gainR;
-
-            if (v.ampEnv.stage == EnvStage::Idle) {
-                v.active = false;
-            }
+            if (v.active) renderVoiceSample(v, spec, lfo1Val, lfo2Inc, sr, mixL, mixR);
         }
-
         stereoOut.left[s] = std::clamp(mixL * spec.masterGain, -1.0f, 1.0f);
         stereoOut.right[s] = std::clamp(mixR * spec.masterGain, -1.0f, 1.0f);
     }

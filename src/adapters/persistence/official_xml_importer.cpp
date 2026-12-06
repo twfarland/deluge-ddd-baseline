@@ -327,14 +327,28 @@ void scanCommunityAttributesAndChildren(const XmlNode& node, std::vector<ImportD
 ImportedPatchSummary parseSoundPatchSummary(const XmlNode& soundNode) {
     ImportedPatchSummary patch;
     if (auto name = soundNode.attr("name")) patch.name = std::string(*name);
+    if (auto mode = soundNode.attr("mode")) patch.mode = std::string(*mode);
     if (const auto* osc1 = soundNode.firstChild("osc1")) {
         if (auto type = osc1->attr("type")) patch.osc1Type = std::string(*type);
+        if (auto fileName = osc1->attr("fileName")) patch.samplePath = std::string(*fileName);
+        if (patch.samplePath.empty()) {
+            if (const auto* ranges = osc1->firstChild("sampleRanges")) {
+                if (const auto* r0 = ranges->firstChild("sampleRange")) {
+                    if (auto fn = r0->attr("fileName")) patch.samplePath = std::string(*fn);
+                }
+            }
+        }
+    }
+    if (const auto* osc2 = soundNode.firstChild("osc2")) {
+        if (auto type = osc2->attr("type")) patch.osc2Type = std::string(*type);
     }
     if (const auto* params = soundNode.firstChild("defaultParams")) {
         if (auto a = params->attr("env1Attack")) patch.attack = parseInt<std::int32_t>(*a).value_or(0);
         if (auto d = params->attr("env1Decay")) patch.decay = parseInt<std::int32_t>(*d).value_or(0);
         if (auto s = params->attr("env1Sustain")) patch.sustain = parseInt<std::int32_t>(*s).value_or(0);
         if (auto r = params->attr("env1Release")) patch.release = parseInt<std::int32_t>(*r).value_or(0);
+        if (auto f = params->attr("lpfFrequency")) patch.lpfFrequency = parseInt<std::int32_t>(*f).value_or(0);
+        if (auto q = params->attr("lpfResonance")) patch.lpfResonance = parseInt<std::int32_t>(*q).value_or(0);
     }
     return patch;
 }
@@ -391,6 +405,255 @@ std::expected<std::vector<core::Note>, ImportError> parseOfficialNoteDataWithLif
     return notes;
 }
 
+struct TrackBuilder final {
+    core::TrackId id;
+    core::TrackKind kind;
+    std::string name;
+    ImportedPatchSummary patch;
+    std::vector<core::ClipDefinition> clips;
+};
+
+struct SectionSpec final {
+    core::SectionId id;
+    std::uint16_t maxRepeats;
+    std::vector<core::ClipId> clipIds;
+};
+
+std::expected<std::vector<TrackBuilder>, ImportError> parseInstrumentsSection(
+    const XmlNode& root, std::vector<ImportDiagnostic>& diagnostics) {
+    std::vector<TrackBuilder> builders;
+    std::uint32_t nextTrackId = 1;
+    const auto* instruments = root.firstChild("instruments");
+    if (!instruments) return builders;
+
+    for (const auto& inst : instruments->children) {
+        scanCommunityAttributesAndChildren(inst, diagnostics);
+        if (inst.name == "sound") {
+            auto tid = core::TrackId::create(nextTrackId++);
+            if (!tid) return std::unexpected(ImportError::DomainValidationFailed);
+            auto patch = parseSoundPatchSummary(inst);
+            builders.push_back({*tid, core::TrackKind::Synth, patch.name, std::move(patch), {}});
+        } else if (inst.name == "kit") {
+            auto tid = core::TrackId::create(nextTrackId++);
+            if (!tid) return std::unexpected(ImportError::DomainValidationFailed);
+            ImportedPatchSummary patch;
+            if (auto name = inst.attr("name")) patch.name = std::string(*name);
+            if (const auto* sources = inst.firstChild("soundSources")) {
+                for (const auto& snd : sources->children) {
+                    if (snd.name != "sound") continue;
+                    auto sp = parseSoundPatchSummary(snd);
+                    patch.drumSamplePaths.push_back(std::move(sp.samplePath));
+                }
+            }
+            builders.push_back({*tid, core::TrackKind::Kit, patch.name, std::move(patch), {}});
+        }
+    }
+    return builders;
+}
+
+std::expected<std::vector<SectionSpec>, ImportError> parseSectionsList(const XmlNode& root) {
+    std::vector<SectionSpec> specs;
+    const auto* sectionsNode = root.firstChild("sections");
+    if (!sectionsNode) return specs;
+
+    for (const auto& sec : sectionsNode->children) {
+        if (sec.name != "section") continue;
+        auto idInt = parseInt<int>(sec.attr("id").value_or(""));
+        auto repInt = parseInt<int>(sec.attr("numRepeats").value_or("-1"));
+        if (!idInt || !repInt || *repInt > std::numeric_limits<std::uint16_t>::max()) {
+            return std::unexpected(ImportError::InvalidAttributeValue);
+        }
+        auto sid = core::SectionId::create(*idInt);
+        if (!sid) return std::unexpected(ImportError::DomainValidationFailed);
+        const std::uint16_t maxRep = (*repInt <= 0) ? 0u : static_cast<std::uint16_t>(*repInt);
+        specs.push_back({*sid, maxRep, {}});
+    }
+    return specs;
+}
+
+std::expected<core::SynthClip, ImportError> parseSynthClipNode(
+    const XmlNode& clipNode,
+    core::ClipId cid,
+    core::TickDuration loopLen,
+    std::uint32_t& nextNoteId,
+    std::vector<ImportDiagnostic>& diagnostics) {
+    std::vector<core::Note> clipNotes;
+    if (const auto* rowsNode = clipNode.firstChild("noteRows")) {
+        for (const auto& rowNode : rowsNode->children) {
+            if (rowNode.name != "noteRow") continue;
+            scanCommunityAttributesAndChildren(rowNode, diagnostics);
+            const auto yInt = parseInt<std::int32_t>(rowNode.attr("y").value_or(""));
+            if (!yInt) return std::unexpected(ImportError::InvalidAttributeValue);
+            auto pitch = core::Pitch::create(*yInt);
+            if (!pitch) return std::unexpected(ImportError::DomainValidationFailed);
+            if (auto hex = rowNode.attr("noteDataWithLift")) {
+                auto parsed = parseOfficialNoteDataWithLift(*hex, *pitch, loopLen, nextNoteId, diagnostics);
+                if (!parsed) return std::unexpected(parsed.error());
+                for (auto& n : *parsed) clipNotes.push_back(std::move(n));
+            }
+        }
+    }
+    auto clip = core::Clip::create(cid, loopLen, clipNotes);
+    if (!clip) return std::unexpected(ImportError::DomainValidationFailed);
+    return core::SynthClip{std::move(*clip)};
+}
+
+std::expected<core::KitClip, ImportError> parseKitClipNode(
+    const XmlNode& clipNode,
+    core::ClipId cid,
+    core::TickDuration loopLen,
+    std::uint32_t& nextNoteId,
+    std::vector<ImportDiagnostic>& diagnostics) {
+    std::vector<core::KitRow> kitRows;
+    std::uint32_t nextRowId = 1;
+    if (const auto* rowsNode = clipNode.firstChild("noteRows")) {
+        for (const auto& rowNode : rowsNode->children) {
+            if (rowNode.name != "noteRow") continue;
+            scanCommunityAttributesAndChildren(rowNode, diagnostics);
+            const auto rowLenVal = rowNode.attr("length")
+                                       ? parseInt<std::uint32_t>(*rowNode.attr("length"))
+                                       : std::optional<std::uint32_t>(loopLen.value());
+            if (!rowLenVal) return std::unexpected(ImportError::InvalidAttributeValue);
+            auto rowLoop = core::TickDuration::create(*rowLenVal);
+            auto rid = core::DrumRowId::create(nextRowId++);
+            if (!rowLoop || !rid) return std::unexpected(ImportError::DomainValidationFailed);
+
+            std::int32_t yVal = static_cast<std::int32_t>(35u + rid->value());
+            if (auto yAttr = rowNode.attr("y")) {
+                auto parsedY = parseInt<std::int32_t>(*yAttr);
+                if (!parsedY) return std::unexpected(ImportError::InvalidAttributeValue);
+                yVal = *parsedY;
+            }
+            auto pitch = core::Pitch::create(yVal);
+            if (!pitch) return std::unexpected(ImportError::DomainValidationFailed);
+
+            std::vector<core::Note> rowNotes;
+            if (auto hex = rowNode.attr("noteDataWithLift")) {
+                auto parsed = parseOfficialNoteDataWithLift(*hex, *pitch, *rowLoop, nextNoteId, diagnostics);
+                if (!parsed) return std::unexpected(parsed.error());
+                rowNotes = std::move(*parsed);
+            }
+            auto kitRow = core::KitRow::create(*rid, *pitch, *rowLoop, rowNotes);
+            if (!kitRow) return std::unexpected(ImportError::DomainValidationFailed);
+            kitRows.push_back(std::move(*kitRow));
+        }
+    }
+    auto kitClip = core::KitClip::create(cid, loopLen, kitRows);
+    if (!kitClip) return std::unexpected(ImportError::DomainValidationFailed);
+    return std::move(*kitClip);
+}
+
+std::expected<void, ImportError> parseSessionClips(
+    const XmlNode& root,
+    std::vector<TrackBuilder>& trackBuilders,
+    std::vector<SectionSpec>& sectionSpecs,
+    std::vector<ImportDiagnostic>& diagnostics) {
+    auto findOrAddSection = [&](core::SectionId sid) -> SectionSpec& {
+        for (auto& s : sectionSpecs) {
+            if (s.id == sid) return s;
+        }
+        sectionSpecs.push_back({sid, 0u, {}});
+        return sectionSpecs.back();
+    };
+
+    std::uint32_t nextClipId = 1;
+    std::uint32_t nextNoteId = 1;
+    const auto* clipsNode = root.firstChild("sessionClips");
+    if (!clipsNode) return {};
+
+    for (const auto& clipNode : clipsNode->children) {
+        if (clipNode.name != "instrumentClip") continue;
+        scanCommunityAttributesAndChildren(clipNode, diagnostics);
+
+        const auto lenInt = parseInt<std::uint32_t>(clipNode.attr("length").value_or(""));
+        const auto secInt = parseInt<int>(clipNode.attr("section").value_or("0"));
+        if (!lenInt || !secInt) return std::unexpected(ImportError::InvalidAttributeValue);
+        auto loopLen = core::TickDuration::create(*lenInt);
+        auto sid = core::SectionId::create(*secInt);
+        auto cid = core::ClipId::create(nextClipId++);
+        if (!loopLen || !sid || !cid) return std::unexpected(ImportError::DomainValidationFailed);
+
+        const auto presetName = clipNode.attr("instrumentPresetName").value_or("");
+        auto it = std::find_if(trackBuilders.begin(), trackBuilders.end(),
+                               [&](const TrackBuilder& tb) { return tb.name == presetName; });
+        if (it == trackBuilders.end()) return std::unexpected(ImportError::DomainValidationFailed);
+
+        if (clipNode.firstChild("params") || clipNode.firstChild("modKnobs")) {
+            it->patch.hasClipOverride = true;
+            diagnostics.push_back({
+                DiagnosticSeverity::Info,
+                DiagnosticCode::ClipPatchOverridePresent,
+                "instrumentClip.params",
+                "Clip-level parameter override detected; preserved as clip-level override without mutating Track base patch"});
+        }
+
+        if (it->kind == core::TrackKind::Synth) {
+            auto sc = parseSynthClipNode(clipNode, *cid, *loopLen, nextNoteId, diagnostics);
+            if (!sc) return std::unexpected(sc.error());
+            it->clips.push_back(std::move(*sc));
+        } else {
+            auto kc = parseKitClipNode(clipNode, *cid, *loopLen, nextNoteId, diagnostics);
+            if (!kc) return std::unexpected(kc.error());
+            it->clips.push_back(std::move(*kc));
+        }
+        findOrAddSection(*sid).clipIds.push_back(*cid);
+    }
+    return {};
+}
+
+std::expected<std::optional<core::Arrangement>, ImportError> parseArrangementSection(
+    const XmlNode& root, const core::Project& project) {
+    const auto* arrNode = root.firstChild("arrangement");
+    if (!arrNode) return std::optional<core::Arrangement>{};
+
+    std::vector<core::ArrangementRegion> regions;
+    std::uint32_t autoRegionId = 1;
+    for (const auto& regNode : arrNode->children) {
+        if (regNode.name != "region") continue;
+        const auto rawId = regNode.attr("id")
+                               ? parseInt<std::uint32_t>(*regNode.attr("id"))
+                               : std::optional<std::uint32_t>(autoRegionId++);
+        const auto rawTrack = parseInt<std::uint32_t>(regNode.attr("trackId").value_or(""));
+        const auto rawClip = parseInt<std::uint32_t>(regNode.attr("clipId").value_or(""));
+        const auto rawStart = parseInt<std::uint64_t>(regNode.attr("start").value_or(""));
+        const auto rawLen = parseInt<std::uint32_t>(regNode.attr("length").value_or(""));
+        if (!rawId || !rawTrack || !rawClip || !rawStart || !rawLen) {
+            return std::unexpected(ImportError::InvalidAttributeValue);
+        }
+        auto rid = core::RegionId::create(*rawId);
+        auto tid = core::TrackId::create(*rawTrack);
+        auto cid = core::ClipId::create(*rawClip);
+        auto start = core::AbsoluteTick::create(*rawStart);
+        auto len = core::TickDuration::create(*rawLen);
+        if (!rid || !tid || !cid || !start || !len) return std::unexpected(ImportError::DomainValidationFailed);
+
+        bool refValid = false;
+        for (const auto& tr : project.tracks()) {
+            if (tr.id() == *tid) {
+                for (const auto& cd : tr.clips()) {
+                    if (core::clipIdOf(cd) == *cid) { refValid = true; break; }
+                }
+                break;
+            }
+        }
+        if (!refValid) return std::unexpected(ImportError::DomainValidationFailed);
+        regions.push_back(core::ArrangementRegion{*rid, *tid, *cid, *start, *len});
+    }
+    auto builtArr = core::Arrangement::create(regions);
+    if (!builtArr) return std::unexpected(ImportError::DomainValidationFailed);
+    return std::optional<core::Arrangement>{std::move(*builtArr)};
+}
+
+std::uint16_t parseSongBpm(const XmlNode& root) noexcept {
+    if (auto tpttAttr = root.attr("timePerTimerTick")) {
+        if (auto tptt = parseInt<std::uint64_t>(*tpttAttr); tptt && *tptt > 0u) {
+            const std::uint64_t computed = (44100ULL * 60ULL + (*tptt * 12ULL)) / (*tptt * 24ULL);
+            return static_cast<std::uint16_t>(std::clamp<std::uint64_t>(computed, 20ULL, 300ULL));
+        }
+    }
+    return 120u;
+}
+
 } // namespace
 
 std::expected<ImportedSong, ImportError> importOfficialSongXml(std::string_view xmlBytes) {
@@ -408,172 +671,19 @@ std::expected<ImportedSong, ImportError> importOfficialSongXml(std::string_view 
     }
     scanCommunityAttributesAndChildren(*root, diagnostics);
 
-    struct TrackBuilder {
-        core::TrackId id;
-        core::TrackKind kind;
-        std::string name;
-        ImportedPatchSummary patch;
-        std::vector<core::ClipDefinition> clips;
-    };
-    std::vector<TrackBuilder> trackBuilders;
-    std::uint32_t nextTrackId = 1;
-
-    if (const auto* instruments = root->firstChild("instruments")) {
-        for (const auto& inst : instruments->children) {
-            scanCommunityAttributesAndChildren(inst, diagnostics);
-            if (inst.name == "sound") {
-                auto tid = core::TrackId::create(nextTrackId++);
-                if (!tid) return std::unexpected(ImportError::DomainValidationFailed);
-                auto patch = parseSoundPatchSummary(inst);
-                trackBuilders.push_back({*tid, core::TrackKind::Synth, patch.name, std::move(patch), {}});
-            } else if (inst.name == "kit") {
-                auto tid = core::TrackId::create(nextTrackId++);
-                if (!tid) return std::unexpected(ImportError::DomainValidationFailed);
-                ImportedPatchSummary patch;
-                if (auto name = inst.attr("name")) patch.name = std::string(*name);
-                trackBuilders.push_back({*tid, core::TrackKind::Kit, patch.name, std::move(patch), {}});
-            }
-        }
-    }
-
-    // Track section -> clip assignments while parsing sessionClips.
-    struct SectionSpec {
-        core::SectionId id;
-        std::uint16_t maxRepeats;
-        std::vector<core::ClipId> clipIds;
-    };
-    std::vector<SectionSpec> sectionSpecs;
-    if (const auto* sectionsNode = root->firstChild("sections")) {
-        for (const auto& sec : sectionsNode->children) {
-            if (sec.name != "section") continue;
-            auto idInt = parseInt<int>(sec.attr("id").value_or(""));
-            auto repInt = parseInt<int>(sec.attr("numRepeats").value_or("-1"));
-            if (!idInt || !repInt || *repInt > std::numeric_limits<std::uint16_t>::max()) {
-                return std::unexpected(ImportError::InvalidAttributeValue);
-            }
-            auto sid = core::SectionId::create(*idInt);
-            if (!sid) return std::unexpected(ImportError::DomainValidationFailed);
-            const std::uint16_t maxRep = (*repInt <= 0) ? 0u : static_cast<std::uint16_t>(*repInt);
-            sectionSpecs.push_back({*sid, maxRep, {}});
-        }
-    }
-
-    auto findOrAddSection = [&](core::SectionId sid) -> SectionSpec& {
-        for (auto& s : sectionSpecs) {
-            if (s.id == sid) return s;
-        }
-        sectionSpecs.push_back({sid, 0u, {}});
-        return sectionSpecs.back();
-    };
-
-    std::uint32_t nextClipId = 1;
-    std::uint32_t nextNoteId = 1;
-
-    if (const auto* clipsNode = root->firstChild("sessionClips")) {
-        for (const auto& clipNode : clipsNode->children) {
-            if (clipNode.name != "instrumentClip") continue;
-            scanCommunityAttributesAndChildren(clipNode, diagnostics);
-
-            const auto lenInt = parseInt<std::uint32_t>(clipNode.attr("length").value_or(""));
-            const auto secInt = parseInt<int>(clipNode.attr("section").value_or("0"));
-            if (!lenInt || !secInt) return std::unexpected(ImportError::InvalidAttributeValue);
-            auto loopLen = core::TickDuration::create(*lenInt);
-            auto sid = core::SectionId::create(*secInt);
-            auto cid = core::ClipId::create(nextClipId++);
-            if (!loopLen || !sid || !cid) return std::unexpected(ImportError::DomainValidationFailed);
-
-            const auto presetName = clipNode.attr("instrumentPresetName").value_or("");
-            TrackBuilder* targetTrack = nullptr;
-            for (auto& tb : trackBuilders) {
-                if (tb.name == presetName) {
-                    targetTrack = &tb;
-                    break;
-                }
-            }
-            if (!targetTrack) return std::unexpected(ImportError::DomainValidationFailed);
-
-            // Detect clip-level patch parameter overrides (explicit ADR A023 ownership boundary).
-            if (clipNode.firstChild("params") || clipNode.firstChild("modKnobs")) {
-                targetTrack->patch.hasClipOverride = true;
-                diagnostics.push_back({
-                    DiagnosticSeverity::Info,
-                    DiagnosticCode::ClipPatchOverridePresent,
-                    "instrumentClip.params",
-                    "Clip-level parameter override detected; preserved as clip-level override without mutating Track base patch"});
-            }
-
-            if (targetTrack->kind == core::TrackKind::Synth) {
-                std::vector<core::Note> clipNotes;
-                if (const auto* rowsNode = clipNode.firstChild("noteRows")) {
-                    for (const auto& rowNode : rowsNode->children) {
-                        if (rowNode.name != "noteRow") continue;
-                        scanCommunityAttributesAndChildren(rowNode, diagnostics);
-                        const auto yInt = parseInt<std::int32_t>(rowNode.attr("y").value_or(""));
-                        if (!yInt) return std::unexpected(ImportError::InvalidAttributeValue);
-                        auto pitch = core::Pitch::create(*yInt);
-                        if (!pitch) return std::unexpected(ImportError::DomainValidationFailed);
-                        if (auto hex = rowNode.attr("noteDataWithLift")) {
-                            auto parsed = parseOfficialNoteDataWithLift(
-                                *hex, *pitch, *loopLen, nextNoteId, diagnostics);
-                            if (!parsed) return std::unexpected(parsed.error());
-                            for (auto& n : *parsed) clipNotes.push_back(std::move(n));
-                        }
-                    }
-                }
-                auto clip = core::Clip::create(*cid, *loopLen, clipNotes);
-                if (!clip) return std::unexpected(ImportError::DomainValidationFailed);
-                targetTrack->clips.push_back(core::SynthClip{std::move(*clip)});
-            } else {
-                std::vector<core::KitRow> kitRows;
-                std::uint32_t nextRowId = 1;
-                if (const auto* rowsNode = clipNode.firstChild("noteRows")) {
-                    for (const auto& rowNode : rowsNode->children) {
-                        if (rowNode.name != "noteRow") continue;
-                        scanCommunityAttributesAndChildren(rowNode, diagnostics);
-                        const auto rowLenVal = rowNode.attr("length")
-                                                   ? parseInt<std::uint32_t>(*rowNode.attr("length"))
-                                                   : std::optional<std::uint32_t>(loopLen->value());
-                        if (!rowLenVal) return std::unexpected(ImportError::InvalidAttributeValue);
-                        auto rowLoop = core::TickDuration::create(*rowLenVal);
-                        auto rid = core::DrumRowId::create(nextRowId++);
-                        if (!rowLoop || !rid) return std::unexpected(ImportError::DomainValidationFailed);
-                        // Default kit row trigger pitch maps deterministically from row index (36 + rowIndex)
-                        // unless explicit y is provided.
-                        std::int32_t yVal = static_cast<std::int32_t>(35u + rid->value());
-                        if (auto yAttr = rowNode.attr("y")) {
-                            auto parsedY = parseInt<std::int32_t>(*yAttr);
-                            if (!parsedY) return std::unexpected(ImportError::InvalidAttributeValue);
-                            yVal = *parsedY;
-                        }
-                        auto pitch = core::Pitch::create(yVal);
-                        if (!pitch) return std::unexpected(ImportError::DomainValidationFailed);
-
-                        std::vector<core::Note> rowNotes;
-                        if (auto hex = rowNode.attr("noteDataWithLift")) {
-                            auto parsed = parseOfficialNoteDataWithLift(
-                                *hex, *pitch, *rowLoop, nextNoteId, diagnostics);
-                            if (!parsed) return std::unexpected(parsed.error());
-                            rowNotes = std::move(*parsed);
-                        }
-                        auto kitRow = core::KitRow::create(*rid, *pitch, *rowLoop, rowNotes);
-                        if (!kitRow) return std::unexpected(ImportError::DomainValidationFailed);
-                        kitRows.push_back(std::move(*kitRow));
-                    }
-                }
-                auto kitClip = core::KitClip::create(*cid, *loopLen, kitRows);
-                if (!kitClip) return std::unexpected(ImportError::DomainValidationFailed);
-                targetTrack->clips.push_back(std::move(*kitClip));
-            }
-
-            findOrAddSection(*sid).clipIds.push_back(*cid);
-        }
+    auto trackBuilders = parseInstrumentsSection(*root, diagnostics);
+    if (!trackBuilders) return std::unexpected(trackBuilders.error());
+    auto sectionSpecs = parseSectionsList(*root);
+    if (!sectionSpecs) return std::unexpected(sectionSpecs.error());
+    if (auto ok = parseSessionClips(*root, *trackBuilders, *sectionSpecs, diagnostics); !ok) {
+        return std::unexpected(ok.error());
     }
 
     std::vector<core::Track> tracks;
     std::vector<ImportedPatchSummary> trackPatches;
-    tracks.reserve(trackBuilders.size());
-    trackPatches.reserve(trackBuilders.size());
-    for (auto& tb : trackBuilders) {
+    tracks.reserve(trackBuilders->size());
+    trackPatches.reserve(trackBuilders->size());
+    for (auto& tb : *trackBuilders) {
         auto tr = core::Track::create(tb.id, tb.kind, tb.clips);
         if (!tr) return std::unexpected(ImportError::DomainValidationFailed);
         tracks.push_back(std::move(*tr));
@@ -581,8 +691,8 @@ std::expected<ImportedSong, ImportError> importOfficialSongXml(std::string_view 
     }
 
     std::vector<core::Section> sections;
-    sections.reserve(sectionSpecs.size());
-    for (const auto& ss : sectionSpecs) {
+    sections.reserve(sectionSpecs->size());
+    for (const auto& ss : *sectionSpecs) {
         auto sec = core::Section::create(ss.id, ss.maxRepeats, ss.clipIds);
         if (!sec) return std::unexpected(ImportError::DomainValidationFailed);
         sections.push_back(std::move(*sec));
@@ -599,57 +709,16 @@ std::expected<ImportedSong, ImportError> importOfficialSongXml(std::string_view 
             "Legacy arrangementOnlyTracks element detected; explicit <arrangement> regions are supported"});
     }
 
-    std::optional<core::Arrangement> arrangement;
-    if (const auto* arrNode = root->firstChild("arrangement")) {
-        std::vector<core::ArrangementRegion> regions;
-        std::uint32_t autoRegionId = 1;
-        for (const auto& regNode : arrNode->children) {
-            if (regNode.name != "region") continue;
-            const auto rawId = regNode.attr("id")
-                                   ? parseInt<std::uint32_t>(*regNode.attr("id"))
-                                   : std::optional<std::uint32_t>(autoRegionId++);
-            const auto rawTrack = parseInt<std::uint32_t>(regNode.attr("trackId").value_or(""));
-            const auto rawClip = parseInt<std::uint32_t>(regNode.attr("clipId").value_or(""));
-            const auto rawStart = parseInt<std::uint64_t>(regNode.attr("start").value_or(""));
-            const auto rawLen = parseInt<std::uint32_t>(regNode.attr("length").value_or(""));
-            if (!rawId || !rawTrack || !rawClip || !rawStart || !rawLen) {
-                return std::unexpected(ImportError::InvalidAttributeValue);
-            }
-            auto rid = core::RegionId::create(*rawId);
-            auto tid = core::TrackId::create(*rawTrack);
-            auto cid = core::ClipId::create(*rawClip);
-            auto start = core::AbsoluteTick::create(*rawStart);
-            auto len = core::TickDuration::create(*rawLen);
-            if (!rid || !tid || !cid || !start || !len) {
-                return std::unexpected(ImportError::DomainValidationFailed);
-            }
-            // Verify referenced track/clip actually exists in project.
-            bool refValid = false;
-            for (const auto& tr : project->tracks()) {
-                if (tr.id() == *tid) {
-                    for (const auto& cd : tr.clips()) {
-                        if (core::clipIdOf(cd) == *cid) {
-                            refValid = true;
-                            break;
-                        }
-                    }
-                    break;
-                }
-            }
-            if (!refValid) return std::unexpected(ImportError::DomainValidationFailed);
-            regions.push_back(core::ArrangementRegion{*rid, *tid, *cid, *start, *len});
-        }
-        auto builtArr = core::Arrangement::create(regions);
-        if (!builtArr) return std::unexpected(ImportError::DomainValidationFailed);
-        arrangement = std::move(*builtArr);
-    }
+    auto arrangement = parseArrangementSection(*root, *project);
+    if (!arrangement) return std::unexpected(arrangement.error());
 
     return ImportedSong{
         std::move(firmwareVersion),
         std::move(*project),
         std::move(trackPatches),
         std::move(diagnostics),
-        std::move(arrangement)};
+        std::move(*arrangement),
+        parseSongBpm(*root)};
 }
 
 std::expected<ImportedSynthPreset, ImportError> importOfficialSynthPresetXml(std::string_view xmlBytes) {

@@ -49,6 +49,12 @@ struct ImportedPatchSummary final {
     std::int32_t sustain{0};
     std::int32_t release{0};
     bool hasClipOverride{false};
+    std::string mode;
+    std::string osc2Type;
+    std::string samplePath;
+    std::int32_t lpfFrequency{0};
+    std::int32_t lpfResonance{0};
+    std::vector<std::string> drumSamplePaths;
     bool operator==(const ImportedPatchSummary&) const = default;
 };
 
@@ -58,6 +64,7 @@ struct ImportedSong final {
     std::vector<ImportedPatchSummary> trackPatches;
     std::vector<ImportDiagnostic> diagnostics;
     std::optional<core::Arrangement> arrangement{};
+    std::uint16_t bpm{120};
 };
 
 // CORE-002: Synth and Kit presets intentionally exclude note patterns.

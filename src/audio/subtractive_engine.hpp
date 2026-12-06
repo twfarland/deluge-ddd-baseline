@@ -164,9 +164,29 @@ private:
     SubtractiveVoiceEngine(core::SampleRate sr, SubtractivePatch patch,
                            std::size_t maxVoices, core::SampleFrame origin);
 
+    struct ModOffsets final {
+        float pitch{0.0f};
+        float osc2Pitch{0.0f};
+        float oscMix{0.0f};
+        float cutoff{0.0f};
+        float resonance{0.0f};
+        float volume{0.0f};
+        float pan{0.0f};
+    };
+
     static float sampleWave(Waveform w, double phase01, float pulseWidth) noexcept;
     static float stepEnv(EnvState& st, const EnvelopeSpec& spec) noexcept;
     static void triggerRelease(EnvState& st, const EnvelopeSpec& spec) noexcept;
+    static ModOffsets evaluateModMatrix(
+        const SubtractivePatchSpec& spec, const VoiceSlot& v,
+        float env2, float lfo1Val, float lfo2Val) noexcept;
+    static float stepFilter(
+        const SubtractivePatchSpec& spec, VoiceSlot& v,
+        float sig, float modCutoff, float modRes, double sr) noexcept;
+    std::expected<void, EngineError> applyEvent(const core::SampleEvent& ev) noexcept;
+    void renderVoiceSample(
+        VoiceSlot& v, const SubtractivePatchSpec& spec,
+        float lfo1Val, double lfo2Inc, double sr, float& mixL, float& mixR) noexcept;
 
     core::SampleRate sampleRate_;
     SubtractivePatch patch_;

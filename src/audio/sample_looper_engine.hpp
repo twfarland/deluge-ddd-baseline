@@ -99,6 +99,10 @@ private:
         const core::media::SampleFrameReader& reader,
         const MultisampleZone& zone,
         double pos) noexcept;
+    std::expected<void, EngineError> applyEvent(const core::SampleEvent& ev, double sr) noexcept;
+    void stepVoiceSample(
+        VoiceSlot& v, const core::media::SampleFrameReader& reader,
+        float& mixL, float& mixR) noexcept;
 
     core::SampleRate sampleRate_;
     std::vector<MultisampleZone> zones_;
