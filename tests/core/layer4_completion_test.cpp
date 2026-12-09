@@ -203,21 +203,21 @@ TEST(Layer4PlatformAndSafety, ApplicationShellProcessesSpscCommandsAndRendersBou
 
     for (std::size_t blk = 0; blk < 64; ++blk) {
         if (blk == 12) {
-            CHECK(shell.enqueueIsrCommand({IsrCommandKind::LaunchSection, 1u, 16u, false}).has_value());
+            CHECK(shell.enqueueIsrCommand(LaunchSectionCmd{1u, 16u}).has_value());
         }
         if (blk == 20) {
-            CHECK(shell.enqueueIsrCommand({IsrCommandKind::SetTrackMute, 1u, 0u, true}).has_value());
+            CHECK(shell.enqueueIsrCommand(SetTrackMuteCmd{1u, true}).has_value());
         }
         if (blk == 28) {
-            CHECK(shell.enqueueIsrCommand({IsrCommandKind::SetTrackMute, 1u, 0u, false}).has_value());
-            CHECK(shell.enqueueIsrCommand({IsrCommandKind::SetStutter, 0u, 64u, true}).has_value());
+            CHECK(shell.enqueueIsrCommand(SetTrackMuteCmd{1u, false}).has_value());
+            CHECK(shell.enqueueIsrCommand(SetStutterCmd{true, 64u}).has_value());
         }
         if (blk == 36) {
-            CHECK(shell.enqueueIsrCommand({IsrCommandKind::SetStutter, 0u, 0u, false}).has_value());
-            CHECK(shell.enqueueIsrCommand({IsrCommandKind::StopTransport, 0u, 0u, false}).has_value());
+            CHECK(shell.enqueueIsrCommand(SetStutterCmd{false, 0u}).has_value());
+            CHECK(shell.enqueueIsrCommand(StopTransportCmd{}).has_value());
         }
         if (blk == 44) {
-            CHECK(shell.enqueueIsrCommand({IsrCommandKind::StartTransport, 0u, 0u, false}).has_value());
+            CHECK(shell.enqueueIsrCommand(StartTransportCmd{0u}).has_value());
         }
 
         CHECK(shell.processAudioIsrBlock({outL, outR}).has_value());
@@ -419,23 +419,22 @@ TEST(Layer4PlatformAndSafety, Official4xHexParamsFractionalBpmAndLiveSpscControl
     CHECK(imported.has_value());
     CHECK_EQUAL(140u, imported->bpm);
     CHECK_EQUAL(1u, imported->trackPatches.size());
-    CHECK(imported->trackPatches[0].hasLpfFrequency);
-    CHECK_EQUAL(0, imported->trackPatches[0].lpfFrequency);
-    CHECK(imported->trackPatches[0].hasVolume);
-    CHECK_EQUAL(0x40000000, imported->trackPatches[0].volume);
+    CHECK(imported->trackPatches[0].lpfFrequency.has_value());
+    CHECK_EQUAL(0, *imported->trackPatches[0].lpfFrequency);
+    CHECK(imported->trackPatches[0].volume.has_value());
+    CHECK_EQUAL(0x40000000, *imported->trackPatches[0].volume);
 
     auto shellRes = DelugeApplicationShell::create(
         imported->project, imported->trackPatches, *SampleRate::create(44100), *BPM::create(imported->bpm), *TicksPerQuarter::create(24));
     CHECK(shellRes.has_value());
     auto& shell = *shellRes;
     CHECK_EQUAL(140u, shell.currentBpm());
+    CHECK_EQUAL(1u, shell.trackStepMask16(0)); // onset at tick 0 -> bit 0
 
     // Live BPM, filter cutoff/resonance, FX send, and audition commands work cleanly.
-    CHECK(shell.enqueueIsrCommand({IsrCommandKind::SetTempoBpm, 160u, 0u, false}).has_value());
-    const std::uint64_t filtArg = (450ULL << 16u) | 300ULL; // cutoff=0.30, res=0.45
-    CHECK(shell.enqueueIsrCommand({IsrCommandKind::SetTrackFilter, 1u, filtArg, false}).has_value());
-    const std::uint64_t audArg = (110ULL << 8u) | 64ULL; // pitch 64, vel 110
-    CHECK(shell.enqueueIsrCommand({IsrCommandKind::AuditionNoteOn, 1u, audArg, false}).has_value());
+    CHECK(shell.enqueueIsrCommand(SetTempoBpmCmd{160u}).has_value());
+    CHECK(shell.enqueueIsrCommand(SetTrackFilterCmd{1u, 0.30f, 0.45f}).has_value());
+    CHECK(shell.enqueueIsrCommand(AuditionNoteOnCmd{1u, 64u, 110u}).has_value());
 
     std::array<float, 128> outL{}, outR{};
     CHECK(shell.processAudioIsrBlock({outL, outR}).has_value());
@@ -445,7 +444,7 @@ TEST(Layer4PlatformAndSafety, Official4xHexParamsFractionalBpmAndLiveSpscControl
 
     // Audition release + more blocks produce finite non-silent audio without jumping backwards.
     const auto prevTick = shell.transportTick().value();
-    CHECK(shell.enqueueIsrCommand({IsrCommandKind::AuditionNoteOff, 1u, 64u, false}).has_value());
+    CHECK(shell.enqueueIsrCommand(AuditionNoteOffCmd{1u, 64u}).has_value());
     double energy = 0.0;
     for (int i = 0; i < 8; ++i) {
         CHECK(shell.processAudioIsrBlock({outL, outR}).has_value());

@@ -157,24 +157,12 @@ ImportedPatchSummary parseSoundPatchSummary(const XmlNode& soundNode) {
         if (auto d = params->attr("env1Decay")) patch.decay = parseOfficialParamInt32(*d).value_or(0);
         if (auto s = params->attr("env1Sustain")) patch.sustain = parseOfficialParamInt32(*s).value_or(0);
         if (auto r = params->attr("env1Release")) patch.release = parseOfficialParamInt32(*r).value_or(0);
-        if (auto f = params->attr("lpfFrequency")) {
-            if (auto v = parseOfficialParamInt32(*f)) { patch.lpfFrequency = *v; patch.hasLpfFrequency = true; }
-        }
-        if (auto q = params->attr("lpfResonance")) {
-            if (auto v = parseOfficialParamInt32(*q)) { patch.lpfResonance = *v; patch.hasLpfResonance = true; }
-        }
-        if (auto vAttr = params->attr("volume")) {
-            if (auto v = parseOfficialParamInt32(*vAttr)) { patch.volume = *v; patch.hasVolume = true; }
-        }
-        if (auto pAttr = params->attr("pan")) {
-            if (auto v = parseOfficialParamInt32(*pAttr)) { patch.pan = *v; patch.hasPan = true; }
-        }
-        if (auto rvAttr = params->attr("reverbAmount")) {
-            if (auto v = parseOfficialParamInt32(*rvAttr)) { patch.reverbAmount = *v; patch.hasReverbAmount = true; }
-        }
-        if (auto dlAttr = params->attr("delayFeedback")) {
-            if (auto v = parseOfficialParamInt32(*dlAttr)) { patch.delayFeedback = *v; patch.hasDelayFeedback = true; }
-        }
+        if (auto f = params->attr("lpfFrequency")) patch.lpfFrequency = parseOfficialParamInt32(*f);
+        if (auto q = params->attr("lpfResonance")) patch.lpfResonance = parseOfficialParamInt32(*q);
+        if (auto v = params->attr("volume")) patch.volume = parseOfficialParamInt32(*v);
+        if (auto p = params->attr("pan")) patch.pan = parseOfficialParamInt32(*p);
+        if (auto rv = params->attr("reverbAmount")) patch.reverbAmount = parseOfficialParamInt32(*rv);
+        if (auto dl = params->attr("delayFeedback")) patch.delayFeedback = parseOfficialParamInt32(*dl);
     }
     return patch;
 }

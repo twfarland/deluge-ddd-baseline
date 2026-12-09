@@ -2,17 +2,15 @@
 #pragma once
 
 #include "cluster_sample_cache.hpp"
-#include "fm_wavetable_engine.hpp"
 #include "fx_mixer.hpp"
 #include "midi_input_adapter.hpp"
 #include "official_xml_exporter.hpp"
 #include "project.hpp"
 #include "rt_step.hpp"
 #include "sample_clock.hpp"
-#include "sample_looper_engine.hpp"
 #include "sd_safety.hpp"
 #include "semantic_ui_flows.hpp"
-#include "subtractive_engine.hpp"
+#include "song_hydrator.hpp"
 #include "wav_codec.hpp"
 #include <array>
 #include <atomic>
@@ -54,9 +52,7 @@ public:
     bool push(const T& item) noexcept {
         const std::size_t head = head_.load(std::memory_order_relaxed);
         const std::size_t next = (head + 1u) & kMask;
-        if (next == tail_.load(std::memory_order_acquire)) {
-            return false; // full
-        }
+        if (next == tail_.load(std::memory_order_acquire)) return false;
         slots_[head] = item;
         head_.store(next, std::memory_order_release);
         return true;
@@ -64,9 +60,7 @@ public:
 
     bool pop(T& out) noexcept {
         const std::size_t tail = tail_.load(std::memory_order_relaxed);
-        if (tail == head_.load(std::memory_order_acquire)) {
-            return false; // empty
-        }
+        if (tail == head_.load(std::memory_order_acquire)) return false;
         out = slots_[tail];
         tail_.store((tail + 1u) & kMask, std::memory_order_release);
         return true;
@@ -104,39 +98,63 @@ public:
     }
 };
 
-// Commands pushed by Main Loop (UI/MIDI/SD) and drained lock-free by Audio ISR.
-enum class IsrCommandKind : std::uint8_t {
-    LaunchSection = 0,
-    SetTrackMute = 1,
-    SetStutter = 2,
-    StopTransport = 3,
-    StartTransport = 4,
-    SetTempoBpm = 5,     // targetId = bpm [20..300]
-    SetTrackFilter = 6,  // targetId = trackId, paramTick = (res0_1000 << 16) | cutoff0_1000
-    AuditionNoteOn = 7,  // targetId = trackId, paramTick = (vel << 8) | pitch
-    AuditionNoteOff = 8, // targetId = trackId, paramTick = pitch
-    AdjustTrackFx = 9    // targetId = trackId, paramTick = (reverb0_1000 << 16) | delay0_1000
+// Strongly-typed Main-Loop -> Audio-ISR commands (trivially copyable sum type; zero bit-packing).
+struct LaunchSectionCmd final {
+    std::uint32_t sectionId{0};
+    std::uint64_t targetTick{0};
+};
+struct SetTrackMuteCmd final {
+    std::uint32_t trackId{0};
+    bool muted{false};
+};
+struct SetStutterCmd final {
+    bool engage{false};
+    std::size_t loopFrames{64};
+};
+struct StopTransportCmd final {};
+struct StartTransportCmd final {
+    std::optional<std::uint32_t> sectionId{};
+};
+struct SetTempoBpmCmd final {
+    std::uint16_t bpm{120};
+};
+struct SetTrackFilterCmd final {
+    std::uint32_t trackId{0};
+    float cutoffNormalized{0.72f};
+    float resonanceNormalized{0.18f};
+};
+struct AdjustTrackFxCmd final {
+    std::uint32_t trackId{0};
+    float delaySend{0.12f};
+    float reverbSend{0.18f};
+};
+struct AuditionNoteOnCmd final {
+    std::uint32_t trackId{0};
+    std::uint8_t pitch{60};
+    std::uint8_t velocity{100};
+};
+struct AuditionNoteOffCmd final {
+    std::uint32_t trackId{0};
+    std::uint8_t pitch{60};
 };
 
-struct IsrCommand final {
-    IsrCommandKind kind{IsrCommandKind::StopTransport};
-    std::uint32_t targetId{0};
-    std::uint64_t paramTick{0};
-    bool flag{false};
-};
+using IsrCommand = std::variant<
+    LaunchSectionCmd,
+    SetTrackMuteCmd,
+    SetStutterCmd,
+    StopTransportCmd,
+    StartTransportCmd,
+    SetTempoBpmCmd,
+    SetTrackFilterCmd,
+    AdjustTrackFxCmd,
+    AuditionNoteOnCmd,
+    AuditionNoteOffCmd>;
 
 struct AudioIsrStats final {
     std::uint64_t blocksProcessed{0};
     std::uint64_t framesRendered{0};
     std::uint64_t commandsApplied{0};
     std::uint64_t eventsScheduled{0};
-};
-
-enum class HydratedEngineKind : std::uint8_t {
-    Subtractive = 0,
-    Fm = 1,
-    Wavetable = 2,
-    SampleKit = 3
 };
 
 struct SongLoadSummary final {
@@ -159,11 +177,10 @@ enum class ShellError {
 
 // Top-level Composition Root wiring Layers 1-3 + Multi-Track XML->DSP Hydration +
 // SD Sandbox + SPSC Main->Audio ISR handoff.
-// Non-RT setup (`create`, `createFromSongFile`, `saveSongSandboxed`, `loadSongReadOnly`) may allocate;
-// steady-state `processAudioIsrBlock` and `enqueueIsrCommand` perform 0 dynamic heap allocations.
+// Steady-state `processAudioIsrBlock` and `enqueueIsrCommand` perform 0 dynamic heap allocations.
 class DelugeApplicationShell final {
 public:
-    static constexpr std::size_t kHardwareBlockFrames = 128; // RZ/A1L 128-frame @ 44.1 kHz (2.90 ms)
+    static constexpr std::size_t kHardwareBlockFrames = HydratedTrackSlot::kHardwareBlockFrames;
     static constexpr std::size_t kMaxHydratedTracks = 16;
 
     static std::expected<DelugeApplicationShell, ShellError> create(
@@ -175,7 +192,6 @@ public:
         SdPathPolicy sdPolicy = *SdPathPolicy::create(),
         const PlatformStorageBackend* sampleStorage = nullptr);
 
-    // Non-RT read-only load + full multi-track XML->DSP + WAV sample hydration from SD/storage.
     static std::expected<std::pair<DelugeApplicationShell, SongLoadSummary>, ShellError> createFromSongFile(
         std::string_view requestedSongPath,
         const PlatformStorageBackend& storage,
@@ -187,7 +203,6 @@ public:
     std::expected<void, ShellError> enqueueIsrCommand(IsrCommand cmd) noexcept;
 
     // Steady-state Audio ISR callback: 0 dynamic heap allocations!
-    // Processes `out.left.size()` frames (<= kHardwareBlockFrames) of stereo audio across all hydrated tracks.
     std::expected<void, ShellError> processAudioIsrBlock(audio::StereoBufferView out) noexcept;
 
     // Main-loop SD-safe save: ALWAYS redirects through SdPathPolicy into /DELUGE_DDD/...
@@ -212,36 +227,13 @@ public:
     std::optional<HydratedEngineKind> hydratedEngineKind(std::size_t trackIndex) const noexcept;
     std::optional<core::TrackId> trackIdAt(std::size_t trackIndex) const noexcept;
     bool isTrackMuted(std::size_t trackIndex) const noexcept;
+    std::uint16_t trackStepMask16(std::size_t trackIndex) const noexcept;
     float trackCutoffNormalized(std::size_t trackIndex) const noexcept;
     float trackResonanceNormalized(std::size_t trackIndex) const noexcept;
     std::size_t wavSamplesLoadedCount() const noexcept { return wavSamplesLoaded_; }
     std::size_t synthFallbackSamplesCount() const noexcept { return synthFallbackSamples_; }
 
 private:
-    using TrackEngineVariant = std::variant<
-        audio::SubtractiveVoiceEngine,
-        audio::OriginalFmVoiceEngine,
-        audio::WavetableVoiceEngine,
-        audio::SampleVoiceEngine>;
-
-    struct HydratedTrackSlot final {
-        core::TrackId trackId{*core::TrackId::create(1)};
-        HydratedEngineKind kind{HydratedEngineKind::Subtractive};
-        TrackEngineVariant engine;
-        float gain{0.55f};
-        float pan{0.0f};
-        float delaySend{0.12f};
-        float reverbSend{0.18f};
-        float liveCutoff{0.72f};
-        float liveResonance{0.18f};
-        bool muted{false};
-        std::vector<core::TimedEvent> tickEvents;
-        std::vector<core::SampleEvent> sampleEvents;
-        std::size_t tickCount{0};
-        std::array<float, kHardwareBlockFrames> busL{};
-        std::array<float, kHardwareBlockFrames> busR{};
-    };
-
     DelugeApplicationShell(
         core::Project project,
         std::vector<persistence::ImportedPatchSummary> trackPatches,
@@ -256,26 +248,9 @@ private:
 
     void recomputeClockRatio() noexcept;
     void routeEventToTrack(const core::TrackTimedEvent& tev) noexcept;
-    void applyAuditionCommand(const IsrCommand& cmd, bool isNoteOn) noexcept;
-    void applyTrackParamCommand(const IsrCommand& cmd) noexcept;
+    void applyAudition(std::uint32_t trackId, std::uint8_t pitch, std::uint8_t velocity, bool isNoteOn) noexcept;
+    void applyIsrCommand(const IsrCommand& cmd) noexcept;
     void drainIsrCommands() noexcept;
-    static std::expected<HydratedTrackSlot, ShellError> hydrateTrackSlot(
-        const core::Track& tr,
-        const persistence::ImportedPatchSummary& patch,
-        std::size_t trackIndex,
-        std::size_t totalTracks,
-        float busGainScale,
-        std::span<const float> builtInWt,
-        core::SampleRate sampleRate,
-        core::SampleFrame originFrame,
-        const SdPathPolicy& sdPolicy,
-        const PlatformStorageBackend* sampleStorage,
-        media::ClusterSampleCache& cache,
-        std::uint32_t& nextAssetId,
-        std::size_t& wavLoaded,
-        std::size_t& fallbackLoaded,
-        const core::TimedEvent& dummyTick,
-        const core::SampleEvent& dummySample);
     bool renderTrackSlot(
         HydratedTrackSlot& slot,
         core::SampleFrame beginFrame,
@@ -297,13 +272,9 @@ private:
     AudioIsrStats stats_{};
     core::AbsoluteTick tickCursor_{*core::AbsoluteTick::create(0)};
     core::SampleFrame sampleCursor_{*core::SampleFrame::create(0)};
-    // Fractional tick accumulator: ticks = floor(sampleCursor * bpm * tpqn / (60 * sr))
     std::uint64_t ticksPerMinuteNum_{0};
     std::uint64_t samplesPerMinuteDen_{1};
-    // Explicit deterministic PRNG state owned by platform shell for probability tickets.
     std::uint32_t rngState_{0x12345678u};
-
-    // Pre-allocated audio-ISR scheduler scratch (0 heap allocations during steady state).
     std::vector<core::TrackTimedEvent> schedBuf_;
 };
 

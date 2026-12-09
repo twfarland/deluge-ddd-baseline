@@ -110,26 +110,26 @@ int main() {
             if (blk > 0 && (blk % 600) == 0) {
                 const std::uint32_t nextSec = ((blk / 600) % 2 == 1) ? 1u : 0u;
                 const std::uint64_t launchTick = shell.transportTick().value() + 16u;
-                require(shell.enqueueIsrCommand({IsrCommandKind::LaunchSection, nextSec, launchTick, false}).has_value(),
+                require(shell.enqueueIsrCommand(LaunchSectionCmd{nextSec, launchTick}).has_value(),
                         "enqueue section launch");
             }
             if ((blk % 900) == 150) {
-                require(shell.enqueueIsrCommand({IsrCommandKind::SetTrackMute, 1u, 0u, true}).has_value(), "mute tr1");
+                require(shell.enqueueIsrCommand(SetTrackMuteCmd{1u, true}).has_value(), "mute tr1");
             }
             if ((blk % 900) == 220) {
-                require(shell.enqueueIsrCommand({IsrCommandKind::SetTrackMute, 1u, 0u, false}).has_value(), "unmute tr1");
+                require(shell.enqueueIsrCommand(SetTrackMuteCmd{1u, false}).has_value(), "unmute tr1");
             }
             if ((blk % 1100) == 400) {
-                require(shell.enqueueIsrCommand({IsrCommandKind::SetStutter, 0u, 128u, true}).has_value(), "stutter on");
+                require(shell.enqueueIsrCommand(SetStutterCmd{true, 128u}).has_value(), "stutter on");
             }
             if ((blk % 1100) == 440) {
-                require(shell.enqueueIsrCommand({IsrCommandKind::SetStutter, 0u, 0u, false}).has_value(), "stutter off");
+                require(shell.enqueueIsrCommand(SetStutterCmd{false, 0u}).has_value(), "stutter off");
             }
             if (blk == 5000) {
-                require(shell.enqueueIsrCommand({IsrCommandKind::StopTransport, 0u, 0u, false}).has_value(), "stop mid-soak");
+                require(shell.enqueueIsrCommand(StopTransportCmd{}).has_value(), "stop mid-soak");
             }
             if (blk == 5020) {
-                require(shell.enqueueIsrCommand({IsrCommandKind::StartTransport, 0u, 0u, false}).has_value(), "restart mid-soak");
+                require(shell.enqueueIsrCommand(StartTransportCmd{0u}).has_value(), "restart mid-soak");
             }
 
             // Mid-soak SD sandboxed save check (main-loop operation).

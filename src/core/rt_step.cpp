@@ -265,44 +265,48 @@ std::optional<AbsoluteTick> findNextDueTick(
     return due;
 }
 
+struct OnsetEmitContext final {
+    std::span<const Note> notes;
+    AbsoluteTick origin;
+    MusicalPosition musicalOrigin;
+    ActivationId activation;
+    std::uint32_t loopLen;
+    std::size_t eventCap;
+    std::size_t soundingCap;
+    std::vector<std::optional<AbsoluteTick>>& stagedNextOnsets;
+    std::vector<SoundingEvent>& stagedSounding;
+    std::span<TimedEvent> eventBuffer;
+    std::size_t& eventCount;
+};
+
 std::expected<void, PlaybackError> emitDueOnsetsInPlace(
-    std::span<const Note> notes,
+    OnsetEmitContext& ctx,
     std::span<const std::size_t> onsetIndices,
     std::span<const std::uint8_t> passed,
-    AbsoluteTick due,
-    AbsoluteTick origin,
-    MusicalPosition musicalOrigin,
-    ActivationId activation,
-    std::uint32_t loopLen,
-    std::size_t eventCap,
-    std::size_t soundingCap,
-    std::vector<std::optional<AbsoluteTick>>& stagedNextOnsets,
-    std::vector<SoundingEvent>& stagedSounding,
-    std::span<TimedEvent> eventBuffer,
-    std::size_t& eventCount) {
+    AbsoluteTick due) {
     for (std::size_t member = 0; member < onsetIndices.size(); ++member) {
         const auto i = onsetIndices[member];
-        stagedNextOnsets[i] = nextHead(origin, musicalOrigin, due, loopLen);
+        ctx.stagedNextOnsets[i] = nextHead(ctx.origin, ctx.musicalOrigin, due, ctx.loopLen);
         if (!passed[member]) continue;
-        const auto& n = notes[i];
+        const auto& n = ctx.notes[i];
         std::optional<AbsoluteTick> release;
         const auto articulation = n.articulation();
         if (const auto* gate = std::get_if<FiniteGate>(&articulation)) {
             release = addTicks(due, gate->duration.value());
-            if (!release || !musicalAt(origin, musicalOrigin, *release)) {
+            if (!release || !musicalAt(ctx.origin, ctx.musicalOrigin, *release)) {
                 return std::unexpected(PlaybackError::TimeOverflow);
             }
-            stagedNextOnsets[i] = nextHead(origin, musicalOrigin, due, loopLen);
+            ctx.stagedNextOnsets[i] = nextHead(ctx.origin, ctx.musicalOrigin, due, ctx.loopLen);
         } else {
-            stagedNextOnsets[i] = std::nullopt;
+            ctx.stagedNextOnsets[i] = std::nullopt;
         }
-        SoundingEvent s{{activation, n.id(), due}, n.pitch(), n.velocity(), release};
-        if (eventCount == eventCap) return std::unexpected(PlaybackError::EventLimit);
-        if (stagedSounding.size() == soundingCap) return std::unexpected(PlaybackError::SoundingLimit);
-        eventBuffer[eventCount++] = makeEvent(due, EventKind::On, s);
-        stagedSounding.push_back(s);
+        SoundingEvent s{{ctx.activation, n.id(), due}, n.pitch(), n.velocity(), release};
+        if (ctx.eventCount == ctx.eventCap) return std::unexpected(PlaybackError::EventLimit);
+        if (ctx.stagedSounding.size() == ctx.soundingCap) return std::unexpected(PlaybackError::SoundingLimit);
+        ctx.eventBuffer[ctx.eventCount++] = makeEvent(due, EventKind::On, s);
+        ctx.stagedSounding.push_back(s);
     }
-    std::sort(stagedSounding.begin(), stagedSounding.end(), [](const SoundingEvent& a, const SoundingEvent& b) {
+    std::sort(ctx.stagedSounding.begin(), ctx.stagedSounding.end(), [](const SoundingEvent& a, const SoundingEvent& b) {
         if (a.pitch != b.pitch) return a.pitch.value() < b.pitch.value();
         return identityLess(a.identity, b.identity);
     });
@@ -371,9 +375,10 @@ std::expected<RtScheduleResult, PlaybackError> RtClipPlayer::scheduleInto(
         consumed += *eval;
         stagedHistory = nextHistory;
 
-        auto emitted = emitDueOnsetsInPlace(
-            notes, onsetsScratch_, passedScratch_, *due, origin_, musicalOrigin_, activation_,
-            loopLen, eventCap, soundingCap, stagedNextOnsets_, stagedSounding_, eventBuffer, eventCount);
+        OnsetEmitContext emitCtx{
+            notes, origin_, musicalOrigin_, activation_, loopLen,
+            eventCap, soundingCap, stagedNextOnsets_, stagedSounding_, eventBuffer, eventCount};
+        auto emitted = emitDueOnsetsInPlace(emitCtx, onsetsScratch_, passedScratch_, *due);
         if (!emitted) return std::unexpected(emitted.error());
     }
 

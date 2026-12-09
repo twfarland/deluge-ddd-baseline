@@ -100,8 +100,8 @@ int main() {
     std::array<float, 128> outL{}, outR{};
     double energy = 0.0;
     for (int blk = 0; blk < 64; ++blk) {
-        if (blk == 20) (void)shell->enqueueIsrCommand({IsrCommandKind::SetStutter, 0u, 64u, true});
-        if (blk == 36) (void)shell->enqueueIsrCommand({IsrCommandKind::SetStutter, 0u, 0u, false});
+        if (blk == 20) (void)shell->enqueueIsrCommand(SetStutterCmd{true, 64u});
+        if (blk == 36) (void)shell->enqueueIsrCommand(SetStutterCmd{false, 0u});
         if (!shell->processAudioIsrBlock({outL, outR})) { uartPuts("[FAIL] processAudioIsrBlock\n"); return 1; }
         for (std::size_t i = 0; i < 128u; ++i) {
             if (!std::isfinite(outL[i]) || outL[i] < -1.0f || outL[i] > 1.0f ||

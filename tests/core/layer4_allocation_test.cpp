@@ -55,18 +55,18 @@ TEST(Layer4ZeroAllocIsr, ApplicationShellIsrAndSpscCommandsPerformZeroHeapAlloca
         allocation_observer::Scope guard(1);
         for (std::size_t blk = 0; blk < 48; ++blk) {
             if (blk == 8) {
-                allOk = allOk && shell.enqueueIsrCommand({IsrCommandKind::LaunchSection, 1u, 16u, false}).has_value();
+                allOk = allOk && shell.enqueueIsrCommand(LaunchSectionCmd{1u, 16u}).has_value();
             } else if (blk == 16) {
-                allOk = allOk && shell.enqueueIsrCommand({IsrCommandKind::SetTrackMute, 1u, 0u, true}).has_value();
+                allOk = allOk && shell.enqueueIsrCommand(SetTrackMuteCmd{1u, true}).has_value();
             } else if (blk == 22) {
-                allOk = allOk && shell.enqueueIsrCommand({IsrCommandKind::SetStutter, 0u, 32u, true}).has_value();
+                allOk = allOk && shell.enqueueIsrCommand(SetStutterCmd{true, 32u}).has_value();
             } else if (blk == 28) {
-                allOk = allOk && shell.enqueueIsrCommand({IsrCommandKind::SetStutter, 0u, 0u, false}).has_value();
-                allOk = allOk && shell.enqueueIsrCommand({IsrCommandKind::SetTrackMute, 1u, 0u, false}).has_value();
+                allOk = allOk && shell.enqueueIsrCommand(SetStutterCmd{false, 0u}).has_value();
+                allOk = allOk && shell.enqueueIsrCommand(SetTrackMuteCmd{1u, false}).has_value();
             } else if (blk == 34) {
-                allOk = allOk && shell.enqueueIsrCommand({IsrCommandKind::StopTransport, 0u, 0u, false}).has_value();
+                allOk = allOk && shell.enqueueIsrCommand(StopTransportCmd{}).has_value();
             } else if (blk == 40) {
-                allOk = allOk && shell.enqueueIsrCommand({IsrCommandKind::StartTransport, 0u, 0u, false}).has_value();
+                allOk = allOk && shell.enqueueIsrCommand(StartTransportCmd{0u}).has_value();
             }
             allOk = allOk && shell.processAudioIsrBlock({outL, outR}).has_value();
         }
@@ -127,12 +127,12 @@ TEST(Layer4ZeroAllocIsr, MultiTrackFourEngineHydratedShellPerformsZeroHeapAlloca
     {
         allocation_observer::Scope guard(1);
         for (std::size_t blk = 0; blk < 32; ++blk) {
-            if (blk == 4) allOk = allOk && shell.enqueueIsrCommand({IsrCommandKind::SetTempoBpm, 136u, 0u, false}).has_value();
-            if (blk == 6) allOk = allOk && shell.enqueueIsrCommand({IsrCommandKind::SetTrackFilter, 1u, (350ULL << 16u) | 400ULL, false}).has_value();
-            if (blk == 8) allOk = allOk && shell.enqueueIsrCommand({IsrCommandKind::AuditionNoteOn, 1u, (100ULL << 8u) | 64ULL, false}).has_value();
-            if (blk == 10) allOk = allOk && shell.enqueueIsrCommand({IsrCommandKind::SetTrackMute, 4u, 0u, true}).has_value();
-            if (blk == 14) allOk = allOk && shell.enqueueIsrCommand({IsrCommandKind::AuditionNoteOff, 1u, 64u, false}).has_value();
-            if (blk == 18) allOk = allOk && shell.enqueueIsrCommand({IsrCommandKind::SetTrackMute, 4u, 0u, false}).has_value();
+            if (blk == 4) allOk = allOk && shell.enqueueIsrCommand(SetTempoBpmCmd{136u}).has_value();
+            if (blk == 6) allOk = allOk && shell.enqueueIsrCommand(SetTrackFilterCmd{1u, 0.40f, 0.35f}).has_value();
+            if (blk == 8) allOk = allOk && shell.enqueueIsrCommand(AuditionNoteOnCmd{1u, 64u, 100u}).has_value();
+            if (blk == 10) allOk = allOk && shell.enqueueIsrCommand(SetTrackMuteCmd{4u, true}).has_value();
+            if (blk == 14) allOk = allOk && shell.enqueueIsrCommand(AuditionNoteOffCmd{1u, 64u}).has_value();
+            if (blk == 18) allOk = allOk && shell.enqueueIsrCommand(SetTrackMuteCmd{4u, false}).has_value();
             allOk = allOk && shell.processAudioIsrBlock({outL, outR}).has_value();
         }
         observed = allocation_observer::observed;
