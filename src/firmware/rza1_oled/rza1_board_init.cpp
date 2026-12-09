@@ -169,6 +169,8 @@ void updateSpeakerJackRouting() noexcept {
 
 void SsiAudioDmaPump::reset() noexcept {
 	writePtr_ = getTxBufferStart();
+	lastPumpFastTick_ = *TCNT[TIMER_SYSTEM_FAST];
+	leadFrames_ = static_cast<std::size_t>(SSI_TX_BUFFER_NUM_SAMPLES);
 	maxIsrUs_ = 0u;
 	xrunCount_ = 0u;
 }
@@ -177,14 +179,30 @@ void SsiAudioDmaPump::pump(deluge::adapters::platform::DelugeApplicationShell* s
 	if (shell == nullptr || writePtr_ == nullptr) return;
 	int32_t* const txStart = getTxBufferStart();
 	int32_t* const txEnd = getTxBufferEnd();
+	const uint16_t fastNow = *TCNT[TIMER_SYSTEM_FAST];
 	auto* const dmaPlace = static_cast<int32_t*>(getTxBufferCurrentPlace());
 	const std::ptrdiff_t bufWords = txEnd - txStart;
+	const std::size_t bufFrames = static_cast<std::size_t>(bufWords / 2);
+
+	const uint16_t elapsedFast = static_cast<uint16_t>(fastNow - lastPumpFastTick_);
+	const std::size_t elapsedFrames =
+	    static_cast<std::size_t>((static_cast<uint64_t>(elapsedFast) * 44100ULL) / 528000ULL);
+	const bool timerUnderrun = (elapsedFrames >= leadFrames_);
+
 	std::ptrdiff_t freeWords = dmaPlace - writePtr_;
 	if (freeWords < 0) freeWords += bufWords;
-	const std::size_t freeFrames = static_cast<std::size_t>(freeWords / 2);
-	if (freeFrames < 32u) return;
-	if (freeFrames >= static_cast<std::size_t>(SSI_TX_BUFFER_NUM_SAMPLES - 8)) ++xrunCount_;
-	const std::size_t framesToRender = std::min<std::size_t>(freeFrames, 64u);
+	const std::size_t rawFreeFrames = static_cast<std::size_t>(freeWords / 2);
+
+	if (!timerUnderrun && rawFreeFrames < 32u) {
+		lastPumpFastTick_ = fastNow;
+		leadFrames_ = bufFrames - rawFreeFrames;
+		return;
+	}
+	if (timerUnderrun || rawFreeFrames >= static_cast<std::size_t>(SSI_TX_BUFFER_NUM_SAMPLES - 8)) {
+		++xrunCount_;
+	}
+	const std::size_t framesToRender = timerUnderrun ? 64u : std::min<std::size_t>(rawFreeFrames, 64u);
+	if (timerUnderrun) writePtr_ = dmaPlace;
 
 	const uint16_t t0 = *TCNT[TIMER_SYSTEM_SUPERFAST];
 	deluge::audio::StereoBufferView view{
@@ -203,6 +221,8 @@ void SsiAudioDmaPump::pump(deluge::adapters::platform::DelugeApplicationShell* s
 		if (dst >= txEnd) dst = txStart;
 	}
 	writePtr_ = dst;
+	lastPumpFastTick_ = fastNow;
+	leadFrames_ = timerUnderrun ? framesToRender : ((bufFrames - rawFreeFrames) + framesToRender);
 }
 
 } // namespace deluge::firmware::rza1

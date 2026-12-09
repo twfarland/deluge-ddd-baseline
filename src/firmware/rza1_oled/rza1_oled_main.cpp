@@ -44,6 +44,7 @@ extern "C" {
 #include "deluge/util/cfunctions.h"
 
 extern void disk_timerproc(unsigned int msPassed);
+extern int oledPendingMessageToSend;
 }
 
 namespace {
@@ -331,6 +332,7 @@ void pollPicAndOledHandshake() {
 		} else if (value == kPicRespNoPresses) {
 			g_rt.nextEventIsPress = true;
 			g_rt.shiftHeld = false;
+			if (g_rt.shell) (void)g_rt.shell->enqueueIsrCommand(platform::ReleaseAllAuditionCmd{});
 		} else if (value < kPicPadButtonsEnd) {
 			const bool isPress = g_rt.nextEventIsPress;
 			g_rt.nextEventIsPress = true;
@@ -354,12 +356,12 @@ void pollSlowHousekeeping() noexcept {
 	}
 }
 
-void refreshOledAndPadFrame() {
-	const uint16_t now = *TCNT[TIMER_SYSTEM_SLOW];
-	if (!g_rt.oledDirty && static_cast<uint16_t>(now - g_rt.lastUiRefreshTick) < msToSlowTimerCount(120u)) return;
-	g_rt.lastUiRefreshTick = now;
-	g_rt.oledDirty = false;
+bool isOledDmaBusIdle() noexcept {
+	return !spiBusCurrentlySending && (oledFrameQueueReadPos == oledFrameQueueWritePos)
+	    && (oledWaitingForMessage == OLED_MESSAGE_NONE) && (oledPendingMessageToSend == 0) && !g_rt.oledTimerPending;
+}
 
+void renderOledFrameAndEnqueue() {
 	if (g_rt.browserOpen) {
 		std::vector<std::string_view> names;
 		names.reserve(g_rt.songFiles.size());
@@ -385,6 +387,23 @@ void refreshOledAndPadFrame() {
 	std::memcpy(dst.data(), g_rt.oledFb.data(), dst.size());
 	enqueueOLEDFrame(dst.data());
 	g_rt.oledBufIndex ^= 1u;
+}
+
+void refreshOledAndPadFrame() {
+	const uint16_t now = *TCNT[TIMER_SYSTEM_SLOW];
+	const bool periodicDue = static_cast<uint16_t>(now - g_rt.lastUiRefreshTick) >= msToSlowTimerCount(120u);
+	if (!g_rt.oledDirty && !periodicDue) return;
+
+	// Never mutate an OLED DMA buffer while RSPI0 DMA, oledFrameQueue, or the PIC handshake owns it.
+	// If busy, keep oledDirty = true so the next idle pass flushes the freshest coalesced UI state.
+	if (isOledDmaBusIdle()) {
+		g_rt.lastUiRefreshTick = now;
+		g_rt.oledDirty = false;
+		renderOledFrameAndEnqueue();
+	} else {
+		g_rt.oledDirty = true;
+		return;
+	}
 
 	ui::PadGridSessionSnapshot gridSnap{};
 	gridSnap.trackCount = g_rt.shell ? static_cast<uint8_t>(std::min<std::size_t>(g_rt.shell->hydratedTrackCount(), 8u)) : 0u;

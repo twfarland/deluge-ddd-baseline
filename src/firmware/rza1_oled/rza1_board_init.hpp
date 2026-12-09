@@ -45,6 +45,8 @@ private:
 	int32_t* writePtr_{nullptr};
 	std::array<float, deluge::adapters::platform::DelugeApplicationShell::kHardwareBlockFrames> mixL_{};
 	std::array<float, deluge::adapters::platform::DelugeApplicationShell::kHardwareBlockFrames> mixR_{};
+	uint16_t lastPumpFastTick_{0};
+	std::size_t leadFrames_{0};
 	uint32_t maxIsrUs_{0};
 	uint32_t xrunCount_{0};
 };

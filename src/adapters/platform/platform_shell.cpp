@@ -2,17 +2,9 @@
 #include "platform_shell.hpp"
 #include <algorithm>
 #include <cmath>
-#include <numeric>
 
 namespace deluge::adapters::platform {
 namespace {
-
-std::uint64_t framesToTickFloor(
-    std::uint64_t frames, std::uint64_t num, std::uint64_t den) noexcept {
-    const std::uint64_t q = frames / den;
-    const std::uint64_t r = frames % den;
-    return q * num + (r * num) / den;
-}
 
 template <typename... Ts>
 struct Overloaded : Ts... {
@@ -41,9 +33,8 @@ DelugeApplicationShell::DelugeApplicationShell(
       tracks_(std::move(tracks)),
       mixer_(std::move(mixer)),
       wavSamplesLoaded_(wavSamplesLoaded),
-      synthFallbackSamples_(synthFallbackSamples) {
-    recomputeClockRatio();
-
+      synthFallbackSamples_(synthFallbackSamples),
+      samplesPerMinuteDen_(60ULL * static_cast<std::uint64_t>(clock_.rate.value())) {
     const core::TimedEvent dummyTick{
         *core::AbsoluteTick::create(0), core::EventKind::Off,
         {*core::ActivationId::create(1), *core::NoteId::create(1), *core::AbsoluteTick::create(0)},
@@ -51,15 +42,6 @@ DelugeApplicationShell::DelugeApplicationShell(
     const core::TrackTimedEvent dummyTrack{
         *core::TrackId::create(1), *core::ClipId::create(1), std::nullopt, dummyTick};
     schedBuf_.assign(128, dummyTrack);
-}
-
-void DelugeApplicationShell::recomputeClockRatio() noexcept {
-    const std::uint64_t rawNum =
-        static_cast<std::uint64_t>(clock_.bpm.value()) * static_cast<std::uint64_t>(clock_.ticksPerQuarter.value());
-    const std::uint64_t rawDen = 60ULL * static_cast<std::uint64_t>(clock_.rate.value());
-    const std::uint64_t g = std::gcd(rawNum, rawDen);
-    ticksPerMinuteNum_ = rawNum / g;
-    samplesPerMinuteDen_ = rawDen / g;
 }
 
 std::expected<DelugeApplicationShell, ShellError> DelugeApplicationShell::create(
@@ -154,6 +136,15 @@ float DelugeApplicationShell::trackResonanceNormalized(std::size_t trackIndex) c
     return (trackIndex < tracks_.size()) ? tracks_[trackIndex].liveResonance : 0.18f;
 }
 
+std::size_t DelugeApplicationShell::activeAuditionCount(std::size_t trackIndex) const noexcept {
+    if (trackIndex >= tracks_.size()) return 0u;
+    std::size_t count = 0u;
+    for (const auto& entry : tracks_[trackIndex].activeAuditions) {
+        if (entry.active) ++count;
+    }
+    return count;
+}
+
 std::expected<void, ShellError> DelugeApplicationShell::enqueueIsrCommand(IsrCommand cmd) noexcept {
     if (!commandQueue_.push(cmd)) return std::unexpected(ShellError::CommandQueueFull);
     return {};
@@ -168,28 +159,72 @@ void DelugeApplicationShell::routeEventToTrack(const core::TrackTimedEvent& tev)
     }
 }
 
+void DelugeApplicationShell::emitAuditionOff(HydratedTrackSlot& slot, ActiveAudition& entry) noexcept {
+    if (!entry.active) return;
+    auto pitch = core::Pitch::create(static_cast<std::int32_t>(entry.pitch));
+    auto vel = core::Velocity::create(1u);
+    if (pitch && vel && slot.tickCount < slot.tickEvents.size()) {
+        slot.tickEvents[slot.tickCount++] = core::TimedEvent{
+            tickCursor_, core::EventKind::Off, entry.identity, *pitch, *vel};
+    }
+    entry.active = false;
+}
+
+void DelugeApplicationShell::releaseTrackAuditions(HydratedTrackSlot& slot) noexcept {
+    for (auto& entry : slot.activeAuditions) {
+        if (entry.active) emitAuditionOff(slot, entry);
+    }
+}
+
+void DelugeApplicationShell::releaseAllAuditions() noexcept {
+    for (auto& slot : tracks_) releaseTrackAuditions(slot);
+}
+
 void DelugeApplicationShell::applyAudition(
     std::uint32_t trackId, std::uint8_t pitchVal, std::uint8_t velVal, bool isNoteOn) noexcept {
-    const auto clampedPitch = static_cast<std::int32_t>(pitchVal & 0x7Fu);
-    const auto clampedVel = std::clamp<std::uint32_t>(velVal, 1u, 127u);
-    auto pitch = core::Pitch::create(clampedPitch);
-    auto vel = core::Velocity::create(isNoteOn ? clampedVel : 1u);
-    auto act = core::ActivationId::create(0x70000000u + static_cast<std::uint32_t>(clampedPitch));
-    auto nid = core::NoteId::create(0x70000000u + static_cast<std::uint32_t>(clampedPitch));
-    if (!pitch || !vel || !act || !nid) return;
-
-    const core::TimedEvent ev{
-        tickCursor_,
-        isNoteOn ? core::EventKind::On : core::EventKind::Off,
-        core::EventIdentity{*act, *nid, *core::AbsoluteTick::create(0)},
-        *pitch,
-        *vel};
+    const std::uint8_t clampedPitch = static_cast<std::uint8_t>(pitchVal & 0x7Fu);
+    HydratedTrackSlot* target = nullptr;
     for (auto& slot : tracks_) {
         if (slot.trackId.value() == trackId || trackId == 0u) {
-            if (slot.tickCount < slot.tickEvents.size()) slot.tickEvents[slot.tickCount++] = ev;
-            return;
+            target = &slot;
+            break;
         }
     }
+    if (target == nullptr) return;
+
+    if (!isNoteOn) {
+        for (auto& entry : target->activeAuditions) {
+            if (entry.active && entry.pitch == clampedPitch) {
+                emitAuditionOff(*target, entry);
+                return;
+            }
+        }
+        return; // Stray Note-Off for an unheld pitch is a clean no-op.
+    }
+
+    ActiveAudition* freeEntry = nullptr;
+    for (auto& entry : target->activeAuditions) {
+        if (entry.active && entry.pitch == clampedPitch) emitAuditionOff(*target, entry);
+        if (!entry.active && freeEntry == nullptr) freeEntry = &entry;
+    }
+    if (freeEntry == nullptr) {
+        emitAuditionOff(*target, target->activeAuditions[0]);
+        freeEntry = &target->activeAuditions[0];
+    }
+
+    const auto clampedVel = std::clamp<std::uint32_t>(velVal, 1u, 127u);
+    auto pitch = core::Pitch::create(static_cast<std::int32_t>(clampedPitch));
+    auto vel = core::Velocity::create(clampedVel);
+    auto act = core::ActivationId::create(++nextAuditionActivation_);
+    auto nid = core::NoteId::create(static_cast<std::uint32_t>(clampedPitch) + 1u);
+    if (!pitch || !vel || !act || !nid || target->tickCount >= target->tickEvents.size()) return;
+
+    const core::EventIdentity id{*act, *nid, tickCursor_};
+    freeEntry->active = true;
+    freeEntry->pitch = clampedPitch;
+    freeEntry->identity = id;
+    target->tickEvents[target->tickCount++] = core::TimedEvent{
+        tickCursor_, core::EventKind::On, id, *pitch, *vel};
 }
 
 void DelugeApplicationShell::applyIsrCommand(const IsrCommand& cmd) noexcept {
@@ -207,7 +242,13 @@ void DelugeApplicationShell::applyIsrCommand(const IsrCommand& cmd) noexcept {
         },
         [&](const SetTrackMuteCmd& c) noexcept {
             if (auto tid = core::TrackId::create(c.trackId)) {
-                for (auto& s : tracks_) if (s.trackId == *tid) { s.muted = c.muted; break; }
+                for (auto& s : tracks_) {
+                    if (s.trackId == *tid) {
+                        s.muted = c.muted;
+                        if (c.muted) releaseTrackAuditions(s);
+                        break;
+                    }
+                }
                 if (auto rel = scheduler_.setTrackMuteInto(*tid, c.muted, tickCursor_, schedBuf_)) routeAll(*rel);
             }
         },
@@ -216,6 +257,7 @@ void DelugeApplicationShell::applyIsrCommand(const IsrCommand& cmd) noexcept {
             else mixer_.stutterFx().disengage();
         },
         [&](const StopTransportCmd&) noexcept {
+            releaseAllAuditions();
             if (scheduler_.playing()) {
                 if (auto rel = scheduler_.stopInto(tickCursor_, schedBuf_)) routeAll(*rel);
             }
@@ -229,10 +271,7 @@ void DelugeApplicationShell::applyIsrCommand(const IsrCommand& cmd) noexcept {
         },
         [&](const SetTempoBpmCmd& c) noexcept {
             if (auto nextBpm = core::BPM::create(std::clamp<std::uint16_t>(c.bpm, 20u, 300u))) {
-                clock_.tickOrigin = tickCursor_;
-                clock_.sampleOrigin = sampleCursor_;
                 clock_.bpm = *nextBpm;
-                recomputeClockRatio();
             }
         },
         [&](const SetTrackFilterCmd& c) noexcept {
@@ -256,6 +295,7 @@ void DelugeApplicationShell::applyIsrCommand(const IsrCommand& cmd) noexcept {
         },
         [&](const AuditionNoteOnCmd& c) noexcept { applyAudition(c.trackId, c.pitch, c.velocity, true); },
         [&](const AuditionNoteOffCmd& c) noexcept { applyAudition(c.trackId, c.pitch, 1u, false); },
+        [&](const ReleaseAllAuditionCmd&) noexcept { releaseAllAuditions(); },
     }, cmd);
 }
 
@@ -316,12 +356,18 @@ std::expected<void, ShellError> DelugeApplicationShell::processAudioIsrBlock(
     auto endFrame = core::SampleFrame::create(beginFrame.value() + n);
     if (!endFrame) return std::unexpected(ShellError::AudioBlockFailure);
 
-    const std::uint64_t relFrames =
-        (endFrame->value() >= clock_.sampleOrigin.value()) ? (endFrame->value() - clock_.sampleOrigin.value()) : 0u;
-    const std::uint64_t endTickVal =
-        clock_.tickOrigin.value() + framesToTickFloor(relFrames, ticksPerMinuteNum_, samplesPerMinuteDen_);
-    auto endTick = core::AbsoluteTick::create(std::max(endTickVal, tickCursor_.value()));
+    const core::AbsoluteTick blockStartTick = tickCursor_;
+    const std::uint64_t ticksPerMin =
+        static_cast<std::uint64_t>(clock_.bpm.value()) *
+        static_cast<std::uint64_t>(clock_.ticksPerQuarter.value());
+    tickPhaseNum_ += static_cast<std::uint64_t>(n) * ticksPerMin;
+    const std::uint64_t tickDelta = tickPhaseNum_ / samplesPerMinuteDen_;
+    tickPhaseNum_ %= samplesPerMinuteDen_;
+    auto endTick = core::AbsoluteTick::create(blockStartTick.value() + tickDelta);
     if (!endTick) return std::unexpected(ShellError::AudioBlockFailure);
+
+    clock_.tickOrigin = blockStartTick;
+    clock_.sampleOrigin = beginFrame;
 
     if (scheduler_.playing() && endTick->value() > tickCursor_.value()) {
         std::array<int, 32> tickets{};

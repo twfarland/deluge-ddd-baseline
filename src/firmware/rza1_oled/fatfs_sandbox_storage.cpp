@@ -41,12 +41,13 @@ bool hasXmlSuffix(std::string_view name) noexcept {
 } // namespace
 
 bool FatFsSandboxedStorageBackend::mount() {
-	if (mounted_) {
+	if (mounted_.load(std::memory_order_acquire)) {
 		return true;
 	}
 	FRESULT res = f_mount(&fs_, "", 1);
-	mounted_ = (res == FR_OK);
-	return mounted_;
+	const bool ok = (res == FR_OK);
+	mounted_.store(ok, std::memory_order_release);
+	return ok;
 }
 
 std::string FatFsSandboxedStorageBackend::toFatFsPath(std::string_view canonicalPath) {
@@ -90,10 +91,11 @@ FatFsSandboxedStorageBackend::readBinaryFile(std::string_view normalizedPath) co
 	if (!validated) {
 		return std::unexpected("sd_policy_read_denied");
 	}
-	if (!mounted_) {
+	if (!mounted_.load(std::memory_order_acquire)) {
 		FRESULT mres = f_mount(&fs_, "", 1);
-		mounted_ = (mres == FR_OK);
-		if (!mounted_) {
+		const bool ok = (mres == FR_OK);
+		mounted_.store(ok, std::memory_order_release);
+		if (!ok) {
 			return std::unexpected(formatFatFsError(mres));
 		}
 	}
@@ -145,7 +147,7 @@ FatFsSandboxedStorageBackend::writeBinaryFile(std::string_view normalizedPath,
 	if (!validated) {
 		return std::unexpected("sd_policy_write_denied");
 	}
-	if (!mounted_ && !mount()) {
+	if (!mounted_.load(std::memory_order_acquire) && !mount()) {
 		return std::unexpected("sd_not_mounted");
 	}
 	std::string fatPath = toFatFsPath(*validated);
@@ -180,10 +182,11 @@ FatFsSandboxedStorageBackend::listXmlFiles(std::string_view dirPath) const {
 	if (!validated) {
 		return std::unexpected("sd_policy_list_denied");
 	}
-	if (!mounted_) {
+	if (!mounted_.load(std::memory_order_acquire)) {
 		FRESULT mres = f_mount(&fs_, "", 1);
-		mounted_ = (mres == FR_OK);
-		if (!mounted_) {
+		const bool ok = (mres == FR_OK);
+		mounted_.store(ok, std::memory_order_release);
+		if (!ok) {
 			return std::unexpected(formatFatFsError(mres));
 		}
 	}

@@ -516,3 +516,66 @@ TEST(Layer4PlatformAndSafety, PadGridRgbPicProtocolEncodersAndDinMidiParser) {
     auto startEv = midi.feed(0xFAu);
     CHECK(startEv.has_value() && startEv->kind == DinMidiEventKind::Start);
 }
+
+TEST(Layer4PlatformAndSafety, QuintVerifiedTempoPhaseContinuityAndAuditionLifecycle) {
+    const auto n1 = *Note::create(
+        *NoteId::create(1), *TickPosition::create(0), *Pitch::create(60),
+        *Velocity::create(100), FiniteGate{*TickDuration::create(4)}, Always{});
+    const auto clip = *Clip::create(*ClipId::create(1), *TickDuration::create(16), std::array{n1});
+    const auto tr = *Track::create(*TrackId::create(1), TrackKind::Synth, std::array<ClipDefinition, 1>{SynthClip{clip}});
+    const auto sec = *Section::create(*SectionId::create(0), 0, std::array{*ClipId::create(1)});
+    auto proj = Project::create(std::array{tr}, std::array{sec});
+    CHECK(proj.has_value());
+
+    deluge::adapters::persistence::ImportedPatchSummary patch{};
+    patch.name = "Saw";
+    patch.osc1Type = "saw";
+    auto shellRes = DelugeApplicationShell::create(
+        std::move(*proj), {patch}, *SampleRate::create(44100), *BPM::create(120), *TicksPerQuarter::create(24));
+    CHECK(shellRes.has_value());
+    auto& shell = *shellRes;
+
+    std::array<float, 128> outL{}, outR{};
+
+    // 1. Continuous live Tempo knob ramp (SetTempoBpmCmd on EVERY 128-frame block for 32 blocks):
+    //    sub-tick phase MUST accumulate without starvation so tickCursor advances monotonically!
+    for (std::uint16_t step = 0; step < 32u; ++step) {
+        CHECK(shell.enqueueIsrCommand(SetTempoBpmCmd{static_cast<std::uint16_t>(120u + step)}).has_value());
+        CHECK(shell.processAudioIsrBlock({outL, outR}).has_value());
+    }
+    CHECK(shell.transportTick().value() >= 4u);
+
+    // 2. Audition Note-On AFTER tickCursor > 0 (previously failed mapSampleEventsInto with onset=0!),
+    //    plus duplicate re-trigger on same pitch and stray Note-Off for an unheld pitch.
+    CHECK(shell.enqueueIsrCommand(AuditionNoteOnCmd{1u, 64u, 110u}).has_value());
+    CHECK(shell.processAudioIsrBlock({outL, outR}).has_value());
+    CHECK_EQUAL(1u, shell.activeAuditionCount(0));
+
+    CHECK(shell.enqueueIsrCommand(AuditionNoteOnCmd{1u, 64u, 90u}).has_value());
+    CHECK(shell.enqueueIsrCommand(AuditionNoteOffCmd{1u, 72u}).has_value()); // stray Off -> no-op
+    CHECK(shell.processAudioIsrBlock({outL, outR}).has_value());
+    CHECK_EQUAL(1u, shell.activeAuditionCount(0));
+
+    // 3. Track mute releases held auditions cleanly; subsequent Note-Off is a safe no-op.
+    CHECK(shell.enqueueIsrCommand(SetTrackMuteCmd{1u, true}).has_value());
+    CHECK(shell.processAudioIsrBlock({outL, outR}).has_value());
+    CHECK_EQUAL(0u, shell.activeAuditionCount(0));
+    CHECK(shell.enqueueIsrCommand(AuditionNoteOffCmd{1u, 64u}).has_value());
+    CHECK(shell.processAudioIsrBlock({outL, outR}).has_value());
+
+    // 4. StopTransport and ReleaseAllAudition (PIC NO_PRESSES) release all held auditions cleanly.
+    CHECK(shell.enqueueIsrCommand(SetTrackMuteCmd{1u, false}).has_value());
+    CHECK(shell.enqueueIsrCommand(AuditionNoteOnCmd{1u, 67u, 100u}).has_value());
+    CHECK(shell.processAudioIsrBlock({outL, outR}).has_value());
+    CHECK_EQUAL(1u, shell.activeAuditionCount(0));
+    CHECK(shell.enqueueIsrCommand(StopTransportCmd{}).has_value());
+    CHECK(shell.processAudioIsrBlock({outL, outR}).has_value());
+    CHECK_EQUAL(0u, shell.activeAuditionCount(0));
+
+    CHECK(shell.enqueueIsrCommand(AuditionNoteOnCmd{1u, 69u, 105u}).has_value());
+    CHECK(shell.processAudioIsrBlock({outL, outR}).has_value());
+    CHECK_EQUAL(1u, shell.activeAuditionCount(0));
+    CHECK(shell.enqueueIsrCommand(ReleaseAllAuditionCmd{}).has_value());
+    CHECK(shell.processAudioIsrBlock({outL, outR}).has_value());
+    CHECK_EQUAL(0u, shell.activeAuditionCount(0));
+}

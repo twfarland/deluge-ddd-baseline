@@ -35,8 +35,16 @@ using TrackEngineVariant = std::variant<
     audio::WavetableVoiceEngine,
     audio::SampleVoiceEngine>;
 
+struct ActiveAudition final {
+    bool active{false};
+    std::uint8_t pitch{0};
+    core::EventIdentity identity{
+        *core::ActivationId::create(1), *core::NoteId::create(1), *core::AbsoluteTick::create(0)};
+};
+
 struct HydratedTrackSlot final {
     static constexpr std::size_t kHardwareBlockFrames = 128;
+    static constexpr std::size_t kMaxActiveAuditions = 16;
 
     core::TrackId trackId{*core::TrackId::create(1)};
     HydratedEngineKind kind{HydratedEngineKind::Subtractive};
@@ -54,6 +62,7 @@ struct HydratedTrackSlot final {
     std::size_t tickCount{0};
     std::array<float, kHardwareBlockFrames> busL{};
     std::array<float, kHardwareBlockFrames> busR{};
+    std::array<ActiveAudition, kMaxActiveAuditions> activeAuditions{};
 };
 
 struct HydratedTracksResult final {

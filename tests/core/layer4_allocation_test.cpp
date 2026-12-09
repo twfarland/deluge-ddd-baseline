@@ -127,12 +127,15 @@ TEST(Layer4ZeroAllocIsr, MultiTrackFourEngineHydratedShellPerformsZeroHeapAlloca
     {
         allocation_observer::Scope guard(1);
         for (std::size_t blk = 0; blk < 32; ++blk) {
-            if (blk == 4) allOk = allOk && shell.enqueueIsrCommand(SetTempoBpmCmd{136u}).has_value();
+            // Continuous tempo ramp + audition after tickCursor > 0 + retrigger + ReleaseAllAudition: 0 allocs!
+            if (blk % 2 == 0) allOk = allOk && shell.enqueueIsrCommand(SetTempoBpmCmd{static_cast<std::uint16_t>(120u + blk)}).has_value();
             if (blk == 6) allOk = allOk && shell.enqueueIsrCommand(SetTrackFilterCmd{1u, 0.40f, 0.35f}).has_value();
-            if (blk == 8) allOk = allOk && shell.enqueueIsrCommand(AuditionNoteOnCmd{1u, 64u, 100u}).has_value();
-            if (blk == 10) allOk = allOk && shell.enqueueIsrCommand(SetTrackMuteCmd{4u, true}).has_value();
-            if (blk == 14) allOk = allOk && shell.enqueueIsrCommand(AuditionNoteOffCmd{1u, 64u}).has_value();
-            if (blk == 18) allOk = allOk && shell.enqueueIsrCommand(SetTrackMuteCmd{4u, false}).has_value();
+            if (blk == 12) allOk = allOk && shell.enqueueIsrCommand(AuditionNoteOnCmd{1u, 64u, 100u}).has_value();
+            if (blk == 14) allOk = allOk && shell.enqueueIsrCommand(AuditionNoteOnCmd{1u, 64u, 90u}).has_value();
+            if (blk == 16) allOk = allOk && shell.enqueueIsrCommand(SetTrackMuteCmd{4u, true}).has_value();
+            if (blk == 18) allOk = allOk && shell.enqueueIsrCommand(ReleaseAllAuditionCmd{}).has_value();
+            if (blk == 20) allOk = allOk && shell.enqueueIsrCommand(AuditionNoteOffCmd{1u, 64u}).has_value();
+            if (blk == 22) allOk = allOk && shell.enqueueIsrCommand(SetTrackMuteCmd{4u, false}).has_value();
             allOk = allOk && shell.processAudioIsrBlock({outL, outR}).has_value();
         }
         observed = allocation_observer::observed;

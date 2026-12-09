@@ -137,6 +137,7 @@ struct AuditionNoteOffCmd final {
     std::uint32_t trackId{0};
     std::uint8_t pitch{60};
 };
+struct ReleaseAllAuditionCmd final {};
 
 using IsrCommand = std::variant<
     LaunchSectionCmd,
@@ -148,7 +149,8 @@ using IsrCommand = std::variant<
     SetTrackFilterCmd,
     AdjustTrackFxCmd,
     AuditionNoteOnCmd,
-    AuditionNoteOffCmd>;
+    AuditionNoteOffCmd,
+    ReleaseAllAuditionCmd>;
 
 struct AudioIsrStats final {
     std::uint64_t blocksProcessed{0};
@@ -230,6 +232,7 @@ public:
     std::uint16_t trackStepMask16(std::size_t trackIndex) const noexcept;
     float trackCutoffNormalized(std::size_t trackIndex) const noexcept;
     float trackResonanceNormalized(std::size_t trackIndex) const noexcept;
+    std::size_t activeAuditionCount(std::size_t trackIndex) const noexcept;
     std::size_t wavSamplesLoadedCount() const noexcept { return wavSamplesLoaded_; }
     std::size_t synthFallbackSamplesCount() const noexcept { return synthFallbackSamples_; }
 
@@ -246,8 +249,10 @@ private:
         std::size_t wavSamplesLoaded,
         std::size_t synthFallbackSamples);
 
-    void recomputeClockRatio() noexcept;
     void routeEventToTrack(const core::TrackTimedEvent& tev) noexcept;
+    void emitAuditionOff(HydratedTrackSlot& slot, ActiveAudition& entry) noexcept;
+    void releaseTrackAuditions(HydratedTrackSlot& slot) noexcept;
+    void releaseAllAuditions() noexcept;
     void applyAudition(std::uint32_t trackId, std::uint8_t pitch, std::uint8_t velocity, bool isNoteOn) noexcept;
     void applyIsrCommand(const IsrCommand& cmd) noexcept;
     void drainIsrCommands() noexcept;
@@ -272,8 +277,9 @@ private:
     AudioIsrStats stats_{};
     core::AbsoluteTick tickCursor_{*core::AbsoluteTick::create(0)};
     core::SampleFrame sampleCursor_{*core::SampleFrame::create(0)};
-    std::uint64_t ticksPerMinuteNum_{0};
     std::uint64_t samplesPerMinuteDen_{1};
+    std::uint64_t tickPhaseNum_{0};
+    std::uint64_t nextAuditionActivation_{0x70000000ULL};
     std::uint32_t rngState_{0x12345678u};
     std::vector<core::TrackTimedEvent> schedBuf_;
 };

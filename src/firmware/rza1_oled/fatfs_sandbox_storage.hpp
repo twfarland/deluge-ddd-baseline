@@ -19,6 +19,7 @@
 
 #include "platform_shell.hpp"
 #include "sd_safety.hpp"
+#include <atomic>
 #include <expected>
 #include <span>
 #include <string>
@@ -43,8 +44,8 @@ public:
 	FatFsSandboxedStorageBackend() = default;
 
 	bool mount();
-	void markEjected() noexcept { mounted_ = false; }
-	[[nodiscard]] bool isMounted() const noexcept { return mounted_; }
+	void markEjected() noexcept { mounted_.store(false, std::memory_order_release); }
+	[[nodiscard]] bool isMounted() const noexcept { return mounted_.load(std::memory_order_acquire); }
 
 	[[nodiscard]] std::expected<std::string, std::string>
 	readTextFile(std::string_view normalizedPath) const override;
@@ -65,7 +66,7 @@ private:
 
 	deluge::adapters::platform::SdPathPolicy policy_{*deluge::adapters::platform::SdPathPolicy::create()};
 	mutable FATFS fs_{};
-	mutable bool mounted_{false};
+	mutable std::atomic<bool> mounted_{false};
 };
 
 } // namespace deluge::firmware::rza1
