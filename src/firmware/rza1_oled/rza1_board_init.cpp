@@ -16,6 +16,7 @@
  */
 
 #include "rza1_board_init.hpp"
+#include "rza1_oled_dma.hpp"
 #include <algorithm>
 #include <span>
 
@@ -24,13 +25,11 @@ extern "C" {
 #include "RZA1/cpu_specific.h"
 #include "RZA1/gpio/gpio.h"
 #include "RZA1/mtu/mtu.h"
-#include "RZA1/oled/oled_low_level.h"
 #include "RZA1/rspi/rspi.h"
 #include "RZA1/ssi/ssi.h"
 #include "RZA1/system/iodefines/rspi_iodefine.h"
 #include "RZA1/uart/sio_char.h"
 #include "definitions.h"
-#include "deluge/drivers/oled/oled.h"
 #include "deluge/drivers/ssi/ssi.h"
 #include "deluge/drivers/uart/uart.h"
 #include "deluge/util/cfunctions.h"
@@ -130,8 +129,7 @@ void initBoardOledAndAudioHardware() noexcept {
 	setOutputState(kSpiSslPort, kSpiSslPin, true);
 	setPinAsOutput(kSpiSslPort, kSpiSslPin);
 
-	setupSPIInterrupts();
-	oledDMAInit();
+	oledSpiController().initSpiAndDma();
 
 	RSPI0.SPDCR = 0x20u;
 	RSPI0.SPCMD0 = 0b0000011100000010u;
@@ -141,7 +139,7 @@ void initBoardOledAndAudioHardware() noexcept {
 	bufferPICUart(kPicSelectOled);
 	uartFlushIfNotSending(UART_ITEM_PIC);
 	delayMS(5u);
-	oledMainInit();
+	oledSpiController().initDisplayRegisters();
 	bufferPICUart(kPicDeselectOled);
 	uartFlushIfNotSending(UART_ITEM_PIC);
 

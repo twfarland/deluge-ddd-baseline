@@ -22,6 +22,7 @@
 #include "platform_shell.hpp"
 #include "rza1_board_init.hpp"
 #include "rza1_hardware_io.hpp"
+#include "rza1_oled_dma.hpp"
 
 #include <algorithm>
 #include <array>
@@ -36,15 +37,12 @@ extern "C" {
 #include "RZA1/cache/cache.h"
 #include "RZA1/cpu_specific.h"
 #include "RZA1/mtu/mtu.h"
-#include "RZA1/oled/oled_low_level.h"
 #include "RZA1/uart/sio_char.h"
 #include "definitions.h"
-#include "deluge/drivers/oled/oled.h"
 #include "deluge/drivers/uart/uart.h"
 #include "deluge/util/cfunctions.h"
 
 extern void disk_timerproc(unsigned int msPassed);
-extern int oledPendingMessageToSend;
 }
 
 namespace {
@@ -105,8 +103,6 @@ struct FirmwareRuntime final {
 	ui::PadGridRgbFrame padGrid{};
 	std::size_t nextPadColPair{0};
 	bool oledDirty{true};
-	bool oledTimerPending{false};
-	uint16_t oledTimerDue{0};
 	uint16_t lastSlowTick50ms{0};
 	uint16_t lastUiRefreshTick{0};
 	uint16_t lastPadStreamTick{0};
@@ -316,17 +312,12 @@ void pollDinMidiBridge() {
 }
 
 void pollPicAndOledHandshake() {
-	oledRoutine();
-	if (g_rt.oledTimerPending && static_cast<int16_t>(*TCNT[TIMER_SYSTEM_SLOW] - g_rt.oledTimerDue) >= 0) {
-		g_rt.oledTimerPending = false;
-		oledLowLevelTimerCallback();
-	}
+	deluge::firmware::rza1::oledSpiController().pollRoutine();
 	char raw = 0;
 	for (int i = 0; i < 16 && uartGetChar(UART_ITEM_PIC, &raw); ++i) {
 		const uint8_t value = static_cast<uint8_t>(raw);
-		if (static_cast<int>(value) == oledWaitingForMessage) {
-			g_rt.oledTimerPending = true;
-			g_rt.oledTimerDue = static_cast<uint16_t>(*TCNT[TIMER_SYSTEM_SLOW] + msToSlowTimerCount(3u));
+		if (deluge::firmware::rza1::oledSpiController().handlePicAckByte(value)) {
+			continue;
 		} else if (value == kPicRespNextPadOff) {
 			g_rt.nextEventIsPress = false;
 		} else if (value == kPicRespNoPresses) {
@@ -356,11 +347,6 @@ void pollSlowHousekeeping() noexcept {
 	}
 }
 
-bool isOledDmaBusIdle() noexcept {
-	return !spiBusCurrentlySending && (oledFrameQueueReadPos == oledFrameQueueWritePos)
-	    && (oledWaitingForMessage == OLED_MESSAGE_NONE) && (oledPendingMessageToSend == 0) && !g_rt.oledTimerPending;
-}
-
 void renderOledFrameAndEnqueue() {
 	if (g_rt.browserOpen) {
 		std::vector<std::string_view> names;
@@ -385,8 +371,9 @@ void renderOledFrameAndEnqueue() {
 
 	auto& dst = g_rt.oledDmaBufs[g_rt.oledBufIndex];
 	std::memcpy(dst.data(), g_rt.oledFb.data(), dst.size());
-	enqueueOLEDFrame(dst.data());
-	g_rt.oledBufIndex ^= 1u;
+	if (deluge::firmware::rza1::oledSpiController().submitFrame(dst.data(), dst.size())) {
+		g_rt.oledBufIndex ^= 1u;
+	}
 }
 
 void refreshOledAndPadFrame() {
@@ -394,9 +381,9 @@ void refreshOledAndPadFrame() {
 	const bool periodicDue = static_cast<uint16_t>(now - g_rt.lastUiRefreshTick) >= msToSlowTimerCount(120u);
 	if (!g_rt.oledDirty && !periodicDue) return;
 
-	// Never mutate an OLED DMA buffer while RSPI0 DMA, oledFrameQueue, or the PIC handshake owns it.
+	// Never mutate an OLED DMA buffer while RSPI0 DMA or the PIC handshake owns it.
 	// If busy, keep oledDirty = true so the next idle pass flushes the freshest coalesced UI state.
-	if (isOledDmaBusIdle()) {
+	if (deluge::firmware::rza1::oledSpiController().isIdle()) {
 		g_rt.lastUiRefreshTick = now;
 		g_rt.oledDirty = false;
 		renderOledFrameAndEnqueue();

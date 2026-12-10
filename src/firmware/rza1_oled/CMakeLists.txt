@@ -44,7 +44,6 @@ set(RZA1_BSP_SOURCES
     "${REPO_ROOT}/src/RZA1/intc/intc_handler.c"
     "${REPO_ROOT}/src/RZA1/intc/intc_userdef.c"
     "${REPO_ROOT}/src/RZA1/mtu/mtu.c"
-    "${REPO_ROOT}/src/RZA1/oled/oled_low_level.c"
     "${REPO_ROOT}/src/RZA1/ostm/ostm.c"
     "${REPO_ROOT}/src/RZA1/rspi/rspi.c"
     "${REPO_ROOT}/src/RZA1/ssi/ssi.c"
@@ -74,7 +73,6 @@ set(RZA1_BSP_SOURCES
     "${REPO_ROOT}/src/RZA1/sdhi/userdef/sd_dev_low.c"
     "${REPO_ROOT}/src/deluge/drivers/cache/invalidate.S"
     "${REPO_ROOT}/src/deluge/drivers/dmac/dmac.c"
-    "${REPO_ROOT}/src/deluge/drivers/oled/oled.c"
     "${REPO_ROOT}/src/deluge/drivers/rspi/rspi.c"
     "${REPO_ROOT}/src/deluge/drivers/sd/sd.c"
     "${REPO_ROOT}/src/deluge/drivers/ssi/ssi.c"
@@ -124,6 +122,7 @@ add_executable(deluge-ddd-oled.elf
     rza1_ddd_resetprg.c
     rza1_bsp_shims.c
     fatfs_sandbox_storage.cpp
+    rza1_oled_dma.cpp
     rza1_board_init.cpp
     rza1_hardware_io.cpp
     rza1_oled_main.cpp
