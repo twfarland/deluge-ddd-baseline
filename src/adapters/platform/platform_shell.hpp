@@ -138,6 +138,43 @@ struct AuditionNoteOffCmd final {
     std::uint8_t pitch{60};
 };
 struct ReleaseAllAuditionCmd final {};
+struct SetTrackDualFilterCmd final {
+    std::uint32_t trackId{0};
+    float lpfCutoff{0.72f};
+    float lpfResonance{0.18f};
+    float hpfCutoff{0.0f};
+    float hpfResonance{0.0f};
+};
+struct SetTrackSynthParamsCmd final {
+    std::uint32_t trackId{0};
+    std::uint8_t unisonNum{1};
+    float ringModMix{0.0f};
+    float portamentoSeconds{0.0f};
+};
+struct SetTrackSidechainCmd final {
+    std::uint32_t trackId{0};
+    float sidechainSend{0.0f};
+};
+struct SetTrackArpCmd final {
+    std::uint32_t trackId{0};
+    core::ArpConfig config{};
+};
+struct SetSwingCmd final {
+    std::int8_t amount{0};
+    std::uint32_t intervalTicks{6};
+};
+struct SetMetronomeCmd final {
+    bool enabled{false};
+};
+
+// Audio-ISR -> Main-Loop lock-free external MIDI / CV-Gate output event (0 allocs).
+struct ExternalOutputEvent final {
+    enum class Kind : std::uint8_t { MidiNoteOn, MidiNoteOff, CvGateOn, CvGateOff };
+    Kind kind{Kind::MidiNoteOn};
+    std::uint8_t channel{1};   // MIDI 1..16 or CV 1..2
+    std::uint8_t pitch{60};
+    std::uint8_t velocity{100};
+};
 
 using IsrCommand = std::variant<
     LaunchSectionCmd,
@@ -147,6 +184,12 @@ using IsrCommand = std::variant<
     StartTransportCmd,
     SetTempoBpmCmd,
     SetTrackFilterCmd,
+    SetTrackDualFilterCmd,
+    SetTrackSynthParamsCmd,
+    SetTrackSidechainCmd,
+    SetTrackArpCmd,
+    SetSwingCmd,
+    SetMetronomeCmd,
     AdjustTrackFxCmd,
     AuditionNoteOnCmd,
     AuditionNoteOffCmd,
@@ -232,6 +275,12 @@ public:
     std::uint16_t trackStepMask16(std::size_t trackIndex) const noexcept;
     float trackCutoffNormalized(std::size_t trackIndex) const noexcept;
     float trackResonanceNormalized(std::size_t trackIndex) const noexcept;
+    float trackHpfCutoffNormalized(std::size_t trackIndex) const noexcept;
+    float trackSidechainSend(std::size_t trackIndex) const noexcept;
+    core::ArpConfig trackArpConfig(std::size_t trackIndex) const noexcept;
+    std::int8_t swingAmount() const noexcept { return swing_.amount; }
+    bool metronomeEnabled() const noexcept { return mixer_.metronomeFx().enabled(); }
+    bool popExternalOutput(ExternalOutputEvent& out) noexcept { return externalOutQueue_.pop(out); }
     std::size_t activeAuditionCount(std::size_t trackIndex) const noexcept;
     std::size_t wavSamplesLoadedCount() const noexcept { return wavSamplesLoaded_; }
     std::size_t synthFallbackSamplesCount() const noexcept { return synthFallbackSamples_; }
@@ -250,6 +299,8 @@ private:
         std::size_t synthFallbackSamples);
 
     void routeEventToTrack(const core::TrackTimedEvent& tev) noexcept;
+    HydratedTrackSlot* findTrackSlot(std::uint32_t trackId) noexcept;
+    void applyTrackSynthParams(const SetTrackSynthParamsCmd& c) noexcept;
     void emitAuditionOff(HydratedTrackSlot& slot, ActiveAudition& entry) noexcept;
     void releaseTrackAuditions(HydratedTrackSlot& slot) noexcept;
     void releaseAllAuditions() noexcept;
@@ -274,6 +325,9 @@ private:
     std::size_t synthFallbackSamples_{0};
 
     SpscRing<IsrCommand, 64> commandQueue_{};
+    SpscRing<ExternalOutputEvent, 64> externalOutQueue_{};
+    core::SwingSpec swing_{};
+    std::uint64_t lastBeatIndex_{UINT64_MAX};
     AudioIsrStats stats_{};
     core::AbsoluteTick tickCursor_{*core::AbsoluteTick::create(0)};
     core::SampleFrame sampleCursor_{*core::SampleFrame::create(0)};

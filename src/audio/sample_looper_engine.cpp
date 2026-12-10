@@ -105,8 +105,17 @@ std::expected<void, EngineError> SampleVoiceEngine::applyEvent(const core::Sampl
         v.pitch = ev.pitch;
         v.velocityNorm = static_cast<float>(ev.velocity.value()) / 127.0f;
         const double rateScale = static_cast<double>(zone.asset.sampleRate.value()) / sr;
-        const double semiDiff = static_cast<double>(ev.pitch.value() - zone.rootPitch);
+        const double semiDiff = static_cast<double>(ev.pitch.value() - zone.rootPitch + zone.transposeSemi);
         v.pitchStep = rateScale * std::exp2(semiDiff / 12.0);
+        const std::uint64_t total = zone.asset.totalFrames.value();
+        const std::uint64_t sStart = std::min(zone.sampleStart, total > 0u ? total - 1u : 0u);
+        const std::uint64_t sEnd = (zone.sampleEnd == 0u || zone.sampleEnd > total) ? total : zone.sampleEnd;
+        v.readPos = zone.reversed
+            ? static_cast<double>(sEnd > 0u ? sEnd - 1u : 0u)
+            : static_cast<double>(sStart);
+        v.stretchAnchor = static_cast<double>(sStart);
+        v.grainPosA = static_cast<double>(sStart);
+        v.grainPosB = static_cast<double>(sStart);
         v.grainPhaseB = kOlaHopSize;
         return {};
     }
@@ -127,7 +136,10 @@ void SampleVoiceEngine::stepVoiceSample(
     float& mixL, float& mixR) noexcept {
     const auto& zone = zones_[v.zoneIndex];
     const std::uint64_t total = zone.asset.totalFrames.value();
-    const std::uint64_t loopEnd = (zone.loopEnd == 0u) ? total : zone.loopEnd;
+    const std::uint64_t sStart = std::min(zone.sampleStart, total > 0u ? total - 1u : 0u);
+    const std::uint64_t sEnd = (zone.sampleEnd == 0u || zone.sampleEnd > total) ? total : zone.sampleEnd;
+    const std::uint64_t loopStart = std::max(zone.loopStart, sStart);
+    const std::uint64_t loopEnd = (zone.loopEnd == 0u) ? sEnd : std::min(zone.loopEnd, sEnd);
 
     float sample = 0.0f;
     if (zone.mode == SamplePlayMode::Stretch) {
@@ -139,17 +151,27 @@ void SampleVoiceEngine::stepVoiceSample(
         v.stretchAnchor += static_cast<double>(zone.stretchRatio);
         if (++v.grainPhaseA >= kOlaGrainSize) { v.grainPhaseA = 0; v.grainPosA = v.stretchAnchor; }
         if (++v.grainPhaseB >= kOlaGrainSize) { v.grainPhaseB = 0; v.grainPosB = v.stretchAnchor; }
-        if (v.stretchAnchor >= static_cast<double>(total)) v.active = false;
+        if (v.stretchAnchor >= static_cast<double>(sEnd)) v.active = false;
+    } else if (zone.reversed) {
+        sample = readLinear(reader, zone, v.readPos);
+        v.readPos -= v.pitchStep;
+        if (v.readPos < static_cast<double>(sStart)) {
+            if (zone.mode == SamplePlayMode::Loop && !v.releasing && sEnd > sStart) {
+                v.readPos = static_cast<double>(sEnd - 1u);
+            } else {
+                v.active = false;
+            }
+        }
     } else {
         sample = readLinear(reader, zone, v.readPos);
         v.readPos += v.pitchStep;
-        if (zone.mode == SamplePlayMode::Loop && !v.releasing) {
+        if (zone.mode == SamplePlayMode::Loop && !v.releasing && loopEnd > loopStart) {
             if (v.readPos >= static_cast<double>(loopEnd)) {
-                const double loopSpan = static_cast<double>(loopEnd - zone.loopStart);
-                v.readPos = static_cast<double>(zone.loopStart) +
-                            std::fmod(v.readPos - static_cast<double>(zone.loopStart), loopSpan);
+                const double loopSpan = static_cast<double>(loopEnd - loopStart);
+                v.readPos = static_cast<double>(loopStart) +
+                            std::fmod(v.readPos - static_cast<double>(loopStart), loopSpan);
             }
-        } else if (v.readPos >= static_cast<double>(total)) {
+        } else if (v.readPos >= static_cast<double>(sEnd)) {
             v.active = false;
         }
     }
@@ -294,6 +316,35 @@ std::expected<std::size_t, core::media::MediaError> AudioClipLooper::renderStere
 
     cursor_ = end;
     return frameCount;
+}
+
+std::vector<MultisampleZone> sliceSampleEqually(
+    const core::media::SampleAssetMetadata& asset,
+    std::size_t numSlices,
+    std::int32_t basePitch,
+    SamplePlayMode mode) {
+    std::vector<MultisampleZone> out;
+    const std::uint64_t total = asset.totalFrames.value();
+    if (numSlices == 0u || total == 0u) return out;
+    const std::size_t capped = std::min<std::size_t>(numSlices, 32u);
+    const std::uint64_t sliceLen = std::max<std::uint64_t>(1u, total / static_cast<std::uint64_t>(capped));
+    out.reserve(capped);
+    for (std::size_t i = 0; i < capped; ++i) {
+        const std::uint64_t sStart = static_cast<std::uint64_t>(i) * sliceLen;
+        if (sStart >= total) break;
+        const std::uint64_t sEnd = (i + 1u == capped) ? total : std::min<std::uint64_t>(total, sStart + sliceLen);
+        const std::int32_t pitch = std::clamp<std::int32_t>(basePitch + static_cast<std::int32_t>(i), 0, 127);
+        MultisampleZone z{};
+        z.minPitch = pitch;
+        z.maxPitch = pitch;
+        z.rootPitch = pitch;
+        z.asset = asset;
+        z.mode = mode;
+        z.sampleStart = sStart;
+        z.sampleEnd = sEnd;
+        out.push_back(z);
+    }
+    return out;
 }
 
 } // namespace deluge::audio

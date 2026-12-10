@@ -55,7 +55,9 @@ enum class ModDest : std::uint8_t {
     Cutoff = 3,
     Resonance = 4,
     Volume = 5,
-    Pan = 6
+    Pan = 6,
+    HpfCutoff = 7,
+    HpfResonance = 8
 };
 
 struct ModRoute final {
@@ -84,6 +86,15 @@ struct SubtractivePatchSpec final {
     float masterGain{0.7f};           // [0.0, 1.0]
     std::array<ModRoute, kMaxModRoutes> modRoutes{};
     std::size_t modRouteCount{0};
+    // Official 4.1.4 synth extensions (neutral defaults preserve all existing presets/tests)
+    float ringModMix{0.0f};             // [0.0, 1.0] Osc1 * Osc2 ring modulation blend
+    std::uint8_t unisonNum{1u};         // [1, 8] unison voice count
+    float unisonDetuneCents{0.0f};      // [0.0, 50.0] total detune spread
+    float unisonStereoSpread{0.5f};     // [0.0, 1.0] stereo width of unison voices
+    float portamentoSeconds{0.0f};      // [0.0, 4.0] pitch glide time
+    float hpfCutoffNormalized{0.0f};    // [0.0, 1.0] 0.0 = bypassed; simultaneous dual HPF
+    float hpfResonanceNormalized{0.0f}; // [0.0, 0.92]
+    float filterDrive{0.0f};            // [0.0, 1.0] LPF drive saturation
 };
 
 enum class SubtractivePatchError {
@@ -127,6 +138,10 @@ public:
 
     // Steady-state RT live filter cutoff/resonance update (0 allocations, clamped safely).
     void setLiveFilter(float cutoffNormalized, float resonanceNormalized) noexcept;
+    void setLiveDualFilter(
+        float lpfCutoff, float lpfResonance, float hpfCutoff, float hpfResonance) noexcept;
+    void setLivePatchSpec(const SubtractivePatchSpec& spec) noexcept;
+    const SubtractivePatchSpec& patchSpec() const noexcept { return patch_.spec(); }
 
     void reset(core::SampleFrame origin) noexcept;
     core::SampleRate sampleRate() const noexcept { return sampleRate_; }
@@ -158,10 +173,14 @@ private:
         double osc1Phase{0.0};
         double osc2Phase{0.0};
         double lfo2Phase{0.0};
+        double glideSemi{60.0};
+        std::array<double, 8> unisonPhases{};
         EnvState ampEnv{};
         EnvState modEnv{};
         float svfIc1eq{0.0f};
         float svfIc2eq{0.0f};
+        float hpfIc1eq{0.0f};
+        float hpfIc2eq{0.0f};
     };
 
     SubtractiveVoiceEngine(core::SampleRate sr, SubtractivePatch patch,
@@ -173,6 +192,8 @@ private:
         float oscMix{0.0f};
         float cutoff{0.0f};
         float resonance{0.0f};
+        float hpfCutoff{0.0f};
+        float hpfResonance{0.0f};
         float volume{0.0f};
         float pan{0.0f};
     };
@@ -186,6 +207,9 @@ private:
     static float stepFilter(
         const SubtractivePatchSpec& spec, VoiceSlot& v,
         float sig, float modCutoff, float modRes, double sr) noexcept;
+    static float stepHpf(
+        const SubtractivePatchSpec& spec, VoiceSlot& v,
+        float sig, float modHpfCut, float modHpfRes, double sr) noexcept;
     std::expected<void, EngineError> applyEvent(const core::SampleEvent& ev) noexcept;
     void renderVoiceSample(
         VoiceSlot& v, const SubtractivePatchSpec& spec,
@@ -195,6 +219,8 @@ private:
     SubtractivePatch patch_;
     core::SampleFrame cursor_;
     double lfo1Phase_{0.0};
+    double lastTriggeredSemi_{60.0};
+    bool hasLastTriggeredSemi_{false};
     std::uint32_t rngState_{0x12345678u};
     std::vector<VoiceSlot> voices_;
     std::vector<VoiceSlot> backupVoices_;

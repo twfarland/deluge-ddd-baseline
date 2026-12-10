@@ -2,7 +2,7 @@
 
 An independent, core-first, Domain-Driven Design (DDD) redesign of the [Synthstrom Audible Deluge](https://synthstrom.com/product/deluge/) firmware.
 
-> **Status:** **Layers 1–4 complete (`47/50` tasks integrated) + Shift-bootable RZ/A1L OLED `.bin` built & audited on PC (`build-oled/deluge-ddd-oled.bin`, `463.6 KiB`, 18×8 RGB pad grid, 6 hardware encoders, 5-pin DIN MIDI, live zero-alloc SPSC controls & Official 4.x hex/fractional-BPM XML fidelity)** — **physical Deluge hardware execution remains `hardware-unverified`** (Layer 5 `T048`–`T050` is pending for on-Deluge Shift-boot QA and legacy deletion). Always run `sd_backup.py backup` + `verify` before staging onto a physical Deluge SD card. For daily-driver firmware today, use [Deluge Community Firmware](https://delugecommunity.com/) or official Synthstrom Audible releases.
+> **Status:** **Official 4.1.4 OLED Parity Baseline + Low-Level RZ/A1L BSP Tidy-Up (`Phases B1–B4`) complete & verified across 8/8 PC gates + 5 Quint formal concurrency models (25,000 traces, 0 violations)** — standalone Shift-bootable RZ/A1L OLED `.bin` built & audited on PC ([build-oled/deluge-ddd-oled.bin](build-oled/deluge-ddd-oled.bin), `512.2 KiB`, `0` legacy `ModelStack`/`Song`/`Sound` symbols, `0` legacy OLED/UART/SSI/DMAC/RSPI C drivers, `0 B` `.data`/`.bss` across all 7 DDD libraries, `19,250 LOC` across `100` files vs `238,028 LOC` legacy = `91.9%` reduction). **Physical Deluge hardware execution remains `hardware-unverified`** (Layer 5 `T048`–`T050` is pending for on-Deluge Shift-boot QA and legacy deletion). Always run `sd_backup.py backup` + `verify` before staging onto a physical Deluge SD card. For daily-driver firmware today, use [Deluge Community Firmware](https://delugecommunity.com/) or official Synthstrom Audible releases.
 
 ## Goals of This Fork
 
@@ -95,6 +95,8 @@ docker run --rm -v "$PWD:/workspace:rw" deluge-rethink-baremetal:local bash /wor
 - [Domain architecture & ADR register](docs/rethink/architecture.md)
 - [Roadmap](docs/rethink/roadmap.md) & [executable task queue](docs/rethink/tasks.json)
 - [Layer 1](docs/rethink/core-layer1-complete.md), [Layer 2](docs/rethink/core-layer2-complete.md), [Layer 3](docs/rethink/core-layer3-complete.md), and [Layer 4](docs/rethink/core-layer4-complete.md) completion ledgers
+- [Official 4.1.4 OLED parity matrix & BSP tidy-up status](docs/rethink/official_4_1_parity_matrix.md)
+- [Quint formal concurrency & DMA proofs (5 models, 25,000 traces)](docs/rethink/formal/README.md)
 - [Legacy deletion map](docs/rethink/legacy-deletion-map.md)
 - [Manual on-Deluge QA suite (`00-sd-backup-and-rollback` .. `04-midi-cv-and-persistence`)](docs/rethink/qa/00-sd-backup-and-rollback.md)
 

@@ -16,6 +16,8 @@
  */
 
 #include "rza1_oled_dma.hpp"
+#include "rza1_dma_rspi.hpp"
+#include "rza1_uart_dma.hpp"
 
 extern "C" {
 #include "OSLikeStuff/timers_interrupts/timers_interrupts.h"
@@ -25,11 +27,7 @@ extern "C" {
 #include "RZA1/mtu/mtu.h"
 #include "RZA1/rspi/rspi.h"
 #include "RZA1/system/iodefines/rspi_iodefine.h"
-#include "RZA1/uart/sio_char.h"
 #include "definitions.h"
-#include "deluge/drivers/dmac/dmac.h"
-#include "deluge/drivers/rspi/rspi.h"
-#include "deluge/drivers/uart/uart.h"
 #include "deluge/util/cfunctions.h"
 }
 
@@ -53,7 +51,7 @@ void cvSpiCompleteTrampoline(uint32_t /*intSense*/) {
 }
 
 void writeOledCmdByte(uint8_t cmd) noexcept {
-	R_RSPI_SendBasic8(SPI_CHANNEL_OLED_MAIN, static_cast<char>(cmd));
+	rspiSendByteBlocking(SPI_CHANNEL_OLED_MAIN, cmd);
 }
 
 } // namespace
@@ -74,7 +72,7 @@ void OledSpiDmaController::initSpiAndDma() noexcept {
 	DMACn(OLED_SPI_DMA_CHANNEL).N0DA_n = reinterpret_cast<uint32_t>(&RSPI(SPI_CHANNEL_OLED_MAIN).SPDR.BYTE.LL);
 
 	const uint32_t dmarsTx = DMARS_FOR_RSPI_TX + (SPI_CHANNEL_OLED_MAIN << 2);
-	setDMARS(OLED_SPI_DMA_CHANNEL, dmarsTx);
+	configureDmaResource(OLED_SPI_DMA_CHANNEL, dmarsTx);
 	setupAndEnableInterrupt(oledDmaCompleteTrampoline, DMA_INTERRUPT_0 + OLED_SPI_DMA_CHANNEL, 13);
 }
 
@@ -111,9 +109,9 @@ void OledSpiDmaController::initDisplayRegisters() noexcept {
 	};
 	for (uint8_t cmd : kInitSuffix) writeOledCmdByte(cmd);
 
-	R_RSPI_WaitEnd(SPI_CHANNEL_OLED_MAIN);
-	bufferPICUart(kPicOledDcHigh);
-	uartFlushIfNotSending(UART_ITEM_PIC);
+	rspiWaitTransferEnd(SPI_CHANNEL_OLED_MAIN);
+	uartDma().enqueueTxByte(UartPort::Pic, kPicOledDcHigh);
+	uartDma().flushTxIfIdle(UartPort::Pic);
 }
 
 bool OledSpiDmaController::isIdle() const noexcept {
@@ -147,7 +145,7 @@ void OledSpiDmaController::submitCvWord(uint32_t word) noexcept {
 void OledSpiDmaController::sendPicHandshakeByte(uint8_t msg, OledBusPhase waitingPhase) noexcept {
 	phase_.store(waitingPhase, std::memory_order_release);
 	handshakeTimeoutTick_ = static_cast<uint16_t>(*TCNT[TIMER_SYSTEM_SLOW] + msToSlowTimerCount(50u));
-	bufferPICUart(msg);
+	uartDma().enqueueTxByte(UartPort::Pic, msg);
 }
 
 void OledSpiDmaController::startOledDmaTransfer() noexcept {
@@ -197,7 +195,7 @@ void OledSpiDmaController::pollRoutine() noexcept {
 	if (p == OledBusPhase::WaitingSelectAck || p == OledBusPhase::WaitingDeselectAck) {
 		if (static_cast<int16_t>(now - handshakeTimeoutTick_) >= 0) {
 			handshakeTimeoutTick_ = static_cast<uint16_t>(now + msToSlowTimerCount(50u));
-			bufferPICUart(p == OledBusPhase::WaitingSelectAck ? kPicOledSelect : kPicOledDeselect);
+			uartDma().enqueueTxByte(UartPort::Pic, p == OledBusPhase::WaitingSelectAck ? kPicOledSelect : kPicOledDeselect);
 		}
 		return;
 	}

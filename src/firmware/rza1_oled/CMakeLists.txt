@@ -46,10 +46,8 @@ set(RZA1_BSP_SOURCES
     "${REPO_ROOT}/src/RZA1/mtu/mtu.c"
     "${REPO_ROOT}/src/RZA1/ostm/ostm.c"
     "${REPO_ROOT}/src/RZA1/rspi/rspi.c"
-    "${REPO_ROOT}/src/RZA1/ssi/ssi.c"
     "${REPO_ROOT}/src/RZA1/stb/stb.c"
     "${REPO_ROOT}/src/RZA1/system/rza_io_regrw.c"
-    "${REPO_ROOT}/src/RZA1/uart/sio_char.c"
     "${REPO_ROOT}/src/RZA1/diskio.c"
     "${REPO_ROOT}/src/RZA1/peripheral_init_basic.c"
     "${REPO_ROOT}/src/RZA1/sdhi/src/sd/access/sd_cd.c"
@@ -72,11 +70,7 @@ set(RZA1_BSP_SOURCES
     "${REPO_ROOT}/src/RZA1/sdhi/userdef/sd_dev_dmacdrv.c"
     "${REPO_ROOT}/src/RZA1/sdhi/userdef/sd_dev_low.c"
     "${REPO_ROOT}/src/deluge/drivers/cache/invalidate.S"
-    "${REPO_ROOT}/src/deluge/drivers/dmac/dmac.c"
-    "${REPO_ROOT}/src/deluge/drivers/rspi/rspi.c"
     "${REPO_ROOT}/src/deluge/drivers/sd/sd.c"
-    "${REPO_ROOT}/src/deluge/drivers/ssi/ssi.c"
-    "${REPO_ROOT}/src/deluge/drivers/uart/uart.c"
     "${REPO_ROOT}/src/OSLikeStuff/timers_interrupts/timers_interrupts.c"
     "${REPO_ROOT}/src/fatfs/ff.c"
     "${REPO_ROOT}/src/fatfs/ffsystem.c"
@@ -122,6 +116,8 @@ add_executable(deluge-ddd-oled.elf
     rza1_ddd_resetprg.c
     rza1_bsp_shims.c
     fatfs_sandbox_storage.cpp
+    rza1_uart_dma.cpp
+    rza1_ssi_dma.cpp
     rza1_oled_dma.cpp
     rza1_board_init.cpp
     rza1_hardware_io.cpp
@@ -141,6 +137,9 @@ target_link_libraries(deluge-ddd-oled.elf PRIVATE
 
 target_compile_options(deluge-ddd-oled.elf PRIVATE
     -Os
+    -Wall
+    -Wextra
+    -Werror=return-type
     -ffunction-sections
     -fdata-sections
     $<$<COMPILE_LANGUAGE:CXX>:-fno-exceptions;-fno-rtti;-fno-threadsafe-statics;-fno-use-cxa-atexit>

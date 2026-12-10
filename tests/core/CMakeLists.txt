@@ -21,7 +21,7 @@ add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../../src/adapters/io" io_adapters
 add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../../src/adapters/ui" ui_adapter)
 add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../../src/adapters/media" media_adapter)
 add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../../src/adapters/platform" platform_adapter)
-add_executable(CoreTests composition_test.cpp editing_test.cpp performance_test.cpp condition_test.cpp cross_screen_test.cpp publication_test.cpp bounded_test.cpp handoff_test.cpp reposition_test.cpp resume_test.cpp codec_test.cpp sample_clock_test.cpp render_test.cpp render_dense_test.cpp rt_step_test.cpp project_test.cpp persistence_test.cpp dsp_test.cpp musical_tools_test.cpp arranger_io_test.cpp ui_adapter_test.cpp layer1_completion_test.cpp layer2_completion_test.cpp layer3_completion_test.cpp layer4_completion_test.cpp)
+add_executable(CoreTests composition_test.cpp editing_test.cpp performance_test.cpp condition_test.cpp cross_screen_test.cpp publication_test.cpp bounded_test.cpp handoff_test.cpp reposition_test.cpp resume_test.cpp codec_test.cpp sample_clock_test.cpp render_test.cpp render_dense_test.cpp rt_step_test.cpp project_test.cpp persistence_test.cpp dsp_test.cpp musical_tools_test.cpp arranger_io_test.cpp ui_adapter_test.cpp layer1_completion_test.cpp layer2_completion_test.cpp layer3_completion_test.cpp layer4_completion_test.cpp official_4_1_parity_test.cpp)
 target_compile_features(CoreTests PRIVATE cxx_std_23)
 set_target_properties(CoreTests PROPERTIES CXX_EXTENSIONS OFF)
 target_compile_definitions(CoreTests PRIVATE DELUGE_FIXTURES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../fixtures/official_4x")

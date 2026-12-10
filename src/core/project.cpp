@@ -82,7 +82,8 @@ std::expected<Track, ProjectError> Track::create(
     seenClips.reserve(clips.size());
     for (const auto& c : clips) {
         const bool isSynth = std::holds_alternative<SynthClip>(c);
-        if ((kind == TrackKind::Synth && !isSynth) || (kind == TrackKind::Kit && isSynth)) {
+        const bool expectsKit = (kind == TrackKind::Kit);
+        if ((expectsKit && isSynth) || (!expectsKit && !isSynth)) {
             return std::unexpected(ProjectError::TrackKindMismatch);
         }
         const auto cid = clipIdOf(c);

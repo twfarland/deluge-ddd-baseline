@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "allocation_observer.hpp"
+#include "deluge_ui_controller.hpp"
 #include "oled_framebuffer.hpp"
+#include "oled_menu_tree.hpp"
 #include "pad_grid_renderer.hpp"
 #include "din_midi_stream.hpp"
 #include "platform_shell.hpp"
@@ -129,9 +131,14 @@ TEST(Layer4ZeroAllocIsr, MultiTrackFourEngineHydratedShellPerformsZeroHeapAlloca
         for (std::size_t blk = 0; blk < 32; ++blk) {
             // Continuous tempo ramp + audition after tickCursor > 0 + retrigger + ReleaseAllAudition: 0 allocs!
             if (blk % 2 == 0) allOk = allOk && shell.enqueueIsrCommand(SetTempoBpmCmd{static_cast<std::uint16_t>(120u + blk)}).has_value();
-            if (blk == 6) allOk = allOk && shell.enqueueIsrCommand(SetTrackFilterCmd{1u, 0.40f, 0.35f}).has_value();
+            if (blk == 4) allOk = allOk && shell.enqueueIsrCommand(SetSwingCmd{10, 6u}).has_value();
+            if (blk == 5) allOk = allOk && shell.enqueueIsrCommand(SetMetronomeCmd{true}).has_value();
+            if (blk == 6) allOk = allOk && shell.enqueueIsrCommand(SetTrackDualFilterCmd{1u, 0.40f, 0.35f, 0.12f, 0.10f}).has_value();
+            if (blk == 7) allOk = allOk && shell.enqueueIsrCommand(SetTrackSynthParamsCmd{1u, 4u, 0.25f, 0.10f}).has_value();
+            if (blk == 8) allOk = allOk && shell.enqueueIsrCommand(SetTrackSidechainCmd{1u, 0.60f}).has_value();
+            if (blk == 9) allOk = allOk && shell.enqueueIsrCommand(SetTrackArpCmd{1u, {ArpMode::Up, 2u, 6u, 0.5f}}).has_value();
             if (blk == 12) allOk = allOk && shell.enqueueIsrCommand(AuditionNoteOnCmd{1u, 64u, 100u}).has_value();
-            if (blk == 14) allOk = allOk && shell.enqueueIsrCommand(AuditionNoteOnCmd{1u, 64u, 90u}).has_value();
+            if (blk == 14) allOk = allOk && shell.enqueueIsrCommand(AuditionNoteOnCmd{1u, 67u, 90u}).has_value();
             if (blk == 16) allOk = allOk && shell.enqueueIsrCommand(SetTrackMuteCmd{4u, true}).has_value();
             if (blk == 18) allOk = allOk && shell.enqueueIsrCommand(ReleaseAllAuditionCmd{}).has_value();
             if (blk == 20) allOk = allOk && shell.enqueueIsrCommand(AuditionNoteOffCmd{1u, 64u}).has_value();
@@ -162,12 +169,20 @@ TEST(Layer4ZeroAllocIsr, MultiTrackFourEngineHydratedShellPerformsZeroHeapAlloca
     std::array<std::uint8_t, deluge::adapters::ui::PadGridRgbFrame::kPicPairPacketBytes> pkt{};
     deluge::adapters::ui::QuadratureEncoderState enc;
     deluge::adapters::io::DinMidiByteParser midi;
+    deluge::adapters::ui::DelugeUiController uiCtrl;
+    deluge::adapters::ui::OledMenuSnapshot menuSnap{};
+    deluge::adapters::ui::MultiViewGridContext gridCtx{};
+    gridCtx.view = deluge::adapters::ui::OfficialViewMode::KeyboardView;
     std::size_t oledObs = 999;
     bool oledHit = true;
     {
         allocation_observer::Scope guard(1);
         deluge::adapters::ui::renderOledStatusScreen(fb, snap);
         deluge::adapters::ui::renderOledSongBrowser(fb, songs, 1u);
+        uiCtrl.menu().open();
+        uiCtrl.menu().render(fb, menuSnap);
+        (void)uiCtrl.menu().turnSelect(1, menuSnap);
+        deluge::adapters::ui::DelugeUiController::renderPadGridForView(grid, gridCtx);
         deluge::adapters::ui::renderPadGridSession(grid, gsnap);
         grid.encodePicColumnPairPacket(0u, pkt);
         (void)enc.observe(true, false, false);

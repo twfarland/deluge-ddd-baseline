@@ -16,12 +16,12 @@
  */
 
 #include "rza1_hardware_io.hpp"
+#include "rza1_oled_dma.hpp"
+#include "rza1_uart_dma.hpp"
 
 extern "C" {
 #include "RZA1/cpu_specific.h"
 #include "RZA1/gpio/gpio.h"
-#include "RZA1/uart/sio_char.h"
-#include "deluge/drivers/uart/uart.h"
 }
 
 namespace deluge::firmware::rza1 {
@@ -77,25 +77,47 @@ std::size_t streamNextPadColumnPairToPic(
 	std::size_t nextPairIdx,
 	uint8_t maxBrightness) noexcept {
 	using deluge::adapters::ui::PadGridRgbFrame;
-	if (uartGetTxBufferSpace(UART_ITEM_PIC) < static_cast<int32_t>(PadGridRgbFrame::kPicPairPacketBytes + 16u)) {
+	if (uartDma().txFreeSpace(UartPort::Pic) < (PadGridRgbFrame::kPicPairPacketBytes + 16u)) {
 		return nextPairIdx;
 	}
 	const std::size_t pair = nextPairIdx % PadGridRgbFrame::kColumnPairs;
 	std::array<uint8_t, PadGridRgbFrame::kPicPairPacketBytes> pkt{};
 	frame.encodePicColumnPairPacket(pair, pkt, maxBrightness);
 	for (uint8_t b : pkt) {
-		bufferPICUart(b);
+		uartDma().enqueueTxByte(UartPort::Pic, b);
 	}
-	uartFlushIfNotSending(UART_ITEM_PIC);
+	uartDma().flushTxIfIdle(UartPort::Pic);
 	return (pair + 1u) % PadGridRgbFrame::kColumnPairs;
 }
 
 void sendDinMidiRealtimeByte(uint8_t byte) noexcept {
-	if (uartGetTxBufferSpace(UART_ITEM_MIDI) < 4) {
-		return;
-	}
-	bufferMIDIUart(static_cast<char>(byte));
-	uartFlushIfNotSending(UART_ITEM_MIDI);
+	if (uartDma().txFreeSpace(UartPort::Midi) < 4u) return;
+	uartDma().enqueueTxByte(UartPort::Midi, byte);
+	uartDma().flushTxIfIdle(UartPort::Midi);
+}
+
+void sendDinMidiChannelMsg(uint8_t status, uint8_t data1, uint8_t data2) noexcept {
+	if (uartDma().txFreeSpace(UartPort::Midi) < 6u) return;
+	uartDma().enqueueTxByte(UartPort::Midi, status);
+	uartDma().enqueueTxByte(UartPort::Midi, static_cast<uint8_t>(data1 & 0x7Fu));
+	uartDma().enqueueTxByte(UartPort::Midi, static_cast<uint8_t>(data2 & 0x7Fu));
+	uartDma().flushTxIfIdle(UartPort::Midi);
+}
+
+void sendPhysicalCvVoltageCode(uint8_t cvChannel, uint16_t dacCode16) noexcept {
+	if (cvChannel >= 2u) return;
+	const uint32_t word = (static_cast<uint32_t>(0b00110000u | (1u << cvChannel)) << 24)
+	                    | (static_cast<uint32_t>(dacCode16) << 8);
+	oledSpiController().submitCvWord(word);
+}
+
+void setPhysicalGateOutput(uint8_t gateChannel, bool high, bool sTrig) noexcept {
+	if (gateChannel >= 4u) return;
+	static constexpr uint8_t kGatePorts[4] = {2u, 2u, 2u, 4u};
+	static constexpr uint8_t kGatePins[4] = {7u, 8u, 9u, 0u};
+	// Deluge gate pins are active-low for V-Trig (high => pin=0), inverted for S-Trig.
+	const bool pinHigh = (high == sTrig);
+	setOutputState(kGatePorts[gateChannel], kGatePins[gateChannel], pinHigh ? 1 : 0);
 }
 
 std::size_t pollDinMidiInput(
@@ -104,9 +126,9 @@ std::size_t pollDinMidiInput(
 	std::size_t maxEvents,
 	std::size_t maxBytes) noexcept {
 	std::size_t count = 0u;
-	char raw = 0;
-	for (std::size_t i = 0; i < maxBytes && count < maxEvents && uartGetChar(UART_ITEM_MIDI, &raw); ++i) {
-		if (auto ev = parser.feed(static_cast<uint8_t>(raw))) {
+	uint8_t raw = 0u;
+	for (std::size_t i = 0; i < maxBytes && count < maxEvents && uartDma().popRxByte(UartPort::Midi, raw); ++i) {
+		if (auto ev = parser.feed(raw)) {
 			out[count++] = *ev;
 		}
 	}

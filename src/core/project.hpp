@@ -100,7 +100,7 @@ using ClipDefinition = std::variant<SynthClip, KitClip>;
 ClipId clipIdOf(const ClipDefinition& def) noexcept;
 TickDuration clipLoopLengthOf(const ClipDefinition& def) noexcept;
 
-enum class TrackKind { Synth, Kit };
+enum class TrackKind : std::uint8_t { Synth = 0, Kit = 1, Midi = 2, Cv = 3, Audio = 4 };
 
 class Track final {
 public:

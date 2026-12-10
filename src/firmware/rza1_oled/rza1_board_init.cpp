@@ -17,7 +17,10 @@
 
 #include "rza1_board_init.hpp"
 #include "rza1_oled_dma.hpp"
+#include "rza1_ssi_dma.hpp"
+#include "rza1_uart_dma.hpp"
 #include <algorithm>
+#include <cmath>
 #include <span>
 
 extern "C" {
@@ -26,12 +29,8 @@ extern "C" {
 #include "RZA1/gpio/gpio.h"
 #include "RZA1/mtu/mtu.h"
 #include "RZA1/rspi/rspi.h"
-#include "RZA1/ssi/ssi.h"
 #include "RZA1/system/iodefines/rspi_iodefine.h"
-#include "RZA1/uart/sio_char.h"
 #include "definitions.h"
-#include "deluge/drivers/ssi/ssi.h"
-#include "deluge/drivers/uart/uart.h"
 #include "deluge/util/cfunctions.h"
 }
 
@@ -66,9 +65,13 @@ int32_t floatToQ31(float sample) noexcept {
 	return static_cast<int32_t>(clamped * 2147483647.0f);
 }
 
+float q31ToFloat(int32_t sample) noexcept {
+	return static_cast<float>(sample) * (1.0f / 2147483648.0f);
+}
+
 void picSendPair(uint8_t cmd, uint8_t arg) noexcept {
-	bufferPICUart(cmd);
-	bufferPICUart(arg);
+	uartDma().enqueueTxByte(UartPort::Pic, cmd);
+	uartDma().enqueueTxByte(UartPort::Pic, arg);
 }
 
 } // namespace
@@ -85,14 +88,14 @@ void initBoardClocksUartAndSdPins() noexcept {
 	setupRunningClock(TIMER_SYSTEM_FAST, 64);
 	setupRunningClock(TIMER_SYSTEM_SUPERFAST, 1);
 
-	uartInit(UART_ITEM_MIDI, 31250u);
+	uartDma().initPeripheral(UartPort::Midi, 31250u);
 	setPinMux(6, 15, 5);
 	setPinMux(6, 14, 5);
 
-	uartInit(UART_ITEM_PIC, UART_INITIAL_SPEED_PIC_PADS_HZ);
+	uartDma().initPeripheral(UartPort::Pic, UART_INITIAL_SPEED_PIC_PADS_HZ);
 	setPinMux(3, 15, 5);
 	setPinMux(1, 9, 3);
-	initUartDMA();
+	uartDma().initDmaChannels();
 
 	for (uint8_t pin = 0; pin <= 7; ++pin) {
 		setPinMux(7, pin, 3);
@@ -100,19 +103,26 @@ void initBoardClocksUartAndSdPins() noexcept {
 }
 
 void initBoardOledAndAudioHardware() noexcept {
-	bufferPICUart(kPicEnableOled);
+	uartDma().enqueueTxByte(UartPort::Pic, kPicEnableOled);
 	picSendPair(kPicSetDebounce, 20u);
 	picSendPair(kPicSetRefreshTime, 23u);
 	picSendPair(kPicSetMinIrqInterval, 8u);
 	picSendPair(kPicSetFlashLen, 6u);
 	const uint8_t picSpeedArg = static_cast<uint8_t>((4000000.0f / static_cast<float>(kPicPadsBaudHz)) - 0.5f);
 	picSendPair(kPicSetUartSpeed, picSpeedArg);
-	uartFlushIfNotSending(UART_ITEM_PIC);
+	uartDma().flushTxIfIdle(UartPort::Pic);
 
 	setOutputState(kBatteryLedPort, kBatteryLedPin, 1);
 	setPinAsOutput(kBatteryLedPort, kBatteryLedPin);
 	setOutputState(kSyncedLedPort, kSyncedLedPin, 0);
 	setPinAsOutput(kSyncedLedPort, kSyncedLedPin);
+
+	// Configure 4 physical Gate GPIO outputs (active-low V-trig: high = gate off)
+	constexpr std::array<std::pair<uint8_t, uint8_t>, 4> kGatePins{{{2u, 7u}, {2u, 8u}, {2u, 9u}, {4u, 0u}}};
+	for (const auto& [port, pin] : kGatePins) {
+		setOutputState(port, pin, 1);
+		setPinAsOutput(port, pin);
+	}
 
 	setPinAsOutput(kCodecPort, kCodecPin);
 	setOutputState(kCodecPort, kCodecPin, 0);
@@ -134,28 +144,23 @@ void initBoardOledAndAudioHardware() noexcept {
 	RSPI0.SPDCR = 0x20u;
 	RSPI0.SPCMD0 = 0b0000011100000010u;
 	RSPI0.SPBFCR.BYTE = 0b01100000u;
-	bufferPICUart(kPicSetDcLow);
-	bufferPICUart(kPicEnableOled);
-	bufferPICUart(kPicSelectOled);
-	uartFlushIfNotSending(UART_ITEM_PIC);
+	uartDma().enqueueTxByte(UartPort::Pic, kPicSetDcLow);
+	uartDma().enqueueTxByte(UartPort::Pic, kPicEnableOled);
+	uartDma().enqueueTxByte(UartPort::Pic, kPicSelectOled);
+	uartDma().flushTxIfIdle(UartPort::Pic);
 	delayMS(5u);
 	oledSpiController().initDisplayRegisters();
-	bufferPICUart(kPicDeselectOled);
-	uartFlushIfNotSending(UART_ITEM_PIC);
+	uartDma().enqueueTxByte(UartPort::Pic, kPicDeselectOled);
+	uartDma().flushTxIfIdle(UartPort::Pic);
 
-	while (uartItems[UART_ITEM_PIC].txSending || uartGetTxBufferFullnessByItem(UART_ITEM_PIC) != 0) {
-		__asm__ volatile("nop");
-	}
-	uartSetBaudRate(UART_CHANNEL_PIC, kPicPadsBaudHz);
+	uartDma().waitTxIdle(UartPort::Pic);
+	uartDma().setBaudRate(UartPort::Pic, kPicPadsBaudHz);
 
-	for (int32_t* p = getTxBufferStart(); p < getTxBufferEnd(); ++p) {
-		*p = 0;
-	}
-	ssiInit(0u, 1u);
+	ssiAudioHal().initAndStart();
 	setOutputState(kCodecPort, kCodecPin, 1);
 
-	bufferPICUart(kPicResendButtons);
-	uartFlushIfNotSending(UART_ITEM_PIC);
+	uartDma().enqueueTxByte(UartPort::Pic, kPicResendButtons);
+	uartDma().flushTxIfIdle(UartPort::Pic);
 }
 
 void updateSpeakerJackRouting() noexcept {
@@ -166,21 +171,24 @@ void updateSpeakerJackRouting() noexcept {
 }
 
 void SsiAudioDmaPump::reset() noexcept {
-	writePtr_ = getTxBufferStart();
+	writePtr_ = ssiAudioHal().txStartUncached();
+	rxReadPtr_ = ssiAudioHal().rxCurrentDmaUncached();
 	lastPumpFastTick_ = *TCNT[TIMER_SYSTEM_FAST];
-	leadFrames_ = static_cast<std::size_t>(SSI_TX_BUFFER_NUM_SAMPLES);
+	leadFrames_ = ssiAudioHal().txBufferFrames();
 	maxIsrUs_ = 0u;
 	xrunCount_ = 0u;
+	lastInputPeak_ = 0.0f;
 }
 
 void SsiAudioDmaPump::pump(deluge::adapters::platform::DelugeApplicationShell* shell) noexcept {
 	if (shell == nullptr || writePtr_ == nullptr) return;
-	int32_t* const txStart = getTxBufferStart();
-	int32_t* const txEnd = getTxBufferEnd();
+	auto& hal = ssiAudioHal();
+	int32_t* const txStart = hal.txStartUncached();
+	int32_t* const txEnd = hal.txEndUncached();
 	const uint16_t fastNow = *TCNT[TIMER_SYSTEM_FAST];
-	auto* const dmaPlace = static_cast<int32_t*>(getTxBufferCurrentPlace());
+	int32_t* const dmaPlace = hal.txCurrentDmaUncached();
 	const std::ptrdiff_t bufWords = txEnd - txStart;
-	const std::size_t bufFrames = static_cast<std::size_t>(bufWords / 2);
+	const std::size_t bufFrames = hal.txBufferFrames();
 
 	const uint16_t elapsedFast = static_cast<uint16_t>(fastNow - lastPumpFastTick_);
 	const std::size_t elapsedFrames =
@@ -196,11 +204,27 @@ void SsiAudioDmaPump::pump(deluge::adapters::platform::DelugeApplicationShell* s
 		leadFrames_ = bufFrames - rawFreeFrames;
 		return;
 	}
-	if (timerUnderrun || rawFreeFrames >= static_cast<std::size_t>(SSI_TX_BUFFER_NUM_SAMPLES - 8)) {
+	if (timerUnderrun || rawFreeFrames >= (bufFrames - 8u)) {
 		++xrunCount_;
 	}
 	const std::size_t framesToRender = timerUnderrun ? 64u : std::min<std::size_t>(rawFreeFrames, 64u);
 	if (timerUnderrun) writePtr_ = dmaPlace;
+
+	// Capture stereo audio input from SSI0 RX uncached DMA ring.
+	const int32_t* const rxStart = hal.rxStartUncached();
+	const int32_t* const rxEnd = hal.rxEndUncached();
+	const int32_t* rxSrc = (rxReadPtr_ != nullptr) ? rxReadPtr_ : hal.rxCurrentDmaUncached();
+	float peak = 0.0f;
+	for (std::size_t i = 0; i < framesToRender; ++i) {
+		const float l = q31ToFloat(*rxSrc++);
+		const float r = q31ToFloat(*rxSrc++);
+		if (rxSrc >= rxEnd) rxSrc = rxStart;
+		inL_[i] = l;
+		inR_[i] = r;
+		peak = std::max(peak, std::max(std::abs(l), std::abs(r)));
+	}
+	rxReadPtr_ = rxSrc;
+	lastInputPeak_ = peak;
 
 	const uint16_t t0 = *TCNT[TIMER_SYSTEM_SUPERFAST];
 	deluge::audio::StereoBufferView view{

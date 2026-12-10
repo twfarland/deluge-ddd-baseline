@@ -60,7 +60,15 @@ std::expected<SubtractivePatch, SubtractivePatchError> SubtractivePatch::create(
         !std::isfinite(spec.cutoffNormalized) || spec.cutoffNormalized < 0.0f || spec.cutoffNormalized > 1.0f ||
         !std::isfinite(spec.resonanceNormalized) || spec.resonanceNormalized < 0.0f || spec.resonanceNormalized > 0.95f ||
         !std::isfinite(spec.pan) || spec.pan < -1.0f || spec.pan > 1.0f ||
-        !std::isfinite(spec.masterGain) || spec.masterGain < 0.0f || spec.masterGain > 1.0f) {
+        !std::isfinite(spec.masterGain) || spec.masterGain < 0.0f || spec.masterGain > 1.0f ||
+        !std::isfinite(spec.ringModMix) || spec.ringModMix < 0.0f || spec.ringModMix > 1.0f ||
+        spec.unisonNum < 1u || spec.unisonNum > 8u ||
+        !std::isfinite(spec.unisonDetuneCents) || spec.unisonDetuneCents < 0.0f || spec.unisonDetuneCents > 50.0f ||
+        !std::isfinite(spec.unisonStereoSpread) || spec.unisonStereoSpread < 0.0f || spec.unisonStereoSpread > 1.0f ||
+        !std::isfinite(spec.portamentoSeconds) || spec.portamentoSeconds < 0.0f || spec.portamentoSeconds > 4.0f ||
+        !std::isfinite(spec.hpfCutoffNormalized) || spec.hpfCutoffNormalized < 0.0f || spec.hpfCutoffNormalized > 1.0f ||
+        !std::isfinite(spec.hpfResonanceNormalized) || spec.hpfResonanceNormalized < 0.0f || spec.hpfResonanceNormalized > 0.92f ||
+        !std::isfinite(spec.filterDrive) || spec.filterDrive < 0.0f || spec.filterDrive > 1.0f) {
         return std::unexpected(SubtractivePatchError::InvalidParameter);
     }
     if (spec.modRouteCount > kMaxModRoutes) {
@@ -72,7 +80,7 @@ std::expected<SubtractivePatch, SubtractivePatchError> SubtractivePatch::create(
             return std::unexpected(SubtractivePatchError::InvalidParameter);
         }
         if (static_cast<std::uint8_t>(r.source) > static_cast<std::uint8_t>(ModSource::Slide) ||
-            static_cast<std::uint8_t>(r.dest) > static_cast<std::uint8_t>(ModDest::Pan)) {
+            static_cast<std::uint8_t>(r.dest) > static_cast<std::uint8_t>(ModDest::HpfResonance)) {
             return std::unexpected(SubtractivePatchError::UnsupportedEnum);
         }
     }
@@ -232,6 +240,8 @@ SubtractiveVoiceEngine::ModOffsets SubtractiveVoiceEngine::evaluateModMatrix(
             case ModDest::Resonance: out.resonance += amt; break;
             case ModDest::Volume: out.volume += amt; break;
             case ModDest::Pan: out.pan += amt; break;
+            case ModDest::HpfCutoff: out.hpfCutoff += amt; break;
+            case ModDest::HpfResonance: out.hpfResonance += amt; break;
         }
     }
     return out;
@@ -241,6 +251,9 @@ float SubtractiveVoiceEngine::stepFilter(
     const SubtractivePatchSpec& spec, VoiceSlot& v,
     float sig, float modCutoff, float modRes, double sr) noexcept {
     if (spec.filterKind == MultiModeFilterKind::Off) return sig;
+    const float driven = (spec.filterDrive > 0.0f)
+        ? std::tanh(sig * (1.0f + spec.filterDrive * 3.0f))
+        : sig;
     const float cutNorm = std::clamp(spec.cutoffNormalized + modCutoff, 0.0f, 1.0f);
     const float resNorm = std::clamp(spec.resonanceNormalized + modRes, 0.0f, 0.95f);
     const double cutoffHz = std::clamp(30.0 * std::pow(600.0, static_cast<double>(cutNorm)), 30.0, sr * 0.42);
@@ -249,14 +262,34 @@ float SubtractiveVoiceEngine::stepFilter(
     const float a1 = 1.0f / (1.0f + g * (g + k));
     const float a2 = g * a1;
     const float a3 = g * a2;
-    const float v3 = sig - v.svfIc2eq;
+    const float v3 = driven - v.svfIc2eq;
     const float v1 = a1 * v.svfIc1eq + a2 * v3;
     const float v2 = v.svfIc2eq + a2 * v.svfIc1eq + a3 * v3;
     v.svfIc1eq = 2.0f * v1 - v.svfIc1eq;
     v.svfIc2eq = 2.0f * v2 - v.svfIc2eq;
     if (spec.filterKind == MultiModeFilterKind::LowPass) return v2;
     if (spec.filterKind == MultiModeFilterKind::BandPass) return v1;
-    return sig - k * v1 - v2; // HighPass
+    return driven - k * v1 - v2; // HighPass
+}
+
+float SubtractiveVoiceEngine::stepHpf(
+    const SubtractivePatchSpec& spec, VoiceSlot& v,
+    float sig, float modHpfCut, float modHpfRes, double sr) noexcept {
+    const float cutNorm = std::clamp(spec.hpfCutoffNormalized + modHpfCut, 0.0f, 1.0f);
+    if (cutNorm <= 0.001f) return sig;
+    const float resNorm = std::clamp(spec.hpfResonanceNormalized + modHpfRes, 0.0f, 0.92f);
+    const double cutoffHz = std::clamp(25.0 * std::pow(400.0, static_cast<double>(cutNorm)), 25.0, sr * 0.40);
+    const float g = static_cast<float>(std::tan(kPi * cutoffHz / sr));
+    const float k = 2.0f - 1.9f * resNorm;
+    const float a1 = 1.0f / (1.0f + g * (g + k));
+    const float a2 = g * a1;
+    const float a3 = g * a2;
+    const float v3 = sig - v.hpfIc2eq;
+    const float v1 = a1 * v.hpfIc1eq + a2 * v3;
+    const float v2 = v.hpfIc2eq + a2 * v.hpfIc1eq + a3 * v3;
+    v.hpfIc1eq = 2.0f * v1 - v.hpfIc1eq;
+    v.hpfIc2eq = 2.0f * v2 - v.hpfIc2eq;
+    return sig - k * v1 - v2;
 }
 
 std::expected<void, EngineError> SubtractiveVoiceEngine::applyEvent(const core::SampleEvent& ev) noexcept {
@@ -276,6 +309,14 @@ std::expected<void, EngineError> SubtractiveVoiceEngine::applyEvent(const core::
         v.pitch = ev.pitch;
         v.velocity = ev.velocity;
         v.velocityNorm = static_cast<float>(ev.velocity.value()) / 127.0f;
+        const double targetSemi = static_cast<double>(ev.pitch.value());
+        v.glideSemi = (patch_.spec().portamentoSeconds > 0.0005f && hasLastTriggeredSemi_)
+            ? lastTriggeredSemi_ : targetSemi;
+        lastTriggeredSemi_ = targetSemi;
+        hasLastTriggeredSemi_ = true;
+        for (std::size_t u = 0; u < v.unisonPhases.size(); ++u) {
+            v.unisonPhases[u] = static_cast<double>(u) / 8.0;
+        }
         v.ampEnv.stage = EnvStage::Attack;
         v.modEnv.stage = EnvStage::Attack;
         return {};
@@ -304,7 +345,14 @@ void SubtractiveVoiceEngine::renderVoiceSample(
 
     const ModOffsets mod = evaluateModMatrix(spec, v, env2, lfo1Val, lfo2Val);
 
-    const double baseSemi = static_cast<double>(v.pitch.value()) + static_cast<double>(mod.pitch);
+    const double targetSemi = static_cast<double>(v.pitch.value());
+    if (spec.portamentoSeconds > 0.0005f) {
+        const double alpha = 1.0 - std::exp(-4.0 / (static_cast<double>(spec.portamentoSeconds) * sr));
+        v.glideSemi += (targetSemi - v.glideSemi) * alpha;
+    } else {
+        v.glideSemi = targetSemi;
+    }
+    const double baseSemi = v.glideSemi + static_cast<double>(mod.pitch);
     const double semi1 = baseSemi + static_cast<double>(spec.osc1.transposeSemi) +
                          static_cast<double>(spec.osc1.detuneCents) / 100.0;
     const double semi2 = baseSemi + static_cast<double>(spec.osc2.transposeSemi) +
@@ -313,7 +361,24 @@ void SubtractiveVoiceEngine::renderVoiceSample(
     const double hz1 = std::clamp(440.0 * std::exp2((semi1 - 69.0) / 12.0), 1.0, sr * 0.45);
     const double hz2 = std::clamp(440.0 * std::exp2((semi2 - 69.0) / 12.0), 1.0, sr * 0.45);
 
-    const float o1 = sampleWave(spec.osc1.waveform, v.osc1Phase, spec.osc1.pulseWidth);
+    float o1 = 0.0f;
+    float unisonPanBias = 0.0f;
+    if (spec.unisonNum <= 1u) {
+        o1 = sampleWave(spec.osc1.waveform, v.osc1Phase, spec.osc1.pulseWidth);
+    } else {
+        const double invCount = 1.0 / static_cast<double>(spec.unisonNum);
+        const double denom = static_cast<double>(spec.unisonNum - 1u);
+        for (std::uint8_t u = 0; u < spec.unisonNum; ++u) {
+            const double norm = (static_cast<double>(u) / denom) * 2.0 - 1.0; // [-1, +1]
+            const double uSemi = semi1 + norm * (static_cast<double>(spec.unisonDetuneCents) / 100.0);
+            const double uHz = std::clamp(440.0 * std::exp2((uSemi - 69.0) / 12.0), 1.0, sr * 0.45);
+            const float w = sampleWave(spec.osc1.waveform, v.unisonPhases[u], spec.osc1.pulseWidth);
+            o1 += w * static_cast<float>(invCount);
+            unisonPanBias += w * static_cast<float>(norm * invCount) * spec.unisonStereoSpread;
+            v.unisonPhases[u] += uHz / sr;
+            v.unisonPhases[u] -= std::floor(v.unisonPhases[u]);
+        }
+    }
     const float o2 = sampleWave(spec.osc2.waveform, v.osc2Phase, spec.osc2.pulseWidth);
     const float noise = (spec.noiseLevel > 0.0f) ? (nextNoiseFloat(rngState_) * spec.noiseLevel) : 0.0f;
 
@@ -329,12 +394,16 @@ void SubtractiveVoiceEngine::renderVoiceSample(
 
     const float lvl1 = std::clamp(spec.osc1.level - mod.oscMix * 0.5f, 0.0f, 1.0f);
     const float lvl2 = std::clamp(spec.osc2.level + mod.oscMix * 0.5f, 0.0f, 1.0f);
-    const float filtered = stepFilter(spec, v, o1 * lvl1 + o2 * lvl2 + noise, mod.cutoff, mod.resonance, sr);
+    const float oscSum = o1 * lvl1 + o2 * lvl2;
+    const float ring = o1 * o2;
+    const float preFilter = oscSum * (1.0f - spec.ringModMix) + ring * spec.ringModMix + noise;
+    const float lpfOut = stepFilter(spec, v, preFilter, mod.cutoff, mod.resonance, sr);
+    const float filtered = stepHpf(spec, v, lpfOut, mod.hpfCutoff, mod.hpfResonance, sr);
 
     const float outSample = filtered * std::clamp(env1 * v.velocityNorm * (1.0f + mod.volume), 0.0f, 2.0f);
     const float pan = std::clamp(spec.pan + mod.pan, -1.0f, 1.0f);
-    mixL += outSample * std::sqrt(0.5f * (1.0f - pan));
-    mixR += outSample * std::sqrt(0.5f * (1.0f + pan));
+    mixL += (outSample - unisonPanBias * 0.15f * env1) * std::sqrt(0.5f * (1.0f - pan));
+    mixR += (outSample + unisonPanBias * 0.15f * env1) * std::sqrt(0.5f * (1.0f + pan));
 
     if (v.ampEnv.stage == EnvStage::Idle) v.active = false;
 }
@@ -410,9 +479,23 @@ void SubtractiveVoiceEngine::setLiveFilter(
     SubtractivePatchSpec updated = patch_.spec();
     updated.cutoffNormalized = std::clamp(cutoffNormalized, 0.02f, 0.99f);
     updated.resonanceNormalized = std::clamp(resonanceNormalized, 0.0f, 0.92f);
-    if (auto p = SubtractivePatch::create(updated)) {
-        patch_ = *p;
-    }
+    if (auto p = SubtractivePatch::create(updated)) patch_ = *p;
+}
+
+void SubtractiveVoiceEngine::setLiveDualFilter(
+    float lpfCutoff, float lpfResonance, float hpfCutoff, float hpfResonance) noexcept {
+    if (!std::isfinite(lpfCutoff) || !std::isfinite(lpfResonance) ||
+        !std::isfinite(hpfCutoff) || !std::isfinite(hpfResonance)) return;
+    SubtractivePatchSpec updated = patch_.spec();
+    updated.cutoffNormalized = std::clamp(lpfCutoff, 0.02f, 0.99f);
+    updated.resonanceNormalized = std::clamp(lpfResonance, 0.0f, 0.92f);
+    updated.hpfCutoffNormalized = std::clamp(hpfCutoff, 0.0f, 0.98f);
+    updated.hpfResonanceNormalized = std::clamp(hpfResonance, 0.0f, 0.90f);
+    if (auto p = SubtractivePatch::create(updated)) patch_ = *p;
+}
+
+void SubtractiveVoiceEngine::setLivePatchSpec(const SubtractivePatchSpec& spec) noexcept {
+    if (auto p = SubtractivePatch::create(spec)) patch_ = *p;
 }
 
 } // namespace deluge::audio

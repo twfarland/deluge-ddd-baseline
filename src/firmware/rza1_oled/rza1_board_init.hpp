@@ -32,7 +32,7 @@ void initBoardOledAndAudioHardware() noexcept;
 // Polls line-out/headphone jack sense pins and switches internal speaker amp accordingly.
 void updateSpeakerJackRouting() noexcept;
 
-// Zero-allocation SSI0 I2S DMA stereo audio pump (converts float32 stereo -> Q31 uncached mirror).
+// Zero-allocation full-duplex SSI0 I2S DMA stereo audio pump (Q31 uncached TX + RX capture).
 class SsiAudioDmaPump final {
 public:
 	void reset() noexcept;
@@ -40,15 +40,20 @@ public:
 
 	[[nodiscard]] uint32_t maxIsrUs() const noexcept { return maxIsrUs_; }
 	[[nodiscard]] uint32_t xrunCount() const noexcept { return xrunCount_; }
+	[[nodiscard]] float lastInputPeak() const noexcept { return lastInputPeak_; }
 
 private:
 	int32_t* writePtr_{nullptr};
+	const int32_t* rxReadPtr_{nullptr};
 	std::array<float, deluge::adapters::platform::DelugeApplicationShell::kHardwareBlockFrames> mixL_{};
 	std::array<float, deluge::adapters::platform::DelugeApplicationShell::kHardwareBlockFrames> mixR_{};
+	std::array<float, deluge::adapters::platform::DelugeApplicationShell::kHardwareBlockFrames> inL_{};
+	std::array<float, deluge::adapters::platform::DelugeApplicationShell::kHardwareBlockFrames> inR_{};
 	uint16_t lastPumpFastTick_{0};
 	std::size_t leadFrames_{0};
 	uint32_t maxIsrUs_{0};
 	uint32_t xrunCount_{0};
+	float lastInputPeak_{0.0f};
 };
 
 } // namespace deluge::firmware::rza1

@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include "arpeggiator.hpp"
 #include "cluster_sample_cache.hpp"
 #include "fm_wavetable_engine.hpp"
+#include "musical_feel.hpp"
 #include "official_xml_importer.hpp"
 #include "project.hpp"
 #include "sample_clock.hpp"
@@ -53,8 +55,11 @@ struct HydratedTrackSlot final {
     float pan{0.0f};
     float delaySend{0.12f};
     float reverbSend{0.18f};
+    float sidechainSend{0.0f};
     float liveCutoff{0.72f};
     float liveResonance{0.18f};
+    float liveHpfCutoff{0.0f};
+    float liveHpfResonance{0.0f};
     bool muted{false};
     std::uint16_t stepMask16{0};
     std::vector<core::TimedEvent> tickEvents;
@@ -63,6 +68,9 @@ struct HydratedTrackSlot final {
     std::array<float, kHardwareBlockFrames> busL{};
     std::array<float, kHardwareBlockFrames> busR{};
     std::array<ActiveAudition, kMaxActiveAuditions> activeAuditions{};
+    core::RtArpeggiator arpeggiator{};
+    std::uint8_t midiChannel{0}; // 1..16 for TrackKind::Midi
+    std::uint8_t cvChannel{0};   // 1..2 for TrackKind::Cv
 };
 
 struct HydratedTracksResult final {

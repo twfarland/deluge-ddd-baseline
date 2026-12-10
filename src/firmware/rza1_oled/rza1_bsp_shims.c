@@ -203,3 +203,15 @@ void setNumeric(char* text) {
 void setNumericNumber(int32_t number) {
 	(void)number;
 }
+
+void uartPrint(char const* output) {
+	(void)output;
+}
+
+void uartPrintln(char const* output) {
+	(void)output;
+}
+
+void uartPrintNumber(int32_t number) {
+	(void)number;
+}

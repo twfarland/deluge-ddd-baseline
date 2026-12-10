@@ -174,15 +174,57 @@ private:
     std::size_t pos_{0};
 };
 
-// --- 6. Multi-Track Stereo Master Mixer with Send FX & Limiter ---
+// --- 6. Official 4.1.4 Sidechain Ducking & Metronome Click (0 allocations) ---
+
+struct SidechainParams final {
+    std::uint32_t attackFrames{220};
+    std::uint32_t releaseFrames{8820};
+    float shape{0.5f}; // [0.0, 1.0]
+    bool operator==(const SidechainParams&) const = default;
+};
+
+class SidechainDuckFx final {
+public:
+    void setParams(SidechainParams p) noexcept;
+    void trigger() noexcept;
+    [[nodiscard]] float nextGainForSend(float sendAmount) noexcept;
+    void advanceSample() noexcept;
+    void reset() noexcept;
+
+private:
+    SidechainParams params_{};
+    bool active_{false};
+    bool inAttack_{false};
+    std::uint32_t stagePos_{0};
+    float duckDepth_{0.0f}; // [0.0 = no duck, 1.0 = full duck]
+};
+
+class MetronomeClickFx final {
+public:
+    void setEnabled(bool enabled) noexcept { enabled_ = enabled; }
+    [[nodiscard]] bool enabled() const noexcept { return enabled_; }
+    void trigger(bool accented) noexcept;
+    [[nodiscard]] float nextSample(double sampleRate) noexcept;
+    void reset() noexcept;
+
+private:
+    bool enabled_{false};
+    std::uint32_t remainingFrames_{0};
+    double phase_{0.0};
+    double freqHz_{1000.0};
+    float gain_{0.25f};
+};
+
+// --- 7. Multi-Track Stereo Master Mixer with Send FX, Sidechain, Metronome & Limiter ---
 
 struct StereoBusInput final {
     std::span<const float> left;
     std::span<const float> right;
-    float gain{1.0f};       // [0.0, 2.0]
-    float pan{0.0f};        // [-1.0, +1.0]
-    float delaySend{0.0f};  // [0.0, 1.0]
-    float reverbSend{0.0f}; // [0.0, 1.0]
+    float gain{1.0f};          // [0.0, 2.0]
+    float pan{0.0f};           // [-1.0, +1.0]
+    float delaySend{0.0f};     // [0.0, 1.0]
+    float reverbSend{0.0f};    // [0.0, 1.0]
+    float sidechainSend{0.0f}; // [0.0, 1.0] Official 4.1.4 per-track sidechain ducking depth
 };
 
 class StereoMasterMixer final {
@@ -198,8 +240,12 @@ public:
     StereoModFx& modFx() noexcept { return mod_; }
     ToneAndGritFx& toneFx() noexcept { return tone_; }
     LiveStutterFx& stutterFx() noexcept { return stutter_; }
+    SidechainDuckFx& sidechainFx() noexcept { return sidechain_; }
+    const SidechainDuckFx& sidechainFx() const noexcept { return sidechain_; }
+    MetronomeClickFx& metronomeFx() noexcept { return metronome_; }
+    const MetronomeClickFx& metronomeFx() const noexcept { return metronome_; }
 
-    // Steady-state RT mix + send FX + master FX + limiter: 0 heap allocations.
+    // Steady-state RT mix + sidechain + send FX + master FX + metronome + limiter: 0 heap allocations.
     std::expected<void, FxError> mixAndProcess(
         std::span<const StereoBusInput> buses,
         StereoBufferView masterOut) noexcept;
@@ -207,19 +253,23 @@ public:
     void reset() noexcept;
 
 private:
-    StereoMasterMixer(std::size_t maxBlockFrames,
+    StereoMasterMixer(core::SampleRate sampleRate,
+                      std::size_t maxBlockFrames,
                       StereoDelayFx delay,
                       StereoReverbFx reverb,
                       StereoModFx mod,
                       ToneAndGritFx tone,
                       LiveStutterFx stutter);
 
+    core::SampleRate sampleRate_;
     std::size_t maxBlockFrames_;
     StereoDelayFx delay_;
     StereoReverbFx reverb_;
     StereoModFx mod_;
     ToneAndGritFx tone_;
     LiveStutterFx stutter_;
+    SidechainDuckFx sidechain_{};
+    MetronomeClickFx metronome_{};
     std::vector<float> delaySendL_;
     std::vector<float> delaySendR_;
     std::vector<float> reverbSendL_;

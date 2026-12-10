@@ -136,6 +136,18 @@ float DelugeApplicationShell::trackResonanceNormalized(std::size_t trackIndex) c
     return (trackIndex < tracks_.size()) ? tracks_[trackIndex].liveResonance : 0.18f;
 }
 
+float DelugeApplicationShell::trackHpfCutoffNormalized(std::size_t trackIndex) const noexcept {
+    return (trackIndex < tracks_.size()) ? tracks_[trackIndex].liveHpfCutoff : 0.0f;
+}
+
+float DelugeApplicationShell::trackSidechainSend(std::size_t trackIndex) const noexcept {
+    return (trackIndex < tracks_.size()) ? tracks_[trackIndex].sidechainSend : 0.0f;
+}
+
+core::ArpConfig DelugeApplicationShell::trackArpConfig(std::size_t trackIndex) const noexcept {
+    return (trackIndex < tracks_.size()) ? tracks_[trackIndex].arpeggiator.config() : core::ArpConfig{};
+}
+
 std::size_t DelugeApplicationShell::activeAuditionCount(std::size_t trackIndex) const noexcept {
     if (trackIndex >= tracks_.size()) return 0u;
     std::size_t count = 0u;
@@ -153,6 +165,20 @@ std::expected<void, ShellError> DelugeApplicationShell::enqueueIsrCommand(IsrCom
 void DelugeApplicationShell::routeEventToTrack(const core::TrackTimedEvent& tev) noexcept {
     for (auto& slot : tracks_) {
         if (slot.trackId == tev.track) {
+            const auto midiNote = static_cast<std::uint8_t>(
+                std::clamp<std::int32_t>(tev.event.pitch.value(), 0, 127));
+            const auto midiVel = static_cast<std::uint8_t>(tev.event.velocity.value() & 0x7Fu);
+            if (slot.midiChannel >= 1u && slot.midiChannel <= 16u) {
+                (void)externalOutQueue_.push(ExternalOutputEvent{
+                    tev.event.kind == core::EventKind::On ? ExternalOutputEvent::Kind::MidiNoteOn
+                                                          : ExternalOutputEvent::Kind::MidiNoteOff,
+                    slot.midiChannel, midiNote, midiVel});
+            } else if (slot.cvChannel >= 1u && slot.cvChannel <= 2u) {
+                (void)externalOutQueue_.push(ExternalOutputEvent{
+                    tev.event.kind == core::EventKind::On ? ExternalOutputEvent::Kind::CvGateOn
+                                                          : ExternalOutputEvent::Kind::CvGateOff,
+                    slot.cvChannel, midiNote, midiVel});
+            }
             if (slot.tickCount < slot.tickEvents.size()) slot.tickEvents[slot.tickCount++] = tev.event;
             return;
         }
@@ -174,6 +200,7 @@ void DelugeApplicationShell::releaseTrackAuditions(HydratedTrackSlot& slot) noex
     for (auto& entry : slot.activeAuditions) {
         if (entry.active) emitAuditionOff(slot, entry);
     }
+    slot.arpeggiator.stopInto(tickCursor_, slot.tickEvents, slot.tickCount);
 }
 
 void DelugeApplicationShell::releaseAllAuditions() noexcept {
@@ -191,6 +218,12 @@ void DelugeApplicationShell::applyAudition(
         }
     }
     if (target == nullptr) return;
+
+    if (target->arpeggiator.config().mode != core::ArpMode::Off) {
+        if (isNoteOn) target->arpeggiator.noteOn(clampedPitch, velVal, tickCursor_);
+        else target->arpeggiator.noteOff(clampedPitch, tickCursor_, target->tickEvents, target->tickCount);
+        return;
+    }
 
     if (!isNoteOn) {
         for (auto& entry : target->activeAuditions) {
@@ -227,6 +260,26 @@ void DelugeApplicationShell::applyAudition(
         tickCursor_, core::EventKind::On, id, *pitch, *vel};
 }
 
+HydratedTrackSlot* DelugeApplicationShell::findTrackSlot(std::uint32_t trackId) noexcept {
+    for (auto& slot : tracks_) {
+        if (slot.trackId.value() == trackId) return &slot;
+    }
+    return nullptr;
+}
+
+void DelugeApplicationShell::applyTrackSynthParams(const SetTrackSynthParamsCmd& c) noexcept {
+    auto* s = findTrackSlot(c.trackId);
+    if (s == nullptr) return;
+    if (auto* sub = std::get_if<audio::SubtractiveVoiceEngine>(&s->engine)) {
+        auto spec = sub->patchSpec();
+        spec.unisonNum = std::clamp<std::uint8_t>(c.unisonNum, 1u, 8u);
+        spec.unisonDetuneCents = (spec.unisonNum > 1u && spec.unisonDetuneCents < 1.0f) ? 10.0f : spec.unisonDetuneCents;
+        spec.ringModMix = std::clamp(c.ringModMix, 0.0f, 1.0f);
+        spec.portamentoSeconds = std::clamp(c.portamentoSeconds, 0.0f, 4.0f);
+        sub->setLivePatchSpec(spec);
+    }
+}
+
 void DelugeApplicationShell::applyIsrCommand(const IsrCommand& cmd) noexcept {
     auto routeAll = [&](std::size_t count) noexcept {
         for (std::size_t i = 0; i < count; ++i) routeEventToTrack(schedBuf_[i]);
@@ -242,12 +295,9 @@ void DelugeApplicationShell::applyIsrCommand(const IsrCommand& cmd) noexcept {
         },
         [&](const SetTrackMuteCmd& c) noexcept {
             if (auto tid = core::TrackId::create(c.trackId)) {
-                for (auto& s : tracks_) {
-                    if (s.trackId == *tid) {
-                        s.muted = c.muted;
-                        if (c.muted) releaseTrackAuditions(s);
-                        break;
-                    }
+                if (auto* s = findTrackSlot(c.trackId)) {
+                    s->muted = c.muted;
+                    if (c.muted) releaseTrackAuditions(*s);
                 }
                 if (auto rel = scheduler_.setTrackMuteInto(*tid, c.muted, tickCursor_, schedBuf_)) routeAll(*rel);
             }
@@ -270,27 +320,42 @@ void DelugeApplicationShell::applyIsrCommand(const IsrCommand& cmd) noexcept {
             }
         },
         [&](const SetTempoBpmCmd& c) noexcept {
-            if (auto nextBpm = core::BPM::create(std::clamp<std::uint16_t>(c.bpm, 20u, 300u))) {
-                clock_.bpm = *nextBpm;
-            }
+            if (auto nextBpm = core::BPM::create(std::clamp<std::uint16_t>(c.bpm, 20u, 300u))) clock_.bpm = *nextBpm;
         },
         [&](const SetTrackFilterCmd& c) noexcept {
-            for (auto& slot : tracks_) {
-                if (slot.trackId.value() != c.trackId) continue;
-                slot.liveCutoff = std::clamp(c.cutoffNormalized, 0.02f, 0.99f);
-                slot.liveResonance = std::clamp(c.resonanceNormalized, 0.0f, 0.92f);
-                if (auto* sub = std::get_if<audio::SubtractiveVoiceEngine>(&slot.engine)) {
-                    sub->setLiveFilter(slot.liveCutoff, slot.liveResonance);
-                }
-                return;
+            if (auto* s = findTrackSlot(c.trackId)) {
+                s->liveCutoff = std::clamp(c.cutoffNormalized, 0.02f, 0.99f);
+                s->liveResonance = std::clamp(c.resonanceNormalized, 0.0f, 0.92f);
+                if (auto* sub = std::get_if<audio::SubtractiveVoiceEngine>(&s->engine)) sub->setLiveFilter(s->liveCutoff, s->liveResonance);
             }
         },
+        [&](const SetTrackDualFilterCmd& c) noexcept {
+            if (auto* s = findTrackSlot(c.trackId)) {
+                s->liveCutoff = std::clamp(c.lpfCutoff, 0.02f, 0.99f);
+                s->liveResonance = std::clamp(c.lpfResonance, 0.0f, 0.92f);
+                s->liveHpfCutoff = std::clamp(c.hpfCutoff, 0.0f, 0.98f);
+                s->liveHpfResonance = std::clamp(c.hpfResonance, 0.0f, 0.90f);
+                if (auto* sub = std::get_if<audio::SubtractiveVoiceEngine>(&s->engine)) {
+                    sub->setLiveDualFilter(s->liveCutoff, s->liveResonance, s->liveHpfCutoff, s->liveHpfResonance);
+                }
+            }
+        },
+        [&](const SetTrackSynthParamsCmd& c) noexcept { applyTrackSynthParams(c); },
+        [&](const SetTrackSidechainCmd& c) noexcept {
+            if (auto* s = findTrackSlot(c.trackId)) s->sidechainSend = std::clamp(c.sidechainSend, 0.0f, 1.0f);
+        },
+        [&](const SetTrackArpCmd& c) noexcept {
+            if (auto* s = findTrackSlot(c.trackId)) {
+                if (c.config.mode == core::ArpMode::Off) s->arpeggiator.stopInto(tickCursor_, s->tickEvents, s->tickCount);
+                s->arpeggiator.setConfig(c.config);
+            }
+        },
+        [&](const SetSwingCmd& c) noexcept { if (auto sw = core::makeSwingSpec(c.amount, c.intervalTicks)) swing_ = *sw; },
+        [&](const SetMetronomeCmd& c) noexcept { mixer_.metronomeFx().setEnabled(c.enabled); },
         [&](const AdjustTrackFxCmd& c) noexcept {
-            for (auto& slot : tracks_) {
-                if (slot.trackId.value() != c.trackId) continue;
-                slot.delaySend = std::clamp(c.delaySend, 0.0f, 0.80f);
-                slot.reverbSend = std::clamp(c.reverbSend, 0.0f, 0.80f);
-                return;
+            if (auto* s = findTrackSlot(c.trackId)) {
+                s->delaySend = std::clamp(c.delaySend, 0.0f, 0.80f);
+                s->reverbSend = std::clamp(c.reverbSend, 0.0f, 0.80f);
             }
         },
         [&](const AuditionNoteOnCmd& c) noexcept { applyAudition(c.trackId, c.pitch, c.velocity, true); },
@@ -320,8 +385,14 @@ bool DelugeApplicationShell::renderTrackSlot(
         sampCount = *mapped;
         for (std::size_t i = 0; i < sampCount; ++i) {
             auto& f = slot.sampleEvents[i].frame;
+            if (swing_.amount != 0) {
+                f = core::applySwingToSampleFrame(clock_, slot.tickEvents[i].tick, f, swing_);
+            }
             if (f.value() < beginFrame.value()) f = beginFrame;
             if (f.value() >= endFrame.value()) f = *core::SampleFrame::create(endFrame.value() - 1u);
+            if (i > 0u && f.value() < slot.sampleEvents[i - 1u].frame.value()) {
+                f = slot.sampleEvents[i - 1u].frame;
+            }
         }
     }
     const audio::StereoBufferView busView{
@@ -382,8 +453,25 @@ std::expected<void, ShellError> DelugeApplicationShell::processAudioIsrBlock(
         if (!stepRes) return std::unexpected(ShellError::AudioBlockFailure);
         stats_.eventsScheduled += stepRes->eventCount;
         for (std::size_t i = 0; i < stepRes->eventCount; ++i) routeEventToTrack(schedBuf_[i]);
+        const std::uint64_t tpqn = std::max<std::uint64_t>(1u, clock_.ticksPerQuarter.value());
+        const std::uint64_t curBeat = endTick->value() / tpqn;
+        if (curBeat != lastBeatIndex_) {
+            lastBeatIndex_ = curBeat;
+            mixer_.sidechainFx().trigger();
+            mixer_.metronomeFx().trigger((curBeat % 4u) == 0u);
+        }
+        for (auto& slot : tracks_) {
+            if (slot.arpeggiator.config().mode != core::ArpMode::Off) {
+                slot.arpeggiator.stepInto(blockStartTick, *endTick, tickets[0], slot.tickEvents, slot.tickCount);
+            }
+        }
         tickCursor_ = *endTick;
     } else if (!scheduler_.playing()) {
+        for (auto& slot : tracks_) {
+            if (slot.arpeggiator.config().mode != core::ArpMode::Off && endTick->value() > blockStartTick.value()) {
+                slot.arpeggiator.stepInto(blockStartTick, *endTick, 0, slot.tickEvents, slot.tickCount);
+            }
+        }
         tickCursor_ = *endTick;
     }
 
@@ -393,7 +481,7 @@ std::expected<void, ShellError> DelugeApplicationShell::processAudioIsrBlock(
         if (!renderTrackSlot(slot, beginFrame, *endFrame, n)) return std::unexpected(ShellError::AudioBlockFailure);
         buses[busCount++] = audio::StereoBusInput{
             std::span<const float>{slot.busL.data(), n}, std::span<const float>{slot.busR.data(), n},
-            slot.gain, slot.pan, slot.delaySend, slot.reverbSend};
+            slot.gain, slot.pan, slot.delaySend, slot.reverbSend, slot.sidechainSend};
     }
 
     if (busCount == 0u) {

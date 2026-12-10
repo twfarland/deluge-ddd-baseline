@@ -398,16 +398,92 @@ std::expected<void, FxError> LiveStutterFx::processInPlace(StereoBufferView io) 
     return {};
 }
 
+// --- SidechainDuckFx & MetronomeClickFx ---
+
+void SidechainDuckFx::setParams(SidechainParams p) noexcept {
+    p.attackFrames = std::clamp<std::uint32_t>(p.attackFrames, 1u, 44100u);
+    p.releaseFrames = std::clamp<std::uint32_t>(p.releaseFrames, 1u, 176400u);
+    p.shape = std::clamp(p.shape, 0.0f, 1.0f);
+    params_ = p;
+}
+
+void SidechainDuckFx::trigger() noexcept {
+    active_ = true;
+    inAttack_ = true;
+    stagePos_ = 0u;
+}
+
+void SidechainDuckFx::advanceSample() noexcept {
+    if (!active_) {
+        duckDepth_ = 0.0f;
+        return;
+    }
+    if (inAttack_) {
+        duckDepth_ = std::clamp(
+            static_cast<float>(++stagePos_) / static_cast<float>(params_.attackFrames), 0.0f, 1.0f);
+        if (stagePos_ >= params_.attackFrames) {
+            inAttack_ = false;
+            stagePos_ = 0u;
+        }
+    } else {
+        const float t = std::clamp(
+            static_cast<float>(++stagePos_) / static_cast<float>(params_.releaseFrames), 0.0f, 1.0f);
+        const float curved = std::pow(1.0f - t, 0.5f + params_.shape * 2.5f);
+        duckDepth_ = curved;
+        if (stagePos_ >= params_.releaseFrames) {
+            active_ = false;
+            duckDepth_ = 0.0f;
+        }
+    }
+}
+
+float SidechainDuckFx::nextGainForSend(float sendAmount) noexcept {
+    const float s = std::clamp(sendAmount, 0.0f, 1.0f);
+    return std::clamp(1.0f - duckDepth_ * s, 0.05f, 1.0f);
+}
+
+void SidechainDuckFx::reset() noexcept {
+    active_ = false;
+    inAttack_ = false;
+    stagePos_ = 0u;
+    duckDepth_ = 0.0f;
+}
+
+void MetronomeClickFx::trigger(bool accented) noexcept {
+    if (!enabled_) return;
+    remainingFrames_ = accented ? 440u : 280u;
+    phase_ = 0.0;
+    freqHz_ = accented ? 1760.0 : 1100.0;
+    gain_ = accented ? 0.30f : 0.18f;
+}
+
+float MetronomeClickFx::nextSample(double sampleRate) noexcept {
+    if (!enabled_ || remainingFrames_ == 0u || sampleRate <= 0.0) return 0.0f;
+    const float env = static_cast<float>(remainingFrames_) / 440.0f;
+    const float s = static_cast<float>(std::sin(kTwoPi * phase_)) * gain_ * std::min(1.0f, env);
+    phase_ += freqHz_ / sampleRate;
+    phase_ -= std::floor(phase_);
+    --remainingFrames_;
+    return s;
+}
+
+void MetronomeClickFx::reset() noexcept {
+    remainingFrames_ = 0u;
+    phase_ = 0.0;
+}
+
 // --- StereoMasterMixer ---
 
 StereoMasterMixer::StereoMasterMixer(
+    core::SampleRate sampleRate,
     std::size_t maxBlockFrames,
     StereoDelayFx delay,
     StereoReverbFx reverb,
     StereoModFx mod,
     ToneAndGritFx tone,
     LiveStutterFx stutter)
-    : maxBlockFrames_(maxBlockFrames),
+    : sampleRate_(sampleRate),
+      maxBlockFrames_(maxBlockFrames),
       delay_(std::move(delay)),
       reverb_(std::move(reverb)),
       mod_(std::move(mod)),
@@ -435,7 +511,7 @@ std::expected<StereoMasterMixer, FxError> StereoMasterMixer::create(
     if (!t) return std::unexpected(t.error());
     auto s = LiveStutterFx::create(maxStutterFrames);
     if (!s) return std::unexpected(s.error());
-    return StereoMasterMixer(maxBlockFrames, std::move(*d), std::move(*r),
+    return StereoMasterMixer(sampleRate, maxBlockFrames, std::move(*d), std::move(*r),
                              std::move(*m), std::move(*t), std::move(*s));
 }
 
@@ -445,6 +521,8 @@ void StereoMasterMixer::reset() noexcept {
     mod_.reset();
     tone_.reset();
     stutter_.reset();
+    sidechain_.reset();
+    metronome_.reset();
 }
 
 std::expected<void, FxError> StereoMasterMixer::mixAndProcess(
@@ -460,7 +538,8 @@ std::expected<void, FxError> StereoMasterMixer::mixAndProcess(
         if (!std::isfinite(b.gain) || b.gain < 0.0f || b.gain > 2.0f ||
             !std::isfinite(b.pan) || b.pan < -1.0f || b.pan > 1.0f ||
             !std::isfinite(b.delaySend) || b.delaySend < 0.0f || b.delaySend > 1.0f ||
-            !std::isfinite(b.reverbSend) || b.reverbSend < 0.0f || b.reverbSend > 1.0f) {
+            !std::isfinite(b.reverbSend) || b.reverbSend < 0.0f || b.reverbSend > 1.0f ||
+            !std::isfinite(b.sidechainSend) || b.sidechainSend < 0.0f || b.sidechainSend > 1.0f) {
             return std::unexpected(FxError::InvalidParameter);
         }
     }
@@ -472,10 +551,12 @@ std::expected<void, FxError> StereoMasterMixer::mixAndProcess(
     std::fill_n(reverbSendL_.begin(), n, 0.0f);
     std::fill_n(reverbSendR_.begin(), n, 0.0f);
 
-    for (const auto& b : buses) {
-        const float panL = std::sqrt(0.5f * (1.0f - b.pan)) * b.gain;
-        const float panR = std::sqrt(0.5f * (1.0f + b.pan)) * b.gain;
-        for (std::size_t i = 0; i < n; ++i) {
+    for (std::size_t i = 0; i < n; ++i) {
+        sidechain_.advanceSample();
+        for (const auto& b : buses) {
+            const float duck = sidechain_.nextGainForSend(b.sidechainSend);
+            const float panL = std::sqrt(0.5f * (1.0f - b.pan)) * b.gain * duck;
+            const float panR = std::sqrt(0.5f * (1.0f + b.pan)) * b.gain * duck;
             const float l = b.left[i] * panL;
             const float r = b.right[i] * panR;
             masterOut.left[i] += l;
@@ -491,16 +572,17 @@ std::expected<void, FxError> StereoMasterMixer::mixAndProcess(
     StereoBufferView rView{std::span<float>{reverbSendL_.data(), n}, std::span<float>{reverbSendR_.data(), n}};
     if (auto ok = delay_.processInPlace(dView); !ok) return ok;
     if (auto ok = reverb_.processInPlace(rView); !ok) return ok;
+    const double sr = static_cast<double>(sampleRate_.value());
     for (std::size_t i = 0; i < n; ++i) {
-        masterOut.left[i] += delaySendL_[i] + reverbSendL_[i];
-        masterOut.right[i] += delaySendR_[i] + reverbSendR_[i];
+        const float click = metronome_.nextSample(sr);
+        masterOut.left[i] += delaySendL_[i] + reverbSendL_[i] + click;
+        masterOut.right[i] += delaySendR_[i] + reverbSendR_[i] + click;
     }
 
     if (auto ok = mod_.processInPlace(masterOut); !ok) return ok;
     if (auto ok = tone_.processInPlace(masterOut); !ok) return ok;
     if (auto ok = stutter_.processInPlace(masterOut); !ok) return ok;
 
-    // Master limiter / clamp.
     for (std::size_t i = 0; i < n; ++i) {
         masterOut.left[i] = std::clamp(std::tanh(masterOut.left[i]), -1.0f, 1.0f);
         masterOut.right[i] = std::clamp(std::tanh(masterOut.right[i]), -1.0f, 1.0f);

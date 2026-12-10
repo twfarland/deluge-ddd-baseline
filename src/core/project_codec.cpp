@@ -223,13 +223,13 @@ std::expected<Track, ProjectCodecError> decodeTrack(
     if (!rawTrackId) return std::unexpected(rawTrackId.error());
     if (!kindByte) return std::unexpected(kindByte.error());
     if (!clipCount) return std::unexpected(clipCount.error());
-    if (*kindByte != 0U && *kindByte != 1U) return std::unexpected(ProjectCodecError::InvalidTag);
+    if (*kindByte > 4U) return std::unexpected(ProjectCodecError::InvalidTag);
     if (*clipCount > limits.clips - totalClips) return std::unexpected(ProjectCodecError::ClipLimit);
     totalClips += *clipCount;
 
     auto trackId = TrackId::create(*rawTrackId);
     if (!trackId) return std::unexpected(ProjectCodecError::InvalidProject);
-    const TrackKind kind = (*kindByte == 0U) ? TrackKind::Synth : TrackKind::Kit;
+    const TrackKind kind = static_cast<TrackKind>(*kindByte);
 
     std::vector<ClipDefinition> clips;
     clips.reserve(*clipCount);
@@ -285,7 +285,7 @@ std::expected<std::vector<std::byte>, ProjectCodecError> encodeProject(
     }
 
     for (const auto& track : project.tracks()) {
-        const std::uint8_t kindByte = (track.kind() == TrackKind::Synth) ? 0U : 1U;
+        const std::uint8_t kindByte = static_cast<std::uint8_t>(track.kind());
         if (!pushU32(out, track.id().value(), limits.bytes) ||
             !pushU8(out, kindByte, limits.bytes) ||
             !pushU32(out, static_cast<std::uint32_t>(track.clips().size()), limits.bytes)) {

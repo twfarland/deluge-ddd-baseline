@@ -181,11 +181,45 @@ std::expected<audio::SampleVoiceEngine, ShellError> buildSampleKitEngine(
                 kitPitches[r], kitPitches[r], kitPitches[r], *meta,
                 audio::SamplePlayMode::Once, 0u, meta->totalFrames.value(), 1.0f, 0.9f, 0.0f});
         }
+    } else if (!patch.sampleZones.empty()) {
+        std::int32_t prevTop = -1;
+        for (std::size_t z = 0; z < patch.sampleZones.size(); ++z) {
+            const auto& sz = patch.sampleZones[z];
+            auto meta = registerWavOrFallback(sz.fileName, trackIndex + z, ctx);
+            if (!meta) return std::unexpected(ShellError::InitFailed);
+            const std::int32_t minP = std::clamp<std::int32_t>(prevTop + 1, 0, 127);
+            const std::int32_t maxP = std::clamp<std::int32_t>(sz.rangeTopNote, minP, 127);
+            const std::int32_t rootP = (minP + maxP) / 2;
+            const auto playMode = patch.timeStretchEnable ? audio::SamplePlayMode::Stretch : audio::SamplePlayMode::Cut;
+            audio::MultisampleZone zone{};
+            zone.minPitch = minP;
+            zone.maxPitch = maxP;
+            zone.rootPitch = rootP;
+            zone.asset = *meta;
+            zone.mode = playMode;
+            zone.loopEnd = meta->totalFrames.value();
+            zone.gain = 0.85f;
+            zone.sampleStart = sz.startSamplePos;
+            zone.sampleEnd = sz.endSamplePos;
+            zone.reversed = sz.reversed;
+            zone.transposeSemi = sz.transpose;
+            zones.push_back(zone);
+            prevTop = maxP;
+        }
     } else {
         auto meta = registerWavOrFallback(patch.samplePath, trackIndex, ctx);
         if (!meta) return std::unexpected(ShellError::InitFailed);
-        zones.push_back(audio::MultisampleZone{
-            0, 127, 60, *meta, audio::SamplePlayMode::Cut, 0u, meta->totalFrames.value(), 1.0f, 0.85f, 0.0f});
+        audio::MultisampleZone zone{};
+        zone.minPitch = 0;
+        zone.maxPitch = 127;
+        zone.rootPitch = 60;
+        zone.asset = *meta;
+        zone.mode = patch.timeStretchEnable ? audio::SamplePlayMode::Stretch : audio::SamplePlayMode::Cut;
+        zone.loopEnd = meta->totalFrames.value();
+        zone.gain = 0.85f;
+        zone.reversed = patch.sampleReversed;
+        zone.transposeSemi = patch.osc1Transpose;
+        zones.push_back(zone);
     }
     auto sampEng = audio::SampleVoiceEngine::create(ctx.sampleRate, zones, 8, ctx.originFrame);
     if (!sampEng) return std::unexpected(ShellError::InitFailed);
@@ -220,14 +254,35 @@ std::expected<audio::SubtractiveVoiceEngine, ShellError> buildSubtractiveEngine(
     const persistence::ImportedPatchSummary& patch, const HydrationContext& ctx) {
     audio::SubtractivePatchSpec subSpec{};
     subSpec.osc1.waveform = parseOscWaveform(patch.osc1Type, audio::Waveform::Saw);
+    subSpec.osc1.transposeSemi = patch.osc1Transpose;
+    subSpec.osc1.detuneCents = static_cast<float>(patch.osc1Cents);
+    if (patch.oscAVolume) subSpec.osc1.level = mapSignedParam01(patch.oscAVolume, 1.0f);
     subSpec.osc2.waveform = parseOscWaveform(patch.osc2Type, audio::Waveform::Square);
+    subSpec.osc2.transposeSemi = patch.osc2Transpose;
+    subSpec.osc2.detuneCents = static_cast<float>(patch.osc2Cents);
+    if (patch.oscBVolume) subSpec.osc2.level = mapSignedParam01(patch.oscBVolume, 0.5f);
+    subSpec.osc2Sync = patch.osc2Sync;
+    if (patch.noiseVolume) subSpec.noiseLevel = mapSignedParam01(patch.noiseVolume, 0.0f);
     subSpec.ampEnv.attackFrames = mapEnvFrames(patch.attack, 4u, 2048u, 16u);
     subSpec.ampEnv.decayFrames = mapEnvFrames(patch.decay, 16u, 8192u, 48u);
     subSpec.ampEnv.sustainLevel = mapSignedParam01(
         patch.sustain == 0 ? std::nullopt : std::optional<std::int32_t>(patch.sustain), 0.7f);
     subSpec.ampEnv.releaseFrames = mapEnvFrames(patch.release, 16u, 4096u, 64u);
+    if (patch.env2Attack) subSpec.modEnv.attackFrames = mapEnvFrames(*patch.env2Attack, 4u, 2048u, 8u);
+    if (patch.env2Decay) subSpec.modEnv.decayFrames = mapEnvFrames(*patch.env2Decay, 16u, 8192u, 64u);
+    if (patch.env2Sustain) subSpec.modEnv.sustainLevel = mapSignedParam01(patch.env2Sustain, 0.2f);
+    if (patch.env2Release) subSpec.modEnv.releaseFrames = mapEnvFrames(*patch.env2Release, 16u, 4096u, 32u);
     subSpec.cutoffNormalized = std::clamp(mapSignedParam01(patch.lpfFrequency, 0.72f), 0.08f, 0.98f);
     subSpec.resonanceNormalized = std::clamp(mapSignedParam01(patch.lpfResonance, 0.18f), 0.0f, 0.85f);
+    if (patch.hpfFrequency) subSpec.hpfCutoffNormalized = std::clamp(mapSignedParam01(patch.hpfFrequency, 0.0f), 0.0f, 0.95f);
+    if (patch.hpfResonance) subSpec.hpfResonanceNormalized = std::clamp(mapSignedParam01(patch.hpfResonance, 0.0f), 0.0f, 0.85f);
+    if (toLowerAscii(patch.lpfMode).find("drive") != std::string::npos) subSpec.filterDrive = 0.45f;
+    subSpec.unisonNum = std::clamp<std::uint8_t>(patch.unison.num, 1u, 8u);
+    subSpec.unisonDetuneCents = std::clamp(static_cast<float>(patch.unison.detune), 0.0f, 50.0f);
+    subSpec.unisonStereoSpread = std::clamp(static_cast<float>(patch.unison.stereoSpread) / 50.0f, 0.0f, 1.0f);
+    if (patch.portamento) subSpec.portamentoSeconds = mapSignedParam01(patch.portamento, 0.0f) * 0.8f;
+    if (toLowerAscii(patch.mode).find("ring") != std::string::npos) subSpec.ringModMix = 0.65f;
+
     subSpec.modRoutes[0] = {audio::ModSource::Env2, audio::ModDest::Cutoff, 0.30f};
     subSpec.modRoutes[1] = {audio::ModSource::Lfo1, audio::ModDest::Pan, 0.18f};
     subSpec.modRouteCount = 2;
@@ -261,9 +316,12 @@ std::expected<HydratedTrackSlot, ShellError> hydrateSingleTrack(
     const float defaultPan = (ctx.totalTracks <= 1u)
         ? 0.0f
         : -0.35f + 0.70f * (static_cast<float>(trackIndex) / static_cast<float>(ctx.totalTracks - 1u));
-    const float gain = patch.volume
-        ? std::clamp(ctx.busGainScale * (0.25f + 1.25f * mapSignedParam01(patch.volume, 0.75f)), 0.1f, 0.95f)
-        : ctx.busGainScale;
+    const bool isExternalOnly = (tr.kind() == core::TrackKind::Midi || tr.kind() == core::TrackKind::Cv);
+    const float gain = isExternalOnly
+        ? 0.0f
+        : (patch.volume
+               ? std::clamp(ctx.busGainScale * (0.25f + 1.25f * mapSignedParam01(patch.volume, 0.75f)), 0.1f, 0.95f)
+               : ctx.busGainScale);
     const float pan = patch.pan
         ? std::clamp(mapSignedParam01(patch.pan, 0.5f) * 2.0f - 1.0f, -0.95f, 0.95f)
         : defaultPan;
@@ -274,9 +332,21 @@ std::expected<HydratedTrackSlot, ShellError> hydrateSingleTrack(
         tr.id(), HydratedEngineKind::Subtractive,
         audio::SubtractiveVoiceEngine(*audio::SubtractiveVoiceEngine::create(
             ctx.sampleRate, *audio::SubtractivePatch::create(audio::SubtractivePatchSpec{}), 1, ctx.originFrame)),
-        gain, pan, 0.15f, 0.20f, cutoff01, res01, false, computeTrackStepMask16(tr), {}, {}, 0u, {}, {}};
+        gain, pan, 0.15f, 0.20f,
+        patch.sidechainSend ? mapSignedParam01(patch.sidechainSend, 0.0f) : 0.0f,
+        cutoff01, res01,
+        patch.hpfFrequency ? mapSignedParam01(patch.hpfFrequency, 0.0f) : 0.0f,
+        patch.hpfResonance ? mapSignedParam01(patch.hpfResonance, 0.0f) : 0.0f,
+        false, computeTrackStepMask16(tr), {}, {}, 0u, {}, {}, {}, {},
+        patch.midiChannel.value_or(0u), patch.cvChannel.value_or(0u)};
 
-    if (tr.kind() == core::TrackKind::Kit || osc1Lower == "sample" || !patch.samplePath.empty()) {
+    const std::string arpLower = toLowerAscii(patch.arpeggiator.mode);
+    if (arpLower == "up") slot.arpeggiator.setConfig({core::ArpMode::Up, patch.arpeggiator.numOctaves, 6u, 0.5f});
+    else if (arpLower == "down") slot.arpeggiator.setConfig({core::ArpMode::Down, patch.arpeggiator.numOctaves, 6u, 0.5f});
+    else if (arpLower == "both") slot.arpeggiator.setConfig({core::ArpMode::Both, patch.arpeggiator.numOctaves, 6u, 0.5f});
+    else if (arpLower == "random") slot.arpeggiator.setConfig({core::ArpMode::Random, patch.arpeggiator.numOctaves, 6u, 0.5f});
+
+    if (tr.kind() == core::TrackKind::Kit || osc1Lower == "sample" || !patch.samplePath.empty() || !patch.sampleZones.empty()) {
         auto eng = buildSampleKitEngine(tr, patch, trackIndex, ctx);
         if (!eng) return std::unexpected(eng.error());
         slot.kind = HydratedEngineKind::SampleKit;

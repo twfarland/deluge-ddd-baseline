@@ -41,6 +41,47 @@ struct ImportDiagnostic final {
     bool operator==(const ImportDiagnostic&) const = default;
 };
 
+struct ImportedSampleZone final {
+    std::string fileName;
+    std::int32_t rangeTopNote{127};
+    std::uint64_t startSamplePos{0};
+    std::uint64_t endSamplePos{0};
+    bool reversed{false};
+    std::int8_t transpose{0};
+    bool operator==(const ImportedSampleZone&) const = default;
+};
+
+struct ImportedPatchCable final {
+    std::string source;
+    std::string destination;
+    std::int32_t amount{0};
+    bool operator==(const ImportedPatchCable&) const = default;
+};
+
+struct ImportedUnisonSummary final {
+    std::uint8_t num{1};
+    std::int8_t detune{8};
+    std::uint8_t stereoSpread{0};
+    bool operator==(const ImportedUnisonSummary&) const = default;
+};
+
+struct ImportedArpSummary final {
+    std::string mode{"off"};
+    std::uint8_t numOctaves{1};
+    std::optional<std::int32_t> gate;
+    std::optional<std::int32_t> rate;
+    bool operator==(const ImportedArpSummary&) const = default;
+};
+
+struct ImportedSongMeta final {
+    std::int8_t swingAmount{0};
+    std::uint32_t swingInterval{6};
+    std::uint8_t rootNote{0};
+    bool inKeyMode{true};
+    std::uint16_t scaleMask{0x0AB5u};
+    bool operator==(const ImportedSongMeta&) const = default;
+};
+
 struct ImportedPatchSummary final {
     std::string name;
     std::string osc1Type;
@@ -59,6 +100,47 @@ struct ImportedPatchSummary final {
     std::optional<std::int32_t> reverbAmount;
     std::optional<std::int32_t> delayFeedback;
     std::vector<std::string> drumSamplePaths;
+
+    // Official 4.1.4 complete sound/kit/midi/cv/audio patch metadata
+    std::string polyphonic;
+    std::string lpfMode;
+    std::string hpfMode;
+    std::string modFxType;
+    std::int8_t osc1Transpose{0};
+    std::int8_t osc1Cents{0};
+    std::int8_t osc2Transpose{0};
+    std::int8_t osc2Cents{0};
+    bool osc2Sync{false};
+    bool sampleReversed{false};
+    bool timeStretchEnable{false};
+    std::string sampleLoopMode;
+    std::optional<std::int32_t> hpfFrequency;
+    std::optional<std::int32_t> hpfResonance;
+    std::optional<std::int32_t> env2Attack;
+    std::optional<std::int32_t> env2Decay;
+    std::optional<std::int32_t> env2Sustain;
+    std::optional<std::int32_t> env2Release;
+    std::optional<std::int32_t> lfo1Rate;
+    std::optional<std::int32_t> lfo2Rate;
+    std::optional<std::int32_t> oscAVolume;
+    std::optional<std::int32_t> oscBVolume;
+    std::optional<std::int32_t> noiseVolume;
+    std::optional<std::int32_t> portamento;
+    std::optional<std::int32_t> delayRate;
+    std::optional<std::int32_t> modFxRate;
+    std::optional<std::int32_t> modFxDepth;
+    std::optional<std::int32_t> bitcrushAmount;
+    std::optional<std::int32_t> sampleRateReduction;
+    std::optional<std::int32_t> bass;
+    std::optional<std::int32_t> treble;
+    std::optional<std::int32_t> compressorShape;
+    std::optional<std::int32_t> sidechainSend;
+    std::vector<ImportedSampleZone> sampleZones;
+    std::vector<ImportedPatchCable> patchCables;
+    ImportedUnisonSummary unison{};
+    ImportedArpSummary arpeggiator{};
+    std::optional<std::uint8_t> midiChannel;
+    std::optional<std::uint8_t> cvChannel;
     bool operator==(const ImportedPatchSummary&) const = default;
 };
 
@@ -69,6 +151,7 @@ struct ImportedSong final {
     std::vector<ImportDiagnostic> diagnostics;
     std::optional<core::Arrangement> arrangement{};
     std::uint16_t bpm{120};
+    ImportedSongMeta meta{};
 };
 
 // CORE-002: Synth and Kit presets intentionally exclude note patterns.

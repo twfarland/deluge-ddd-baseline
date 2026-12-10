@@ -35,7 +35,19 @@ struct MultisampleZone final {
     float stretchRatio{1.0f};   // [0.25, 4.0] used in Stretch mode
     float gain{1.0f};           // [0.0, 2.0]
     float pan{0.0f};            // [-1.0, +1.0]
+    // Official 4.1.4 per-zone sample slicing, reverse & transpose
+    std::uint64_t sampleStart{0}; // [0, sampleEnd)
+    std::uint64_t sampleEnd{0};   // 0 = asset.totalFrames
+    bool reversed{false};
+    std::int8_t transposeSemi{0};
 };
+
+// Pure Official 4.1.4 equal-division Sample Slicer (splits a sample into N pad zones).
+std::vector<MultisampleZone> sliceSampleEqually(
+    const core::media::SampleAssetMetadata& asset,
+    std::size_t numSlices,
+    std::int32_t basePitch = 36,
+    SamplePlayMode mode = SamplePlayMode::Cut);
 
 enum class SampleEngineError {
     InvalidZone,

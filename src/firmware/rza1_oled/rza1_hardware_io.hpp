@@ -64,6 +64,15 @@ std::size_t streamNextPadColumnPairToPic(
 // Sends a single 1-byte System Real-Time MIDI message (0xF8 Clock, 0xFA Start, 0xFC Stop) on 5-pin DIN Out.
 void sendDinMidiRealtimeByte(uint8_t byte) noexcept;
 
+// Sends a 3-byte Channel Voice MIDI message (e.g. NoteOn/NoteOff/CC) on 5-pin DIN Out.
+void sendDinMidiChannelMsg(uint8_t status, uint8_t data1, uint8_t data2) noexcept;
+
+// Sets one of the 2 physical 16-bit CV DAC channels (0 or 1) via priority shared RSPI0 bus.
+void sendPhysicalCvVoltageCode(uint8_t cvChannel, uint16_t dacCode16) noexcept;
+
+// Switches one of the 4 physical Gate GPIO outputs (0..3; 2=Run, 3=Clock).
+void setPhysicalGateOutput(uint8_t gateChannel, bool high, bool sTrig = false) noexcept;
+
 // Drains up to `maxBytes` from 5-pin DIN MIDI UART RX into `parser` and writes decoded events into `out`.
 std::size_t pollDinMidiInput(
 	deluge::adapters::io::DinMidiByteParser& parser,

@@ -36,20 +36,20 @@ FULLY_SUPPORTED_SONG = """\
 """
 
 SONG_WITH_OFFICIAL_GAPS_AND_COMMUNITY = """\
-<song firmwareVersion="4.1.4" timePerTimerTick="919" swingAmount="6" sessionLayout="grid">
+<song firmwareVersion="4.1.4" timePerTimerTick="919" swingAmount="6" xScroll="0" sessionLayout="grid">
   <instruments>
-    <sound name="Pad" polyphonic="auto" lpfMode="24dB">
+    <sound name="Pad" polyphonic="auto" lpfMode="24dB" voicePriority="1">
       <osc1 type="sample" timeStretchEnable="1">
         <sampleRanges>
           <sampleRange rangeTopNote="60" fileName="SAMPLES/PIANO_C3.WAV" />
         </sampleRanges>
       </osc1>
-      <arpeggiator />
+      <arpeggiator mode="up" numOctaves="2" />
       <patchCables>
-        <patchCable />
+        <patchCable source="env2" destination="lpfFrequency" amount="0x20000000" />
       </patchCables>
       <dx7 />
-      <defaultParams hpfFrequency="0x80000000" portamento="0x80000000" />
+      <defaultParams hpfFrequency="0x80000000" portamento="0x80000000" modulator1Amount="0x10000000" />
     </sound>
   </instruments>
   <arrangementOnlyTracks />
@@ -80,12 +80,17 @@ class AuditSongXmlTest(unittest.TestCase):
 
             self.assertEqual(report.files_scanned, 1)
             self.assertGreater(report.official_gap_total, 0)
-            self.assertIn("arpeggiator", report.official_gap_elements)
-            self.assertIn("patchCables", report.official_gap_elements)
+            # Newly supported Official 4.1 tags are now counted as supported!
+            self.assertIn("arpeggiator", report.supported_elements)
+            self.assertIn("patchCables", report.supported_elements)
+            self.assertIn("song.swingAmount", report.supported_attributes)
+            self.assertIn("sampleRange.rangeTopNote", report.supported_attributes)
+            self.assertIn("defaultParams.hpfFrequency", report.supported_attributes)
+            # Remaining gaps are still accurately flagged
             self.assertIn("arrangementOnlyTracks", report.official_gap_elements)
-            self.assertIn("song.swingAmount", report.official_gap_attributes)
-            self.assertIn("sampleRange.rangeTopNote", report.official_gap_attributes)
-            self.assertIn("defaultParams.hpfFrequency", report.official_gap_attributes)
+            self.assertIn("song.xScroll", report.official_gap_attributes)
+            self.assertIn("sound.voicePriority", report.official_gap_attributes)
+            self.assertIn("defaultParams.modulator1Amount", report.official_gap_attributes)
 
             # Community tags must be isolated from Official 4.x gaps
             self.assertIn("song.sessionLayout", report.community_excluded)
