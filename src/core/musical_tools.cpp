@@ -379,79 +379,67 @@ std::expected<Pitch, MusicalToolError> scaleDegreeToPitch(
 // Original Arpeggiator (Official 4.x)
 // ============================================================================
 
-std::expected<std::vector<Pitch>, MusicalToolError> generateArpSequence(
-    ArpConfig config,
-    std::span<const Pitch> heldPitches,
-    std::size_t stepCount,
-    std::span<const std::uint32_t> randomTickets) {
-    if (config.octaves < 1U || config.octaves > 4U) {
-        return std::unexpected(MusicalToolError::InvalidArpConfig);
-    }
-    if (config.mode == ArpMode::Off || heldPitches.empty() || stepCount == 0U) {
-        return std::vector<Pitch>{};
-    }
+namespace {
 
-    // Build sorted unique pitch pool expanded across `config.octaves`.
+std::expected<std::vector<Pitch>, MusicalToolError> expandArpPitchPool(
+    std::span<const Pitch> heldPitches, std::uint8_t octaves) {
     std::vector<Pitch> base(heldPitches.begin(), heldPitches.end());
     std::sort(base.begin(), base.end(), [](Pitch a, Pitch b) { return a.value() < b.value(); });
     base.erase(std::unique(base.begin(), base.end()), base.end());
 
     std::vector<Pitch> pool;
-    pool.reserve(base.size() * config.octaves);
-    for (std::uint8_t oct = 0; oct < config.octaves; ++oct) {
+    pool.reserve(base.size() * octaves);
+    for (std::uint8_t oct = 0; oct < octaves; ++oct) {
         for (const Pitch p : base) {
             const std::int64_t shifted = static_cast<std::int64_t>(p.value()) + static_cast<std::int64_t>(oct) * 12;
-            if (shifted > std::numeric_limits<std::int32_t>::max()) {
-                return std::unexpected(MusicalToolError::PitchOutOfRange);
-            }
+            if (shifted > std::numeric_limits<std::int32_t>::max()) return std::unexpected(MusicalToolError::PitchOutOfRange);
             auto np = Pitch::create(static_cast<std::int32_t>(shifted));
-            if (!np) {
-                return std::unexpected(MusicalToolError::PitchOutOfRange);
-            }
+            if (!np) return std::unexpected(MusicalToolError::PitchOutOfRange);
             pool.push_back(*np);
         }
     }
     std::sort(pool.begin(), pool.end(), [](Pitch a, Pitch b) { return a.value() < b.value(); });
     pool.erase(std::unique(pool.begin(), pool.end()), pool.end());
+    return pool;
+}
+
+} // namespace
+
+std::expected<std::vector<Pitch>, MusicalToolError> generateArpSequence(
+    ArpConfig config,
+    std::span<const Pitch> heldPitches,
+    std::size_t stepCount,
+    std::span<const std::uint32_t> randomTickets) {
+    if (config.octaves < 1U || config.octaves > 4U) return std::unexpected(MusicalToolError::InvalidArpConfig);
+    if (config.mode == ArpMode::Off || heldPitches.empty() || stepCount == 0U) return std::vector<Pitch>{};
+
+    auto poolRes = expandArpPitchPool(heldPitches, config.octaves);
+    if (!poolRes) return std::unexpected(poolRes.error());
+    const auto& pool = *poolRes;
 
     std::vector<Pitch> out;
     out.reserve(stepCount);
-
     switch (config.mode) {
-    case ArpMode::Off:
-        return out;
+    case ArpMode::Off: return out;
     case ArpMode::Up:
-        for (std::size_t i = 0; i < stepCount; ++i) {
-            out.push_back(pool[i % pool.size()]);
-        }
+        for (std::size_t i = 0; i < stepCount; ++i) out.push_back(pool[i % pool.size()]);
         return out;
     case ArpMode::Down:
-        for (std::size_t i = 0; i < stepCount; ++i) {
-            out.push_back(pool[pool.size() - 1U - (i % pool.size())]);
-        }
+        for (std::size_t i = 0; i < stepCount; ++i) out.push_back(pool[pool.size() - 1U - (i % pool.size())]);
         return out;
     case ArpMode::Both: {
-        if (pool.size() == 1U) {
-            out.assign(stepCount, pool[0]);
-            return out;
-        }
+        if (pool.size() == 1U) { out.assign(stepCount, pool[0]); return out; }
         const std::size_t cycleLen = (pool.size() - 1U) * 2U;
         for (std::size_t i = 0; i < stepCount; ++i) {
             const std::size_t pos = i % cycleLen;
-            const std::size_t idx = (pos < pool.size()) ? pos : (cycleLen - pos);
-            out.push_back(pool[idx]);
+            out.push_back(pool[(pos < pool.size()) ? pos : (cycleLen - pos)]);
         }
         return out;
     }
-    case ArpMode::Random: {
-        if (randomTickets.size() < stepCount) {
-            return std::unexpected(MusicalToolError::TicketShortage);
-        }
-        for (std::size_t i = 0; i < stepCount; ++i) {
-            out.push_back(pool[randomTickets[i] % pool.size()]);
-        }
+    case ArpMode::Random:
+        if (randomTickets.size() < stepCount) return std::unexpected(MusicalToolError::TicketShortage);
+        for (std::size_t i = 0; i < stepCount; ++i) out.push_back(pool[randomTickets[i] % pool.size()]);
         return out;
-    }
     }
     return std::unexpected(MusicalToolError::InvalidArpConfig);
 }

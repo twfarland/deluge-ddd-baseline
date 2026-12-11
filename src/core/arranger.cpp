@@ -110,58 +110,53 @@ const ClipDefinition* findClipDefinition(const Project& project, TrackId trackId
     return nullptr;
 }
 
+struct RegionWindowContext final {
+    AbsoluteTick begin;
+    AbsoluteTick end;
+    std::span<const int> tickets;
+    std::size_t ticketOffset{0};
+    std::vector<TrackTimedEvent>& out;
+};
+
 std::expected<void, ArrangementError> scheduleSingleClipInRegion(
     const Clip& clip,
     const ArrangementRegion& region,
     std::optional<DrumRowId> drumRow,
-    AbsoluteTick begin,
-    AbsoluteTick end,
-    std::span<const int> tickets,
-    std::size_t& ticketOffset,
-    std::vector<TrackTimedEvent>& out) {
+    RegionWindowContext& ctx) {
     const std::uint64_t regStart = region.start.value();
     const std::uint64_t regEnd = regStart + region.length.value();
 
     // Skip regions completely outside [begin, end) (except release right at regEnd if begin <= regEnd < end).
-    if (begin == end || regEnd < begin.value() || regStart >= end.value()) {
+    if (ctx.begin == ctx.end || regEnd < ctx.begin.value() || regStart >= ctx.end.value()) {
         return {};
     }
 
-    const std::uint64_t activeEnd = std::min(end.value(), regEnd);
+    const std::uint64_t activeEnd = std::min(ctx.end.value(), regEnd);
     auto activation = ActivationId::create(region.id.value());
-    if (!activation) {
-        return std::unexpected(ArrangementError::PlaybackError);
-    }
+    if (!activation) return std::unexpected(ArrangementError::PlaybackError);
     auto player = ClipPlayer::activate(clip, *activation, region.start);
-    if (!player) {
-        return std::unexpected(ArrangementError::PlaybackError);
-    }
+    if (!player) return std::unexpected(ArrangementError::PlaybackError);
 
     // Advance from region.start to activeEnd (we emit only events in [begin, end)).
     auto sched = player->schedule(
         region.start,
         AbsoluteTick::create(activeEnd).value(),
-        tickets.subspan(std::min(ticketOffset, tickets.size())));
-    if (!sched) {
-        return std::unexpected(ArrangementError::PlaybackError);
-    }
-    ticketOffset += sched->ticketsConsumed;
+        ctx.tickets.subspan(std::min(ctx.ticketOffset, ctx.tickets.size())));
+    if (!sched) return std::unexpected(ArrangementError::PlaybackError);
+    ctx.ticketOffset += sched->ticketsConsumed;
 
     for (const auto& ev : sched->events) {
-        if (ev.tick.value() >= begin.value() && ev.tick.value() < end.value()) {
-            out.push_back(TrackTimedEvent{region.trackId, region.clipId, drumRow, ev});
+        if (ev.tick.value() >= ctx.begin.value() && ev.tick.value() < ctx.end.value()) {
+            ctx.out.push_back(TrackTimedEvent{region.trackId, region.clipId, drumRow, ev});
         }
     }
 
     // If region ends inside [begin, end), emit explicit release Offs at regEnd.
-    if (regEnd >= begin.value() && regEnd < end.value()) {
-        auto stopTick = AbsoluteTick::create(regEnd).value();
-        auto stopped = player->stop(stopTick);
-        if (!stopped) {
-            return std::unexpected(ArrangementError::PlaybackError);
-        }
+    if (regEnd >= ctx.begin.value() && regEnd < ctx.end.value()) {
+        auto stopped = player->stop(AbsoluteTick::create(regEnd).value());
+        if (!stopped) return std::unexpected(ArrangementError::PlaybackError);
         for (const auto& ev : *stopped) {
-            out.push_back(TrackTimedEvent{region.trackId, region.clipId, drumRow, ev});
+            ctx.out.push_back(TrackTimedEvent{region.trackId, region.clipId, drumRow, ev});
         }
     }
     return {};
@@ -175,36 +170,24 @@ std::expected<std::vector<TrackTimedEvent>, ArrangementError> scheduleArrangemen
     AbsoluteTick begin,
     AbsoluteTick end,
     std::span<const int> tickets) {
-    if (end.value() < begin.value()) {
-        return std::unexpected(ArrangementError::InvalidWindow);
-    }
+    if (end.value() < begin.value()) return std::unexpected(ArrangementError::InvalidWindow);
 
     std::vector<TrackTimedEvent> out;
-    std::size_t ticketOffset = 0;
+    RegionWindowContext ctx{begin, end, tickets, 0u, out};
 
     for (const auto& region : arrangement.regions()) {
         const ClipDefinition* clipDef = findClipDefinition(project, region.trackId, region.clipId);
-        if (clipDef == nullptr) {
-            return std::unexpected(ArrangementError::UnknownTrackOrClip);
-        }
+        if (clipDef == nullptr) return std::unexpected(ArrangementError::UnknownTrackOrClip);
 
         if (const auto* sc = std::get_if<SynthClip>(clipDef)) {
-            auto r = scheduleSingleClipInRegion(
-                sc->clip, region, std::nullopt, begin, end, tickets, ticketOffset, out);
-            if (!r) {
-                return std::unexpected(r.error());
-            }
+            auto r = scheduleSingleClipInRegion(sc->clip, region, std::nullopt, ctx);
+            if (!r) return std::unexpected(r.error());
         } else if (const auto* kc = std::get_if<KitClip>(clipDef)) {
             for (const auto& row : kc->rows()) {
                 auto rowClip = Clip::create(kc->id(), row.loopLength(), row.notes());
-                if (!rowClip) {
-                    return std::unexpected(ArrangementError::PlaybackError);
-                }
-                auto r = scheduleSingleClipInRegion(
-                    *rowClip, region, row.id(), begin, end, tickets, ticketOffset, out);
-                if (!r) {
-                    return std::unexpected(r.error());
-                }
+                if (!rowClip) return std::unexpected(ArrangementError::PlaybackError);
+                auto r = scheduleSingleClipInRegion(*rowClip, region, row.id(), ctx);
+                if (!r) return std::unexpected(r.error());
             }
         }
     }

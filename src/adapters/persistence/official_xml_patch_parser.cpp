@@ -1,0 +1,219 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "official_xml_patch_parser.hpp"
+#include <algorithm>
+#include <cctype>
+#include <utility>
+
+namespace deluge::adapters::persistence::detail {
+
+std::optional<std::uint32_t> parseHexU32(std::string_view sv) noexcept {
+    if (sv.empty() || sv.size() > 8) return std::nullopt;
+    std::uint32_t value = 0;
+    for (char c : sv) {
+        value <<= 4;
+        if (c >= '0' && c <= '9') value |= static_cast<std::uint32_t>(c - '0');
+        else if (c >= 'a' && c <= 'f') value |= static_cast<std::uint32_t>(10 + (c - 'a'));
+        else if (c >= 'A' && c <= 'F') value |= static_cast<std::uint32_t>(10 + (c - 'A'));
+        else return std::nullopt;
+    }
+    return value;
+}
+
+// Official 4.x XML encodes <defaultParams> values as signed 32-bit hex (e.g. "0x80000000")
+// or signed decimal integers.
+std::optional<std::int32_t> parseOfficialParamInt32(std::string_view sv) noexcept {
+    if (sv.starts_with("0x") || sv.starts_with("0X")) {
+        auto u = parseHexU32(sv.substr(2));
+        if (!u) return std::nullopt;
+        return static_cast<std::int32_t>(*u);
+    }
+    return parseInt<std::int32_t>(sv);
+}
+
+// Official 4.x single-byte probability/iteration table (bytes 21..55 = 35 N-of-M presets).
+std::optional<core::Condition> decodeOfficialConditionByte(
+    std::uint8_t raw, std::vector<ImportDiagnostic>& diagnostics) {
+    if (raw == 20) return core::Always{};
+    if (raw >= 1 && raw <= 19) {
+        auto pct = core::Percent::create(static_cast<unsigned>(raw) * 5u);
+        if (!pct) return std::nullopt;
+        return core::FreshPercent{*pct};
+    }
+    if ((raw & 0x80u) != 0) {
+        const std::uint8_t base = static_cast<std::uint8_t>(raw & 0x7Fu);
+        if (base >= 1 && base <= 19) {
+            auto pct = core::Percent::create(static_cast<unsigned>(base) * 5u);
+            if (!pct) return std::nullopt;
+            return core::LatchedPercent{*pct};
+        }
+    }
+    if (raw >= 21 && raw <= 55) {
+        unsigned idx = static_cast<unsigned>(raw - 21);
+        for (unsigned m = 2; m <= 8; ++m) {
+            if (idx < m) {
+                auto it = core::Iteration::create(idx + 1, m);
+                if (!it) return std::nullopt;
+                return *it;
+            }
+            idx -= m;
+        }
+    }
+    diagnostics.push_back({
+        DiagnosticSeverity::Warning,
+        DiagnosticCode::UnsupportedConditionByte,
+        "noteDataWithLift.probability",
+        "Unsupported non-4.x condition byte (e.g. community Fill/Not-Fill); note skipped rather than silently altered"});
+    return std::nullopt;
+}
+
+bool isKnownCommunityTag(std::string_view name) noexcept {
+    return name == "sessionLayout" || name == "gridLayout" || name == "stutterRate" ||
+           name == "chordKeyboard" || name == "noteDataWithSplitProb" ||
+           name == "noteDataWithIteranceAndFill" || name == "dx7" || name == "communityFeatures";
+}
+
+void checkFirmwareVersion(std::string_view fw, std::vector<ImportDiagnostic>& diagnostics) {
+    bool isCommunity = fw.starts_with("c") || fw.starts_with("C");
+    if (!isCommunity) {
+        std::string lower;
+        lower.reserve(fw.size());
+        for (char c : fw) {
+            lower.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(c))));
+        }
+        isCommunity = (lower.find("community") != std::string::npos);
+    }
+    if (isCommunity) {
+        diagnostics.push_back({
+            DiagnosticSeverity::Warning,
+            DiagnosticCode::UnsupportedCommunityFirmware,
+            "firmwareVersion",
+            "Community firmware tag detected; official 4.x semantics enforced and community extensions diagnosed"});
+    }
+}
+
+void scanCommunityAttributesAndChildren(const XmlNode& node, std::vector<ImportDiagnostic>& diagnostics) {
+    for (const auto& [k, v] : node.attributes) {
+        if (isKnownCommunityTag(k)) {
+            const auto code = (k == "noteDataWithSplitProb" || k == "noteDataWithIteranceAndFill")
+                                  ? DiagnosticCode::UnsupportedCommunityNoteFormat
+                                  : DiagnosticCode::UnsupportedCommunityTag;
+            diagnostics.push_back({
+                DiagnosticSeverity::Warning,
+                code,
+                k,
+                "Unsupported community attribute ignored to preserve official 4.x semantics"});
+        }
+    }
+    for (const auto& child : node.children) {
+        if (isKnownCommunityTag(child.name)) {
+            diagnostics.push_back({
+                DiagnosticSeverity::Warning,
+                DiagnosticCode::UnsupportedCommunityTag,
+                child.name,
+                "Unsupported community element ignored to preserve official 4.x semantics"});
+        }
+    }
+}
+
+void parseDefaultParamsNode(const XmlNode& params, ImportedPatchSummary& patch) {
+    if (auto a = params.attr("env1Attack")) patch.attack = parseOfficialParamInt32(*a).value_or(0);
+    if (auto d = params.attr("env1Decay")) patch.decay = parseOfficialParamInt32(*d).value_or(0);
+    if (auto s = params.attr("env1Sustain")) patch.sustain = parseOfficialParamInt32(*s).value_or(0);
+    if (auto r = params.attr("env1Release")) patch.release = parseOfficialParamInt32(*r).value_or(0);
+    if (auto f = params.attr("lpfFrequency")) patch.lpfFrequency = parseOfficialParamInt32(*f);
+    if (auto q = params.attr("lpfResonance")) patch.lpfResonance = parseOfficialParamInt32(*q);
+    if (auto f = params.attr("hpfFrequency")) patch.hpfFrequency = parseOfficialParamInt32(*f);
+    if (auto q = params.attr("hpfResonance")) patch.hpfResonance = parseOfficialParamInt32(*q);
+    if (auto v = params.attr("volume")) patch.volume = parseOfficialParamInt32(*v);
+    if (auto p = params.attr("pan")) patch.pan = parseOfficialParamInt32(*p);
+    if (auto rv = params.attr("reverbAmount")) patch.reverbAmount = parseOfficialParamInt32(*rv);
+    if (auto dl = params.attr("delayFeedback")) patch.delayFeedback = parseOfficialParamInt32(*dl);
+    if (auto dr = params.attr("delayRate")) patch.delayRate = parseOfficialParamInt32(*dr);
+    if (auto v = params.attr("env2Attack")) patch.env2Attack = parseOfficialParamInt32(*v);
+    if (auto v = params.attr("env2Decay")) patch.env2Decay = parseOfficialParamInt32(*v);
+    if (auto v = params.attr("env2Sustain")) patch.env2Sustain = parseOfficialParamInt32(*v);
+    if (auto v = params.attr("env2Release")) patch.env2Release = parseOfficialParamInt32(*v);
+    if (auto v = params.attr("lfo1Rate")) patch.lfo1Rate = parseOfficialParamInt32(*v);
+    if (auto v = params.attr("lfo2Rate")) patch.lfo2Rate = parseOfficialParamInt32(*v);
+    if (auto v = params.attr("oscAVolume")) patch.oscAVolume = parseOfficialParamInt32(*v);
+    if (auto v = params.attr("oscBVolume")) patch.oscBVolume = parseOfficialParamInt32(*v);
+    if (auto v = params.attr("noiseVolume")) patch.noiseVolume = parseOfficialParamInt32(*v);
+    if (auto v = params.attr("portamento")) patch.portamento = parseOfficialParamInt32(*v);
+    if (auto v = params.attr("modFXRate")) patch.modFxRate = parseOfficialParamInt32(*v);
+    if (auto v = params.attr("modFXDepth")) patch.modFxDepth = parseOfficialParamInt32(*v);
+    if (auto v = params.attr("bitcrushAmount")) patch.bitcrushAmount = parseOfficialParamInt32(*v);
+    if (auto v = params.attr("sampleRateReduction")) patch.sampleRateReduction = parseOfficialParamInt32(*v);
+    if (auto v = params.attr("bass")) patch.bass = parseOfficialParamInt32(*v);
+    if (auto v = params.attr("treble")) patch.treble = parseOfficialParamInt32(*v);
+    if (auto v = params.attr("compressorShape")) patch.compressorShape = parseOfficialParamInt32(*v);
+    if (auto v = params.attr("sidechainSend")) patch.sidechainSend = parseOfficialParamInt32(*v);
+    if (auto v = params.attr("arpeggiatorGate")) patch.arpeggiator.gate = parseOfficialParamInt32(*v);
+    if (auto v = params.attr("arpeggiatorRate")) patch.arpeggiator.rate = parseOfficialParamInt32(*v);
+}
+
+void parseSampleRangesNode(const XmlNode& ranges, ImportedPatchSummary& patch) {
+    for (const auto& r : ranges.children) {
+        if (r.name != "sampleRange") continue;
+        ImportedSampleZone z{};
+        if (auto fn = r.attr("fileName")) z.fileName = std::string(*fn);
+        if (auto top = r.attr("rangeTopNote")) z.rangeTopNote = parseInt<std::int32_t>(*top).value_or(127);
+        if (auto tr = r.attr("transpose")) z.transpose = static_cast<std::int8_t>(std::clamp(parseInt<int>(*tr).value_or(0), -48, 48));
+        if (const auto* zone = r.firstChild("zone")) {
+            if (auto s = zone->attr("startSamplePos")) z.startSamplePos = parseInt<std::uint64_t>(*s).value_or(0u);
+            if (auto e = zone->attr("endSamplePos")) z.endSamplePos = parseInt<std::uint64_t>(*e).value_or(0u);
+        }
+        z.reversed = patch.sampleReversed;
+        if (patch.samplePath.empty() && !z.fileName.empty()) patch.samplePath = z.fileName;
+        patch.sampleZones.push_back(std::move(z));
+    }
+}
+
+ImportedPatchSummary parseSoundPatchSummary(const XmlNode& soundNode) {
+    ImportedPatchSummary patch;
+    if (auto name = soundNode.attr("name")) patch.name = std::string(*name);
+    if (auto mode = soundNode.attr("mode")) patch.mode = std::string(*mode);
+    if (auto poly = soundNode.attr("polyphonic")) patch.polyphonic = std::string(*poly);
+    if (auto lpfM = soundNode.attr("lpfMode")) patch.lpfMode = std::string(*lpfM);
+    if (auto hpfM = soundNode.attr("hpfMode")) patch.hpfMode = std::string(*hpfM);
+    if (auto mfx = soundNode.attr("modFXType")) patch.modFxType = std::string(*mfx);
+
+    if (const auto* osc1 = soundNode.firstChild("osc1")) {
+        if (auto type = osc1->attr("type")) patch.osc1Type = std::string(*type);
+        if (auto fileName = osc1->attr("fileName")) patch.samplePath = std::string(*fileName);
+        if (auto tr = osc1->attr("transpose")) patch.osc1Transpose = static_cast<std::int8_t>(std::clamp(parseInt<int>(*tr).value_or(0), -48, 48));
+        if (auto ct = osc1->attr("cents")) patch.osc1Cents = static_cast<std::int8_t>(std::clamp(parseInt<int>(*ct).value_or(0), -50, 50));
+        if (auto lm = osc1->attr("loopMode")) patch.sampleLoopMode = std::string(*lm);
+        if (auto rv = osc1->attr("reversed")) patch.sampleReversed = (*rv == "1" || *rv == "true");
+        if (auto ts = osc1->attr("timeStretchEnable")) patch.timeStretchEnable = (*ts == "1" || *ts == "true");
+        if (const auto* ranges = osc1->firstChild("sampleRanges")) parseSampleRangesNode(*ranges, patch);
+    }
+    if (const auto* osc2 = soundNode.firstChild("osc2")) {
+        if (auto type = osc2->attr("type")) patch.osc2Type = std::string(*type);
+        if (auto tr = osc2->attr("transpose")) patch.osc2Transpose = static_cast<std::int8_t>(std::clamp(parseInt<int>(*tr).value_or(0), -48, 48));
+        if (auto ct = osc2->attr("cents")) patch.osc2Cents = static_cast<std::int8_t>(std::clamp(parseInt<int>(*ct).value_or(0), -50, 50));
+        if (auto sy = osc2->attr("oscillatorSync")) patch.osc2Sync = (*sy == "1" || *sy == "true");
+    }
+    if (const auto* uni = soundNode.firstChild("unison")) {
+        if (auto n = uni->attr("num")) patch.unison.num = static_cast<std::uint8_t>(std::clamp(parseInt<int>(*n).value_or(1), 1, 8));
+        if (auto d = uni->attr("detune")) patch.unison.detune = static_cast<std::int8_t>(std::clamp(parseInt<int>(*d).value_or(8), 0, 50));
+        if (auto s = uni->attr("stereoSpread")) patch.unison.stereoSpread = static_cast<std::uint8_t>(std::clamp(parseInt<int>(*s).value_or(0), 0, 50));
+    }
+    if (const auto* arp = soundNode.firstChild("arpeggiator")) {
+        if (auto m = arp->attr("mode")) patch.arpeggiator.mode = std::string(*m);
+        if (auto o = arp->attr("numOctaves")) patch.arpeggiator.numOctaves = static_cast<std::uint8_t>(std::clamp(parseInt<int>(*o).value_or(1), 1, 4));
+    }
+    if (const auto* cables = soundNode.firstChild("patchCables")) {
+        for (const auto& c : cables->children) {
+            if (c.name != "patchCable") continue;
+            ImportedPatchCable pc{};
+            if (auto s = c.attr("source")) pc.source = std::string(*s);
+            if (auto d = c.attr("destination")) pc.destination = std::string(*d);
+            if (auto a = c.attr("amount")) pc.amount = parseOfficialParamInt32(*a).value_or(0);
+            if (!pc.source.empty() && !pc.destination.empty()) patch.patchCables.push_back(std::move(pc));
+        }
+    }
+    if (const auto* params = soundNode.firstChild("defaultParams")) parseDefaultParamsNode(*params, patch);
+    return patch;
+}
+
+} // namespace deluge::adapters::persistence::detail

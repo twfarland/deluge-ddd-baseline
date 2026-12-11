@@ -306,6 +306,15 @@ std::vector<persistence::ImportedPatchSummary> ensureDefaultTrackPatches(
     return trackPatches;
 }
 
+core::ArpConfig parseHydratedArpConfig(const persistence::ImportedArpSummary& arp) {
+    const std::string mode = toLowerAscii(arp.mode);
+    if (mode == "up") return {core::ArpMode::Up, arp.numOctaves, 6u, 0.5f};
+    if (mode == "down") return {core::ArpMode::Down, arp.numOctaves, 6u, 0.5f};
+    if (mode == "both") return {core::ArpMode::Both, arp.numOctaves, 6u, 0.5f};
+    if (mode == "random") return {core::ArpMode::Random, arp.numOctaves, 6u, 0.5f};
+    return {};
+}
+
 std::expected<HydratedTrackSlot, ShellError> hydrateSingleTrack(
     const core::Track& tr,
     const persistence::ImportedPatchSummary& patch,
@@ -340,11 +349,7 @@ std::expected<HydratedTrackSlot, ShellError> hydrateSingleTrack(
         false, computeTrackStepMask16(tr), {}, {}, 0u, {}, {}, {}, {},
         patch.midiChannel.value_or(0u), patch.cvChannel.value_or(0u)};
 
-    const std::string arpLower = toLowerAscii(patch.arpeggiator.mode);
-    if (arpLower == "up") slot.arpeggiator.setConfig({core::ArpMode::Up, patch.arpeggiator.numOctaves, 6u, 0.5f});
-    else if (arpLower == "down") slot.arpeggiator.setConfig({core::ArpMode::Down, patch.arpeggiator.numOctaves, 6u, 0.5f});
-    else if (arpLower == "both") slot.arpeggiator.setConfig({core::ArpMode::Both, patch.arpeggiator.numOctaves, 6u, 0.5f});
-    else if (arpLower == "random") slot.arpeggiator.setConfig({core::ArpMode::Random, patch.arpeggiator.numOctaves, 6u, 0.5f});
+    slot.arpeggiator.setConfig(parseHydratedArpConfig(patch.arpeggiator));
 
     if (tr.kind() == core::TrackKind::Kit || osc1Lower == "sample" || !patch.samplePath.empty() || !patch.sampleZones.empty()) {
         auto eng = buildSampleKitEngine(tr, patch, trackIndex, ctx);

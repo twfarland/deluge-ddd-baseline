@@ -101,9 +101,10 @@ TEST(CoreRtStep, PartitionedRtStepMatchesHostFunctionalPipelineExactly) {
         const auto frames = static_cast<std::size_t>(fEnd.value() - fBegin.value());
 
         auto step = stepAudioBlock(
-            rtPlayer, clock, rtRenderer, tBegin, tEnd, fBegin, fEnd,
-            std::span<const int>(tickets).subspan(ticketOffset),
-            {64, 32, 64}, {frames, 32, 64},
+            rtPlayer, clock, rtRenderer,
+            RtStepParams{tBegin, tEnd, fBegin, fEnd,
+                         std::span<const int>(tickets).subspan(ticketOffset),
+                         {64, 32, 64}, {frames, 32, 64}},
             {timedBuf, sampleBuf, std::span<float>(audioBuf).subspan(0, frames)});
         CHECK_TRUE(step.has_value());
         CHECK_EQUAL(frames, step->framesRendered);
@@ -163,8 +164,9 @@ TEST(CoreRtStep, AtomicRollbackOnErrorInScheduleMapAndRender) {
 
     // Case 1: Schedule fails (event buffer too small: 1 < 2 events at tick 0)
     auto err1 = stepAudioBlock(
-        rtPlayer, clock, rtRenderer, *AbsoluteTick::create(0), *AbsoluteTick::create(8),
-        f0, fEnd, tickets, {16, 16, 16}, {frames, 16, 16},
+        rtPlayer, clock, rtRenderer,
+        RtStepParams{*AbsoluteTick::create(0), *AbsoluteTick::create(8), f0, fEnd,
+                     tickets, {16, 16, 16}, {frames, 16, 16}},
         {std::span<TimedEvent>(timedBuf).subspan(0, 1), sampleBuf, std::span<float>(audioBuf).subspan(0, frames)});
     CHECK_FALSE(err1.has_value());
     CHECK_TRUE(err1.error().kind == RtStepErrorKind::Playback);
@@ -175,8 +177,9 @@ TEST(CoreRtStep, AtomicRollbackOnErrorInScheduleMapAndRender) {
 
     // Case 2: Schedule succeeds, mapSampleEventsInto fails (sampleEvents buffer too small)
     auto err2 = stepAudioBlock(
-        rtPlayer, clock, rtRenderer, *AbsoluteTick::create(0), *AbsoluteTick::create(8),
-        f0, fEnd, tickets, {16, 16, 16}, {frames, 16, 16},
+        rtPlayer, clock, rtRenderer,
+        RtStepParams{*AbsoluteTick::create(0), *AbsoluteTick::create(8), f0, fEnd,
+                     tickets, {16, 16, 16}, {frames, 16, 16}},
         {timedBuf, std::span<SampleEvent>(sampleBuf).subspan(0, 1), std::span<float>(audioBuf).subspan(0, frames)});
     CHECK_FALSE(err2.has_value());
     CHECK_TRUE(err2.error().kind == RtStepErrorKind::SampleClock);
@@ -188,8 +191,9 @@ TEST(CoreRtStep, AtomicRollbackOnErrorInScheduleMapAndRender) {
 
     // Case 3: Schedule + map succeed, renderInto fails (voice limit 1 < 2 notes at tick 0)
     auto err3 = stepAudioBlock(
-        rtPlayer, clock, rtRenderer, *AbsoluteTick::create(0), *AbsoluteTick::create(8),
-        f0, fEnd, tickets, {16, 16, 16}, {frames, 1, 16},
+        rtPlayer, clock, rtRenderer,
+        RtStepParams{*AbsoluteTick::create(0), *AbsoluteTick::create(8), f0, fEnd,
+                     tickets, {16, 16, 16}, {frames, 1, 16}},
         {timedBuf, sampleBuf, std::span<float>(audioBuf).subspan(0, frames)});
     CHECK_FALSE(err3.has_value());
     CHECK_TRUE(err3.error().kind == RtStepErrorKind::Render);
@@ -202,8 +206,9 @@ TEST(CoreRtStep, AtomicRollbackOnErrorInScheduleMapAndRender) {
 
     // Case 4: Immediate retry with sufficient caps succeeds cleanly
     auto ok = stepAudioBlock(
-        rtPlayer, clock, rtRenderer, *AbsoluteTick::create(0), *AbsoluteTick::create(8),
-        f0, fEnd, tickets, {16, 16, 16}, {frames, 16, 16},
+        rtPlayer, clock, rtRenderer,
+        RtStepParams{*AbsoluteTick::create(0), *AbsoluteTick::create(8), f0, fEnd,
+                     tickets, {16, 16, 16}, {frames, 16, 16}},
         {timedBuf, sampleBuf, std::span<float>(audioBuf).subspan(0, frames)});
     CHECK_TRUE(ok.has_value());
     CHECK_EQUAL(8u, rtPlayer.cursor().value());
@@ -225,8 +230,11 @@ TEST(CoreRtStep, EmptyWindowAndFromPlayerAdoption) {
     // Empty window succeeds with 0 events and 0 frames
     auto rtRenderer = *RtRenderer::create(clock.rate, patch, *SampleFrame::create(0), 16, 16);
     auto step = stepAudioBlock(
-        rt, clock, rtRenderer, *AbsoluteTick::create(0), *AbsoluteTick::create(0),
-        *SampleFrame::create(0), *SampleFrame::create(0), {}, {16, 16, 16}, {0, 16, 16}, {{}, {}, {}});
+        rt, clock, rtRenderer,
+        RtStepParams{*AbsoluteTick::create(0), *AbsoluteTick::create(0),
+                     *SampleFrame::create(0), *SampleFrame::create(0),
+                     {}, {16, 16, 16}, {0, 16, 16}},
+        {{}, {}, {}});
     CHECK_TRUE(step.has_value());
     CHECK_EQUAL(0u, step->timedEventCount);
     CHECK_EQUAL(0u, step->framesRendered);

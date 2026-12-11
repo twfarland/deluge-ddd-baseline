@@ -53,44 +53,41 @@ float decodeSample(const std::uint8_t* p, std::uint16_t audioFormat, std::uint16
     return std::clamp(f, -1.0f, 1.0f);
 }
 
-} // namespace
+struct ParsedWavHeader final {
+    std::uint16_t audioFormat{0};
+    std::uint16_t numChannels{0};
+    std::uint32_t sampleRate{0};
+    std::uint16_t bitsPerSample{0};
+    std::size_t dataOffset{0};
+    std::size_t dataSize{0};
+};
 
-std::expected<DecodedWav, WavError> decodeWavBytes(
-    std::span<const std::uint8_t> bytes,
-    std::size_t maxFrames) {
+std::expected<ParsedWavHeader, WavError> parseWavChunks(std::span<const std::uint8_t> bytes) noexcept {
     if (bytes.size() < 12u) return std::unexpected(WavError::InvalidHeader);
     if (std::memcmp(bytes.data(), "RIFF", 4) != 0 || std::memcmp(bytes.data() + 8, "WAVE", 4) != 0) {
         return std::unexpected(WavError::InvalidHeader);
     }
 
+    ParsedWavHeader hdrOut{};
     bool foundFmt = false;
     bool foundData = false;
-    std::uint16_t audioFormat = 0;
-    std::uint16_t numChannels = 0;
-    std::uint32_t sampleRate = 0;
-    std::uint16_t bitsPerSample = 0;
-    std::size_t dataOffset = 0;
-    std::size_t dataSize = 0;
-
     std::size_t pos = 12u;
     while (pos + 8u <= bytes.size()) {
         const std::uint8_t* hdr = bytes.data() + pos;
         const std::uint32_t chunkSize = readLe32(hdr + 4);
         const std::size_t chunkStart = pos + 8u;
-        if (chunkSize > bytes.size() - chunkStart) {
-            return std::unexpected(WavError::TruncatedData);
-        }
+        if (chunkSize > bytes.size() - chunkStart) return std::unexpected(WavError::TruncatedData);
 
         if (std::memcmp(hdr, "fmt ", 4) == 0) {
             if (chunkSize < 16u) return std::unexpected(WavError::InvalidHeader);
-            audioFormat = readLe16(bytes.data() + chunkStart + 0);
-            numChannels = readLe16(bytes.data() + chunkStart + 2);
-            sampleRate = readLe32(bytes.data() + chunkStart + 4);
-            bitsPerSample = readLe16(bytes.data() + chunkStart + 14);
+            hdrOut.audioFormat = readLe16(bytes.data() + chunkStart + 0);
+            hdrOut.numChannels = readLe16(bytes.data() + chunkStart + 2);
+            hdrOut.sampleRate = readLe32(bytes.data() + chunkStart + 4);
+            hdrOut.bitsPerSample = readLe16(bytes.data() + chunkStart + 14);
             foundFmt = true;
         } else if (std::memcmp(hdr, "data", 4) == 0) {
-            dataOffset = chunkStart;
-            dataSize = chunkSize;
+            hdrOut.dataOffset = chunkStart;
+            hdrOut.dataSize = chunkSize;
             foundData = true;
             if (foundFmt) break;
         }
@@ -99,49 +96,51 @@ std::expected<DecodedWav, WavError> decodeWavBytes(
         if (padded > bytes.size() - chunkStart) break;
         pos = chunkStart + padded;
     }
-
     if (!foundFmt || !foundData) return std::unexpected(WavError::InvalidHeader);
+    return hdrOut;
+}
+
+} // namespace
+
+std::expected<DecodedWav, WavError> decodeWavBytes(
+    std::span<const std::uint8_t> bytes,
+    std::size_t maxFrames) {
+    auto parsed = parseWavChunks(bytes);
+    if (!parsed) return std::unexpected(parsed.error());
+    const ParsedWavHeader& h = *parsed;
 
     const bool validFmt =
-        (audioFormat == 1u && (bitsPerSample == 16u || bitsPerSample == 24u)) ||
-        (audioFormat == 3u && bitsPerSample == 32u);
-    if (!validFmt || (numChannels != 1u && numChannels != 2u) || sampleRate < 8000u || sampleRate > 192000u) {
+        (h.audioFormat == 1u && (h.bitsPerSample == 16u || h.bitsPerSample == 24u)) ||
+        (h.audioFormat == 3u && h.bitsPerSample == 32u);
+    if (!validFmt || (h.numChannels != 1u && h.numChannels != 2u) || h.sampleRate < 8000u || h.sampleRate > 192000u) {
         return std::unexpected(WavError::UnsupportedFormat);
     }
 
-    const std::size_t bytesPerSample = static_cast<std::size_t>(bitsPerSample) / 8u;
-    const std::size_t bytesPerFrame = bytesPerSample * static_cast<std::size_t>(numChannels);
-    if (bytesPerFrame == 0u || (dataSize % bytesPerFrame) != 0u) {
-        return std::unexpected(WavError::TruncatedData);
-    }
+    const std::size_t bytesPerSample = static_cast<std::size_t>(h.bitsPerSample) / 8u;
+    const std::size_t bytesPerFrame = bytesPerSample * static_cast<std::size_t>(h.numChannels);
+    if (bytesPerFrame == 0u || (h.dataSize % bytesPerFrame) != 0u) return std::unexpected(WavError::TruncatedData);
 
-    const std::size_t totalFrames = dataSize / bytesPerFrame;
+    const std::size_t totalFrames = h.dataSize / bytesPerFrame;
     if (totalFrames == 0u) return std::unexpected(WavError::TruncatedData);
     if (totalFrames > maxFrames) return std::unexpected(WavError::FrameLimitExceeded);
 
     DecodedWav out{};
-    out.sampleRate = sampleRate;
-    out.sourceChannels = numChannels;
-    out.bitsPerSample = bitsPerSample;
+    out.sampleRate = h.sampleRate;
+    out.sourceChannels = h.numChannels;
+    out.bitsPerSample = h.bitsPerSample;
     out.monoSamples.resize(totalFrames);
     out.left.resize(totalFrames);
     out.right.resize(totalFrames);
 
-    const std::uint8_t* ptr = bytes.data() + dataOffset;
+    const std::uint8_t* ptr = bytes.data() + h.dataOffset;
     for (std::size_t i = 0; i < totalFrames; ++i) {
-        const float l = decodeSample(ptr, audioFormat, bitsPerSample);
+        const float l = decodeSample(ptr, h.audioFormat, h.bitsPerSample);
         ptr += bytesPerSample;
-        if (numChannels == 1u) {
-            out.left[i] = l;
-            out.right[i] = l;
-            out.monoSamples[i] = l;
-        } else {
-            const float r = decodeSample(ptr, audioFormat, bitsPerSample);
-            ptr += bytesPerSample;
-            out.left[i] = l;
-            out.right[i] = r;
-            out.monoSamples[i] = 0.5f * (l + r);
-        }
+        const float r = (h.numChannels == 1u) ? l : decodeSample(ptr, h.audioFormat, h.bitsPerSample);
+        if (h.numChannels == 2u) ptr += bytesPerSample;
+        out.left[i] = l;
+        out.right[i] = r;
+        out.monoSamples[i] = (h.numChannels == 1u) ? l : 0.5f * (l + r);
     }
     return out;
 }

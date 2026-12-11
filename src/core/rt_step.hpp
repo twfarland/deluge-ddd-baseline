@@ -207,6 +207,16 @@ struct RtStepError final {
     bool operator==(const RtStepError&) const = default;
 };
 
+struct RtStepParams final {
+    AbsoluteTick tickBegin;
+    AbsoluteTick tickEnd;
+    SampleFrame frameBegin;
+    SampleFrame frameEnd;
+    std::span<const int> tickets;
+    SchedulingLimits schedLimits;
+    audio::RenderLimits renderLimits;
+};
+
 // Combined steady-state RT audio-block step: schedule -> sample map -> render.
 // Performs 0 dynamic heap allocations. If sample mapping or rendering fails
 // after scheduling, rolls back `player` atomically with 0 allocations so both
@@ -215,13 +225,7 @@ std::expected<RtStepResult, RtStepError> stepAudioBlock(
     RtClipPlayer& player,
     const SampleClock& clock,
     RtRenderer& renderer,
-    AbsoluteTick tickBegin,
-    AbsoluteTick tickEnd,
-    SampleFrame frameBegin,
-    SampleFrame frameEnd,
-    std::span<const int> tickets,
-    SchedulingLimits schedLimits,
-    audio::RenderLimits renderLimits,
+    const RtStepParams& params,
     RtStepBuffers buffers);
 
 } // namespace deluge::core::rt

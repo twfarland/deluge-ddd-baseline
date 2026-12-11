@@ -265,84 +265,66 @@ std::expected<void, audio::EngineError> LegacyFixedPointVoiceEngine::applyEvent(
     return std::unexpected(audio::EngineError::MissingVoiceIdentity);
 }
 
+bool LegacyFixedPointVoiceEngine::advanceVoiceEnvelope(VoiceSlot& slot) const noexcept {
+    const auto& env = patch_.envelope();
+    switch (slot.stage) {
+    case EnvStage::Idle:
+        slot.active = false;
+        return false;
+    case EnvStage::Attack:
+        ++slot.stageFrame;
+        if (slot.stageFrame >= env.attackFrames) {
+            slot.envQ31 = ONE_Q31;
+            slot.stageFrame = 0U;
+            slot.stage = (env.decayFrames == 0U) ? EnvStage::Sustain : EnvStage::Decay;
+            if (env.decayFrames == 0U) slot.envQ31 = sustainQ31_;
+        } else {
+            slot.envQ31 = static_cast<q31_t>((static_cast<std::int64_t>(ONE_Q31) * slot.stageFrame) / env.attackFrames);
+        }
+        return true;
+    case EnvStage::Decay:
+        ++slot.stageFrame;
+        if (slot.stageFrame >= env.decayFrames) {
+            slot.envQ31 = sustainQ31_;
+            slot.stageFrame = 0U;
+            slot.stage = EnvStage::Sustain;
+        } else {
+            const std::int64_t drop =
+                ((static_cast<std::int64_t>(ONE_Q31) - sustainQ31_) * slot.stageFrame) / env.decayFrames;
+            slot.envQ31 = static_cast<q31_t>(static_cast<std::int64_t>(ONE_Q31) - drop);
+        }
+        return true;
+    case EnvStage::Sustain:
+        slot.envQ31 = sustainQ31_;
+        return true;
+    case EnvStage::Release:
+        ++slot.stageFrame;
+        if (slot.stageFrame >= env.releaseFrames) {
+            slot.envQ31 = 0;
+            slot.stage = EnvStage::Idle;
+            slot.active = false;
+            return false;
+        }
+        slot.envQ31 = static_cast<q31_t>(
+            (static_cast<std::int64_t>(slot.releaseStartQ31) * (env.releaseFrames - slot.stageFrame)) / env.releaseFrames);
+        return true;
+    }
+    return false;
+}
+
 std::int32_t LegacyFixedPointVoiceEngine::renderSingleFrame(std::vector<VoiceSlot>& slots) const noexcept {
     q31_t mix = 0;
-    const auto& env = patch_.envelope();
     const auto& flt = patch_.filter();
-
     for (auto& slot : slots) {
-        if (!slot.active) {
-            continue;
-        }
-
-        // Advance Q31 ADSR envelope.
-        switch (slot.stage) {
-        case EnvStage::Idle:
-            slot.active = false;
-            continue;
-        case EnvStage::Attack: {
-            ++slot.stageFrame;
-            if (slot.stageFrame >= env.attackFrames) {
-                slot.envQ31 = ONE_Q31;
-                slot.stageFrame = 0U;
-                if (env.decayFrames == 0U) {
-                    slot.envQ31 = sustainQ31_;
-                    slot.stage = EnvStage::Sustain;
-                } else {
-                    slot.stage = EnvStage::Decay;
-                }
-            } else {
-                const std::int64_t num = static_cast<std::int64_t>(ONE_Q31) * slot.stageFrame;
-                slot.envQ31 = static_cast<q31_t>(num / env.attackFrames);
-            }
-            break;
-        }
-        case EnvStage::Decay: {
-            ++slot.stageFrame;
-            if (slot.stageFrame >= env.decayFrames) {
-                slot.envQ31 = sustainQ31_;
-                slot.stageFrame = 0U;
-                slot.stage = EnvStage::Sustain;
-            } else {
-                const std::int64_t delta = static_cast<std::int64_t>(ONE_Q31) - sustainQ31_;
-                const std::int64_t drop = (delta * slot.stageFrame) / env.decayFrames;
-                slot.envQ31 = static_cast<q31_t>(static_cast<std::int64_t>(ONE_Q31) - drop);
-            }
-            break;
-        }
-        case EnvStage::Sustain:
-            slot.envQ31 = sustainQ31_;
-            break;
-        case EnvStage::Release: {
-            ++slot.stageFrame;
-            if (slot.stageFrame >= env.releaseFrames) {
-                slot.envQ31 = 0;
-                slot.stage = EnvStage::Idle;
-                slot.active = false;
-                continue;
-            }
-            const std::uint32_t rem = env.releaseFrames - slot.stageFrame;
-            const std::int64_t num = static_cast<std::int64_t>(slot.releaseStartQ31) * rem;
-            slot.envQ31 = static_cast<q31_t>(num / env.releaseFrames);
-            break;
-        }
-        }
-
-        // Render legacy Q31 oscillator + Q31 SVF + Q31 envelope/velocity/gain scaling.
+        if (!slot.active || !advanceVoiceEnvelope(slot)) continue;
         const q31_t osc = renderOscSampleQ31(patch_.waveform(), slot.phase);
         slot.phase += slot.phaseIncrement;
-
-        const q31_t filtered = stepSvfQ31(osc, flt.kind, svfFcQ31_, svfQQ31_, svfInQ31_,
-                                          slot.svfLow, slot.svfBand);
+        const q31_t filtered = stepSvfQ31(osc, flt.kind, svfFcQ31_, svfQQ31_, svfInQ31_, slot.svfLow, slot.svfBand);
         const q31_t s1 = multiply_32x32_rshift32_rounded(filtered, slot.envQ31);
-        const q31_t shaped = add_saturate(s1, s1);
-        const q31_t s2 = multiply_32x32_rshift32_rounded(shaped, slot.velocityQ31);
-        const q31_t velScaled = add_saturate(s2, s2);
-        const q31_t s3 = multiply_32x32_rshift32_rounded(velScaled, masterGainQ31_);
-        const q31_t voiceOut = add_saturate(s3, s3);
-        mix = add_saturate(mix, voiceOut);
+        const q31_t s2 = multiply_32x32_rshift32_rounded(add_saturate(s1, s1), slot.velocityQ31);
+        const q31_t s3 = multiply_32x32_rshift32_rounded(add_saturate(s2, s2), masterGainQ31_);
+        mix = add_saturate(mix, add_saturate(s3, s3));
     }
-
     return mix;
 }
 

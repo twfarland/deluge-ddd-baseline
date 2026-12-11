@@ -79,32 +79,66 @@ std::expected<std::size_t, MultiplyError> requiredNewNoteIdsForMultiply(
     return extra;
 }
 
+namespace {
+
+std::expected<void, MultiplyError> appendMultipliedCopies(
+    const Note& note,
+    std::uint64_t oldLen,
+    std::uint32_t factor,
+    std::span<const NoteId> newNoteIds,
+    std::size_t& idCursor,
+    std::vector<Note>& outNotes) {
+    if (std::holds_alternative<SustainedLoop>(note.articulation())) {
+        // Always sustained loop extends to newLoop without extra copies.
+        outNotes.push_back(note);
+        return {};
+    }
+    bool keptOriginal = false;
+    const auto origCond = note.condition();
+    for (std::uint32_t j = 0; j < factor; ++j) {
+        Condition cond = origCond;
+        if (const auto* iter = std::get_if<Iteration>(&origCond)) {
+            auto red = reduceIterationForCopy(*iter, factor, j);
+            if (!red) return std::unexpected(red.error());
+            if (!red->has_value()) continue;
+            cond = **red;
+        }
+        NoteId id = note.id();
+        if (!keptOriginal) {
+            keptOriginal = true;
+        } else {
+            if (idCursor >= newNoteIds.size()) return std::unexpected(MultiplyError::InsufficientNoteIds);
+            id = newNoteIds[idCursor++];
+        }
+        const std::uint64_t onset64 =
+            static_cast<std::uint64_t>(note.onset().value()) + static_cast<std::uint64_t>(j) * oldLen;
+        auto onset = TickPosition::create(onset64);
+        if (!onset) return std::unexpected(MultiplyError::LengthOverflow);
+        auto built = Note::create(id, *onset, note.pitch(), note.velocity(), note.articulation(), cond);
+        if (!built) return std::unexpected(MultiplyError::InvalidResult);
+        outNotes.push_back(*built);
+    }
+    return {};
+}
+
+} // namespace
+
 std::expected<ClipMultiplicationChangeSet, MultiplyError> multiplyClip(
     const Clip& clip,
     const CrossScreenScope& scope,
     std::uint32_t factor,
     std::span<const NoteId> newNoteIds) {
-    if (scope.clipId() != clip.id()) {
-        return std::unexpected(MultiplyError::WrongClip);
-    }
-    if (factor == 0) {
-        return std::unexpected(MultiplyError::InvalidFactor);
-    }
+    if (scope.clipId() != clip.id()) return std::unexpected(MultiplyError::WrongClip);
+    if (factor == 0) return std::unexpected(MultiplyError::InvalidFactor);
     const std::uint64_t oldLen = clip.loopLength().value();
     const std::uint64_t newLen64 = oldLen * factor;
-    if (newLen64 > UINT32_MAX) {
-        return std::unexpected(MultiplyError::LengthOverflow);
-    }
+    if (newLen64 > UINT32_MAX) return std::unexpected(MultiplyError::LengthOverflow);
     auto newLoop = TickDuration::create(newLen64);
-    if (!newLoop) {
-        return std::unexpected(MultiplyError::LengthOverflow);
-    }
+    if (!newLoop) return std::unexpected(MultiplyError::LengthOverflow);
 
     if (factor == 1) {
         auto normScope = scope.normalize(clip);
-        if (!normScope) {
-            return std::unexpected(MultiplyError::WrongClip);
-        }
+        if (!normScope) return std::unexpected(MultiplyError::WrongClip);
         return ClipMultiplicationChangeSet{clip, clip, scope, *normScope, 0};
     }
 
@@ -118,58 +152,16 @@ std::expected<ClipMultiplicationChangeSet, MultiplyError> multiplyClip(
 
     std::vector<Note> outNotes;
     std::size_t idCursor = 0;
-
     for (const auto& note : clip.notes()) {
-        if (std::holds_alternative<SustainedLoop>(note.articulation())) {
-            // Always sustained loop extends to newLoop without extra copies.
-            outNotes.push_back(note);
-            continue;
-        }
-        bool keptOriginal = false;
-        const auto origCond = note.condition();
-        for (std::uint32_t j = 0; j < factor; ++j) {
-            Condition cond = origCond;
-            if (const auto* iter = std::get_if<Iteration>(&origCond)) {
-                auto red = reduceIterationForCopy(*iter, factor, j);
-                if (!red) return std::unexpected(red.error());
-                if (!red->has_value()) continue;
-                cond = **red;
-            }
-            NoteId id = note.id();
-            if (!keptOriginal) {
-                keptOriginal = true;
-            } else {
-                if (idCursor >= newNoteIds.size()) {
-                    return std::unexpected(MultiplyError::InsufficientNoteIds);
-                }
-                id = newNoteIds[idCursor++];
-            }
-            const std::uint64_t onset64 =
-                static_cast<std::uint64_t>(note.onset().value()) +
-                static_cast<std::uint64_t>(j) * oldLen;
-            auto onset = TickPosition::create(onset64);
-            if (!onset) {
-                return std::unexpected(MultiplyError::LengthOverflow);
-            }
-            auto built = Note::create(
-                id, *onset, note.pitch(), note.velocity(), note.articulation(), cond);
-            if (!built) {
-                return std::unexpected(MultiplyError::InvalidResult);
-            }
-            outNotes.push_back(*built);
-        }
+        auto res = appendMultipliedCopies(note, oldLen, factor, newNoteIds, idCursor, outNotes);
+        if (!res) return std::unexpected(res.error());
     }
 
     auto afterClip = Clip::create(clip.id(), *newLoop, outNotes);
-    if (!afterClip) {
-        return std::unexpected(MultiplyError::InvalidResult);
-    }
+    if (!afterClip) return std::unexpected(MultiplyError::InvalidResult);
     auto normScope = scope.normalize(*afterClip);
-    if (!normScope) {
-        return std::unexpected(MultiplyError::InvalidResult);
-    }
-    return ClipMultiplicationChangeSet{
-        clip, *afterClip, scope, *normScope, idCursor};
+    if (!normScope) return std::unexpected(MultiplyError::InvalidResult);
+    return ClipMultiplicationChangeSet{clip, *afterClip, scope, *normScope, idCursor};
 }
 
 std::expected<std::pair<Clip, CrossScreenScope>, MultiplyError>

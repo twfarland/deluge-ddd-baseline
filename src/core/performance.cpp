@@ -37,6 +37,94 @@ std::vector<TimedEvent> releases(const PlaybackState& state, AbsoluteTick at) {
     for (const auto& s : state.sounding) out.push_back(event(at, EventKind::Off, s));
     return out;
 }
+struct ConditionDraws final {
+    bool exclusive{false};
+    std::array<bool, 19> missing{};
+    std::array<std::optional<bool>, 19> direct{};
+    std::array<std::optional<bool>, 19> fallback{};
+};
+
+void mergeConditionHistory(
+    const ConditionDraws& draws, AbsoluteTick tick, ConditionHistory& history) noexcept {
+    // Merge direct keys before complements: fresh > fallback > derived.
+    auto merged = draws.direct;
+    for (std::size_t k = 0; k < 19; ++k) if (!merged[k]) merged[k] = draws.fallback[k];
+    for (std::size_t k = 0; k < 19; ++k) if (merged[k]) {
+        history[k] = HistoryOutcome{*merged[k], tick};
+        const bool derives = !draws.direct[k] || !draws.exclusive;
+        const auto complement = 18u - k;
+        if (derives && k != 9u && !merged[complement]) {
+            history[complement] = HistoryOutcome{!*merged[k], tick};
+        }
+    }
+}
+
+void resolveOnsetOutcomes(
+    std::span<const ConditionOnset> group,
+    std::uint64_t repeatIndex,
+    const ConditionHistory& history,
+    const ConditionDraws& draws,
+    std::vector<bool>& passed) noexcept {
+    for (std::size_t i = 0; i < group.size(); ++i) {
+        const auto& c = group[i].condition;
+        if (std::holds_alternative<Always>(c)) {
+            passed[i] = true;
+        } else if (const auto* iteration = std::get_if<Iteration>(&c)) {
+            passed[i] = repeatIndex % iteration->denominator() == static_cast<unsigned>(iteration->numerator() - 1);
+        } else if (const auto* f = std::get_if<FreshPercent>(&c)) {
+            if (!draws.exclusive) passed[i] = *draws.direct[f->percent.value() / 5u - 1u];
+        } else if (const auto* l = std::get_if<LatchedPercent>(&c)) {
+            const auto k = l->percent.value() / 5u - 1u;
+            passed[i] = draws.missing[k] ? *draws.fallback[k] : history[k]->passed;
+        }
+    }
+}
+
+std::optional<AbsoluteTick> findEarliestDueTick(const PlaybackState& state, AbsoluteTick end) noexcept {
+    std::optional<AbsoluteTick> due;
+    auto consider = [&](std::optional<AbsoluteTick> t) noexcept {
+        if (t && t->value() < end.value() && (!due || t->value() < due->value())) due = t;
+    };
+    for (auto t : state.nextOnsets) consider(t);
+    for (const auto& s : state.sounding) consider(s.release);
+    return due;
+}
+
+std::expected<void, PlaybackError> emitPassedOnsetsAtTick(
+    const Clip& clip,
+    AbsoluteTick due,
+    std::span<const std::size_t> onsets,
+    const std::vector<bool>& passed,
+    std::optional<SchedulingLimits> limits,
+    PlaybackState& next,
+    std::vector<TimedEvent>& out) {
+    const auto notes = clip.notes();
+    for (std::size_t member = 0; member < onsets.size(); ++member) {
+        const auto i = onsets[member];
+        next.nextOnsets[i] = nextHead(next, due, clip.loopLength().value());
+        if (!passed[member]) continue;
+        const auto& n = notes[i];
+        std::optional<AbsoluteTick> release;
+        const auto articulation = n.articulation();
+        if (const auto* gate = std::get_if<FiniteGate>(&articulation)) {
+            release = add(due, gate->duration.value());
+            if (!release || !musicalAt(next, *release)) return std::unexpected(PlaybackError::TimeOverflow);
+            next.nextOnsets[i] = nextHead(next, due, clip.loopLength().value());
+        } else {
+            next.nextOnsets[i] = std::nullopt;
+        }
+        SoundingEvent s{{next.activation, n.id(), due}, n.pitch(), n.velocity(), release};
+        if (limits && out.size() == limits->events) return std::unexpected(PlaybackError::EventLimit);
+        if (limits && next.sounding.size() == limits->sounding) return std::unexpected(PlaybackError::SoundingLimit);
+        out.push_back(event(due, EventKind::On, s));
+        next.sounding.push_back(s);
+    }
+    std::sort(next.sounding.begin(), next.sounding.end(), [](const auto& a, const auto& b) {
+        if (a.pitch != b.pitch) return a.pitch.value() < b.pitch.value();
+        return identityLess(a.identity, b.identity);
+    });
+    return {};
+}
 }
 std::expected<ConditionEvaluation, PlaybackError> evaluateConditions(
     std::span<const ConditionOnset> group, AbsoluteTick tick, std::uint64_t repeatIndex,
@@ -56,71 +144,51 @@ std::expected<ConditionEvaluation, PlaybackError> evaluateConditions(
         return group[a].note.value() < group[b].note.value();
     });
     ConditionEvaluation out{std::vector<bool>(group.size(), false), history, 0};
-    std::array<bool, 19> fresh{}, missing{};
-    std::array<std::optional<bool>, 19> direct{}, fallback{};
+    std::array<bool, 19> fresh{};
+    ConditionDraws draws{};
     unsigned sum = 0;
     for (const auto& onset : group) {
         if (const auto* f = std::get_if<FreshPercent>(&onset.condition)) {
             auto k = f->percent.value() / 5u - 1u;
             fresh[k] = true;
-            sum = std::min(21u, sum + f->percent.value() / 5);
+            sum = std::min(21u, sum + f->percent.value() / 5u);
         }
         if (const auto* l = std::get_if<LatchedPercent>(&onset.condition)) {
             auto k = l->percent.value() / 5u - 1u;
-            if (!history[k] || history[k]->tick == tick) missing[k] = true;
+            if (!history[k] || history[k]->tick == tick) draws.missing[k] = true;
         }
     }
     auto draw = [&]() -> std::optional<int> {
         if (out.ticketsConsumed == tickets.size()) return std::nullopt;
         return tickets[out.ticketsConsumed++];
     };
-    const bool exclusive = sum == 20;
-    if (exclusive) {
+    draws.exclusive = (sum == 20u);
+    if (draws.exclusive) {
         auto ticket = draw();
         if (!ticket) return std::unexpected(PlaybackError::InsufficientTickets);
         unsigned boundary = 0;
         for (auto i : order) if (const auto* f = std::get_if<FreshPercent>(&group[i].condition)) {
             auto k = f->percent.value() / 5u - 1u;
             bool won = static_cast<unsigned>(*ticket) >= boundary &&
-                       static_cast<unsigned>(*ticket) < boundary + f->percent.value() / 5;
+                       static_cast<unsigned>(*ticket) < boundary + f->percent.value() / 5u;
             boundary += f->percent.value() / 5u;
             out.passed[i] = won;
-            direct[k] = direct[k].value_or(false) || won;
+            draws.direct[k] = draws.direct[k].value_or(false) || won;
         }
     } else {
         for (std::size_t k = 0; k < 19; ++k) if (fresh[k]) {
             auto ticket = draw();
             if (!ticket) return std::unexpected(PlaybackError::InsufficientTickets);
-            direct[k] = static_cast<unsigned>(*ticket) < k + 1;
+            draws.direct[k] = static_cast<unsigned>(*ticket) < k + 1u;
         }
     }
-    for (std::size_t k = 0; k < 19; ++k) if (missing[k]) {
+    for (std::size_t k = 0; k < 19; ++k) if (draws.missing[k]) {
         auto ticket = draw();
         if (!ticket) return std::unexpected(PlaybackError::InsufficientTickets);
-        fallback[k] = static_cast<unsigned>(*ticket) < k + 1;
+        draws.fallback[k] = static_cast<unsigned>(*ticket) < k + 1u;
     }
-    for (std::size_t i = 0; i < group.size(); ++i) {
-        const auto& c = group[i].condition;
-        if (std::holds_alternative<Always>(c)) out.passed[i] = true;
-        else if (const auto* iteration = std::get_if<Iteration>(&c))
-            out.passed[i] = repeatIndex % iteration->denominator() == static_cast<unsigned>(iteration->numerator() - 1);
-        else if (const auto* f = std::get_if<FreshPercent>(&c)) {
-            if (!exclusive) out.passed[i] = *direct[f->percent.value() / 5 - 1];
-        } else if (const auto* l = std::get_if<LatchedPercent>(&c)) {
-            auto k = l->percent.value() / 5u - 1u;
-            out.passed[i] = missing[k] ? *fallback[k] : history[k]->passed;
-        }
-    }
-    // Merge direct keys before complements: fresh > fallback > derived.
-    auto merged = direct;
-    for (std::size_t k = 0; k < 19; ++k) if (!merged[k]) merged[k] = fallback[k];
-    for (std::size_t k = 0; k < 19; ++k) if (merged[k]) {
-        out.history[k] = HistoryOutcome{*merged[k], tick};
-        bool derives = !direct[k] || !exclusive;
-        auto complement = 18 - k;
-        if (derives && k != 9 && !merged[complement])
-            out.history[complement] = HistoryOutcome{!*merged[k], tick};
-    }
+    resolveOnsetOutcomes(group, repeatIndex, history, draws, out.passed);
+    mergeConditionHistory(draws, tick, out.history);
     return out;
 }
 std::expected<ClipPlayer, PlaybackError> ClipPlayer::activate(const Clip& clip, ActivationId id, AbsoluteTick origin) {
@@ -153,7 +221,6 @@ std::expected<ScheduledBatch, PlaybackError> ClipPlayer::scheduleImpl(
     if (!state_.active) return std::unexpected(PlaybackError::Stopped);
     for (int ticket : tickets)
         if (ticket < 0 || ticket >= 20) return std::unexpected(PlaybackError::InvalidTicket);
-    // Validate existing ownership before any staging, even for an empty window.
     if (limits && state_.sounding.size() > limits->sounding)
         return std::unexpected(PlaybackError::SoundingLimit);
     if (begin == end) return ScheduledBatch{{}, 0};
@@ -164,23 +231,14 @@ std::expected<ScheduledBatch, PlaybackError> ClipPlayer::scheduleImpl(
     std::vector<TimedEvent> out;
     const auto notes = clip_.notes();
     for (;;) {
-        std::optional<AbsoluteTick> due;
-        auto consider = [&](std::optional<AbsoluteTick> t) {
-            if (t && t->value() < end.value() && (!due || t->value() < due->value())) due = t;
-        };
-        for (auto t : next.nextOnsets) consider(t);
-        for (const auto& s : next.sounding) consider(s.release);
+        auto due = findEarliestDueTick(next, end);
         if (!due) break;
-        // Count distinct absolute due ticks, including silent/release-only groups.
-        // Check before processing; increment only bounded counters, never wrap.
         if (limits) {
             if (dueTicks == limits->dueTicks) return std::unexpected(PlaybackError::DueTickLimit);
             ++dueTicks;
         }
-        // Sounding is sorted; all offs precede all ons at the same tick.
         for (const auto& s : next.sounding) if (s.release == due) {
-            if (limits && out.size() == limits->events)
-                return std::unexpected(PlaybackError::EventLimit);
+            if (limits && out.size() == limits->events) return std::unexpected(PlaybackError::EventLimit);
             out.push_back(event(*due, EventKind::Off, s));
         }
         std::erase_if(next.sounding, [&](const auto& s) { return s.release == due; });
@@ -198,34 +256,8 @@ std::expected<ScheduledBatch, PlaybackError> ClipPlayer::scheduleImpl(
         if (!evaluation) return std::unexpected(evaluation.error());
         consumed += evaluation->ticketsConsumed;
         next.history = evaluation->history;
-        for (std::size_t member = 0; member < onsets.size(); ++member) {
-            auto i = onsets[member];
-            next.nextOnsets[i] = nextHead(next, *due, clip_.loopLength().value());
-            if (!evaluation->passed[member]) continue;
-            const auto& n = notes[i];
-            std::optional<AbsoluteTick> release;
-            const auto articulation = n.articulation();
-            if (const auto* gate = std::get_if<FiniteGate>(&articulation)) {
-                release = add(*due, gate->duration.value());
-                if (!release || !musicalAt(next, *release))
-                    return std::unexpected(PlaybackError::TimeOverflow);
-                // Both clocks must represent a subsequent head.
-                next.nextOnsets[i] = nextHead(next, *due, clip_.loopLength().value());
-            } else next.nextOnsets[i] = std::nullopt;
-            SoundingEvent s{{next.activation, n.id(), *due}, n.pitch(), n.velocity(), release};
-            // Releases above have already freed retained ownership slots.
-            // Event exhaustion precedes sounding exhaustion for this accepted On.
-            if (limits && out.size() == limits->events)
-                return std::unexpected(PlaybackError::EventLimit);
-            if (limits && next.sounding.size() == limits->sounding)
-                return std::unexpected(PlaybackError::SoundingLimit);
-            out.push_back(event(*due, EventKind::On, s));
-            next.sounding.push_back(s);
-        }
-        std::sort(next.sounding.begin(), next.sounding.end(), [](const auto& a, const auto& b) {
-            if (a.pitch != b.pitch) return a.pitch.value() < b.pitch.value();
-            return identityLess(a.identity, b.identity);
-        });
+        auto emitted = emitPassedOnsetsAtTick(clip_, *due, onsets, evaluation->passed, limits, next, out);
+        if (!emitted) return std::unexpected(emitted.error());
     }
     next.cursor = end;
     state_ = std::move(next);

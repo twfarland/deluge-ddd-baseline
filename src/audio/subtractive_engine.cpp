@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "subtractive_engine.hpp"
+#include "fast_dsp_math.hpp"
 #include <algorithm>
 #include <cmath>
 
@@ -252,12 +253,14 @@ float SubtractiveVoiceEngine::stepFilter(
     float sig, float modCutoff, float modRes, double sr) noexcept {
     if (spec.filterKind == MultiModeFilterKind::Off) return sig;
     const float driven = (spec.filterDrive > 0.0f)
-        ? std::tanh(sig * (1.0f + spec.filterDrive * 3.0f))
+        ? fastTanhf(sig * (1.0f + spec.filterDrive * 3.0f))
         : sig;
     const float cutNorm = std::clamp(spec.cutoffNormalized + modCutoff, 0.0f, 1.0f);
     const float resNorm = std::clamp(spec.resonanceNormalized + modRes, 0.0f, 0.95f);
-    const double cutoffHz = std::clamp(30.0 * std::pow(600.0, static_cast<double>(cutNorm)), 30.0, sr * 0.42);
-    const float g = static_cast<float>(std::tan(kPi * cutoffHz / sr));
+    const float srF = static_cast<float>(sr);
+    // 600^cutNorm == 2^(cutNorm * log2(600))
+    const float cutoffHz = std::clamp(30.0f * fastExp2f(cutNorm * 9.2288187f), 30.0f, srF * 0.42f);
+    const float g = fastTanPosf(static_cast<float>(kPi) * cutoffHz / srF);
     const float k = 2.0f - 1.9f * resNorm;
     const float a1 = 1.0f / (1.0f + g * (g + k));
     const float a2 = g * a1;
@@ -278,8 +281,10 @@ float SubtractiveVoiceEngine::stepHpf(
     const float cutNorm = std::clamp(spec.hpfCutoffNormalized + modHpfCut, 0.0f, 1.0f);
     if (cutNorm <= 0.001f) return sig;
     const float resNorm = std::clamp(spec.hpfResonanceNormalized + modHpfRes, 0.0f, 0.92f);
-    const double cutoffHz = std::clamp(25.0 * std::pow(400.0, static_cast<double>(cutNorm)), 25.0, sr * 0.40);
-    const float g = static_cast<float>(std::tan(kPi * cutoffHz / sr));
+    const float srF = static_cast<float>(sr);
+    // 400^cutNorm == 2^(cutNorm * log2(400))
+    const float cutoffHz = std::clamp(25.0f * fastExp2f(cutNorm * 8.6438562f), 25.0f, srF * 0.40f);
+    const float g = fastTanPosf(static_cast<float>(kPi) * cutoffHz / srF);
     const float k = 2.0f - 1.9f * resNorm;
     const float a1 = 1.0f / (1.0f + g * (g + k));
     const float a2 = g * a1;
@@ -334,6 +339,27 @@ std::expected<void, EngineError> SubtractiveVoiceEngine::applyEvent(const core::
     return std::unexpected(EngineError::MissingVoiceIdentity);
 }
 
+float SubtractiveVoiceEngine::renderOsc1Unison(
+    VoiceSlot& v, const SubtractivePatchSpec& spec, double semi1, double sr, float& outPanBias) noexcept {
+    if (spec.unisonNum <= 1u) return sampleWave(spec.osc1.waveform, v.osc1Phase, spec.osc1.pulseWidth);
+    const float invCount = 1.0f / static_cast<float>(spec.unisonNum);
+    const float denom = static_cast<float>(spec.unisonNum - 1u);
+    const float maxHz = static_cast<float>(sr * 0.45);
+    const float baseHz = midiSemitoneToHz(static_cast<float>(semi1), maxHz);
+    const float invSr = 1.0f / static_cast<float>(sr);
+    float acc = 0.0f;
+    for (std::uint8_t u = 0; u < spec.unisonNum; ++u) {
+        const float norm = (static_cast<float>(u) / denom) * 2.0f - 1.0f;
+        const float uHz = std::clamp(baseHz * fastExp2f(norm * (spec.unisonDetuneCents / 1200.0f)), 1.0f, maxHz);
+        const float w = sampleWave(spec.osc1.waveform, v.unisonPhases[u], spec.osc1.pulseWidth);
+        acc += w * invCount;
+        outPanBias += w * (norm * invCount) * spec.unisonStereoSpread;
+        v.unisonPhases[u] += static_cast<double>(uHz * invSr);
+        v.unisonPhases[u] -= std::floor(v.unisonPhases[u]);
+    }
+    return acc;
+}
+
 void SubtractiveVoiceEngine::renderVoiceSample(
     VoiceSlot& v, const SubtractivePatchSpec& spec,
     float lfo1Val, double lfo2Inc, double sr, float& mixL, float& mixR) noexcept {
@@ -347,8 +373,9 @@ void SubtractiveVoiceEngine::renderVoiceSample(
 
     const double targetSemi = static_cast<double>(v.pitch.value());
     if (spec.portamentoSeconds > 0.0005f) {
-        const double alpha = 1.0 - std::exp(-4.0 / (static_cast<double>(spec.portamentoSeconds) * sr));
-        v.glideSemi += (targetSemi - v.glideSemi) * alpha;
+        // exp(-4 / (t * sr)) == 2^(-5.7707802 / (t * sr))
+        const float alpha = 1.0f - fastExp2f(-5.7707802f / (spec.portamentoSeconds * static_cast<float>(sr)));
+        v.glideSemi += (targetSemi - v.glideSemi) * static_cast<double>(alpha);
     } else {
         v.glideSemi = targetSemi;
     }
@@ -358,27 +385,12 @@ void SubtractiveVoiceEngine::renderVoiceSample(
     const double semi2 = baseSemi + static_cast<double>(spec.osc2.transposeSemi) +
                          static_cast<double>(spec.osc2.detuneCents) / 100.0 +
                          static_cast<double>(mod.osc2Pitch);
-    const double hz1 = std::clamp(440.0 * std::exp2((semi1 - 69.0) / 12.0), 1.0, sr * 0.45);
-    const double hz2 = std::clamp(440.0 * std::exp2((semi2 - 69.0) / 12.0), 1.0, sr * 0.45);
+    const float maxHz = static_cast<float>(sr * 0.45);
+    const double hz1 = static_cast<double>(midiSemitoneToHz(static_cast<float>(semi1), maxHz));
+    const double hz2 = static_cast<double>(midiSemitoneToHz(static_cast<float>(semi2), maxHz));
 
-    float o1 = 0.0f;
     float unisonPanBias = 0.0f;
-    if (spec.unisonNum <= 1u) {
-        o1 = sampleWave(spec.osc1.waveform, v.osc1Phase, spec.osc1.pulseWidth);
-    } else {
-        const double invCount = 1.0 / static_cast<double>(spec.unisonNum);
-        const double denom = static_cast<double>(spec.unisonNum - 1u);
-        for (std::uint8_t u = 0; u < spec.unisonNum; ++u) {
-            const double norm = (static_cast<double>(u) / denom) * 2.0 - 1.0; // [-1, +1]
-            const double uSemi = semi1 + norm * (static_cast<double>(spec.unisonDetuneCents) / 100.0);
-            const double uHz = std::clamp(440.0 * std::exp2((uSemi - 69.0) / 12.0), 1.0, sr * 0.45);
-            const float w = sampleWave(spec.osc1.waveform, v.unisonPhases[u], spec.osc1.pulseWidth);
-            o1 += w * static_cast<float>(invCount);
-            unisonPanBias += w * static_cast<float>(norm * invCount) * spec.unisonStereoSpread;
-            v.unisonPhases[u] += uHz / sr;
-            v.unisonPhases[u] -= std::floor(v.unisonPhases[u]);
-        }
-    }
+    const float o1 = renderOsc1Unison(v, spec, semi1, sr, unisonPanBias);
     const float o2 = sampleWave(spec.osc2.waveform, v.osc2Phase, spec.osc2.pulseWidth);
     const float noise = (spec.noiseLevel > 0.0f) ? (nextNoiseFloat(rngState_) * spec.noiseLevel) : 0.0f;
 

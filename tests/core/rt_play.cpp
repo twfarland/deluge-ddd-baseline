@@ -59,8 +59,8 @@ int main() {
         const auto fEnd = *clock.map(tEnd);
         const auto frames = static_cast<std::size_t>(fEnd.value() - fBegin.value());
         auto step = stepAudioBlock(
-            rtPlayer, clock, rtRenderer, tBegin, tEnd, fBegin, fEnd, {},
-            {64, 16, 64}, {frames, 16, 64},
+            rtPlayer, clock, rtRenderer,
+            RtStepParams{tBegin, tEnd, fBegin, fEnd, {}, {64, 16, 64}, {frames, 16, 64}},
             {timedBuf, sampleBuf, std::span<float>(blockAudio).subspan(0, frames)});
         if (!step) {
             std::cerr << "RT step failed\n";

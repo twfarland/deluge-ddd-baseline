@@ -290,6 +290,8 @@ private:
 
     const SectionBinding* findSection(SectionId id) const noexcept;
     std::optional<std::pair<SectionId, AbsoluteTick>> nextAutoAdvance() const noexcept;
+    std::optional<std::pair<SectionId, AbsoluteTick>> nextTransitionInWindow(
+        AbsoluteTick segBegin, AbsoluteTick end) const noexcept;
     std::expected<std::size_t, ProjectError> switchToSection(
         const SectionBinding& target, AbsoluteTick at, std::span<TrackTimedEvent> outBuffer);
     std::expected<std::pair<std::size_t, std::size_t>, ProjectError> scheduleActiveWindow(

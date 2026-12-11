@@ -83,6 +83,7 @@ private:
     static bool sameIdentity(const VoiceSlot& slot, const core::SampleEvent& ev) noexcept;
     std::expected<void, audio::EngineError> applyEvent(
         std::vector<VoiceSlot>& slots, const core::SampleEvent& ev) const noexcept;
+    bool advanceVoiceEnvelope(VoiceSlot& slot) const noexcept;
     std::int32_t renderSingleFrame(std::vector<VoiceSlot>& slots) const noexcept;
 
     core::SampleRate rate_;

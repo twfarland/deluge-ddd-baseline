@@ -280,6 +280,22 @@ void DelugeApplicationShell::applyTrackSynthParams(const SetTrackSynthParamsCmd&
     }
 }
 
+void DelugeApplicationShell::applyTrackFilterCmd(
+    std::uint32_t trackId, float lpfCut, float lpfRes, float hpfCut, float hpfRes, bool dual) noexcept {
+    auto* s = findTrackSlot(trackId);
+    if (!s) return;
+    s->liveCutoff = std::clamp(lpfCut, 0.02f, 0.99f);
+    s->liveResonance = std::clamp(lpfRes, 0.0f, 0.92f);
+    if (dual) {
+        s->liveHpfCutoff = std::clamp(hpfCut, 0.0f, 0.98f);
+        s->liveHpfResonance = std::clamp(hpfRes, 0.0f, 0.90f);
+    }
+    if (auto* sub = std::get_if<audio::SubtractiveVoiceEngine>(&s->engine)) {
+        if (dual) sub->setLiveDualFilter(s->liveCutoff, s->liveResonance, s->liveHpfCutoff, s->liveHpfResonance);
+        else sub->setLiveFilter(s->liveCutoff, s->liveResonance);
+    }
+}
+
 void DelugeApplicationShell::applyIsrCommand(const IsrCommand& cmd) noexcept {
     auto routeAll = [&](std::size_t count) noexcept {
         for (std::size_t i = 0; i < count; ++i) routeEventToTrack(schedBuf_[i]);
@@ -322,28 +338,10 @@ void DelugeApplicationShell::applyIsrCommand(const IsrCommand& cmd) noexcept {
         [&](const SetTempoBpmCmd& c) noexcept {
             if (auto nextBpm = core::BPM::create(std::clamp<std::uint16_t>(c.bpm, 20u, 300u))) clock_.bpm = *nextBpm;
         },
-        [&](const SetTrackFilterCmd& c) noexcept {
-            if (auto* s = findTrackSlot(c.trackId)) {
-                s->liveCutoff = std::clamp(c.cutoffNormalized, 0.02f, 0.99f);
-                s->liveResonance = std::clamp(c.resonanceNormalized, 0.0f, 0.92f);
-                if (auto* sub = std::get_if<audio::SubtractiveVoiceEngine>(&s->engine)) sub->setLiveFilter(s->liveCutoff, s->liveResonance);
-            }
-        },
-        [&](const SetTrackDualFilterCmd& c) noexcept {
-            if (auto* s = findTrackSlot(c.trackId)) {
-                s->liveCutoff = std::clamp(c.lpfCutoff, 0.02f, 0.99f);
-                s->liveResonance = std::clamp(c.lpfResonance, 0.0f, 0.92f);
-                s->liveHpfCutoff = std::clamp(c.hpfCutoff, 0.0f, 0.98f);
-                s->liveHpfResonance = std::clamp(c.hpfResonance, 0.0f, 0.90f);
-                if (auto* sub = std::get_if<audio::SubtractiveVoiceEngine>(&s->engine)) {
-                    sub->setLiveDualFilter(s->liveCutoff, s->liveResonance, s->liveHpfCutoff, s->liveHpfResonance);
-                }
-            }
-        },
+        [&](const SetTrackFilterCmd& c) noexcept { applyTrackFilterCmd(c.trackId, c.cutoffNormalized, c.resonanceNormalized, 0.0f, 0.0f, false); },
+        [&](const SetTrackDualFilterCmd& c) noexcept { applyTrackFilterCmd(c.trackId, c.lpfCutoff, c.lpfResonance, c.hpfCutoff, c.hpfResonance, true); },
         [&](const SetTrackSynthParamsCmd& c) noexcept { applyTrackSynthParams(c); },
-        [&](const SetTrackSidechainCmd& c) noexcept {
-            if (auto* s = findTrackSlot(c.trackId)) s->sidechainSend = std::clamp(c.sidechainSend, 0.0f, 1.0f);
-        },
+        [&](const SetTrackSidechainCmd& c) noexcept { if (auto* s = findTrackSlot(c.trackId)) s->sidechainSend = std::clamp(c.sidechainSend, 0.0f, 1.0f); },
         [&](const SetTrackArpCmd& c) noexcept {
             if (auto* s = findTrackSlot(c.trackId)) {
                 if (c.config.mode == core::ArpMode::Off) s->arpeggiator.stopInto(tickCursor_, s->tickEvents, s->tickCount);
@@ -353,10 +351,7 @@ void DelugeApplicationShell::applyIsrCommand(const IsrCommand& cmd) noexcept {
         [&](const SetSwingCmd& c) noexcept { if (auto sw = core::makeSwingSpec(c.amount, c.intervalTicks)) swing_ = *sw; },
         [&](const SetMetronomeCmd& c) noexcept { mixer_.metronomeFx().setEnabled(c.enabled); },
         [&](const AdjustTrackFxCmd& c) noexcept {
-            if (auto* s = findTrackSlot(c.trackId)) {
-                s->delaySend = std::clamp(c.delaySend, 0.0f, 0.80f);
-                s->reverbSend = std::clamp(c.reverbSend, 0.0f, 0.80f);
-            }
+            if (auto* s = findTrackSlot(c.trackId)) { s->delaySend = std::clamp(c.delaySend, 0.0f, 0.80f); s->reverbSend = std::clamp(c.reverbSend, 0.0f, 0.80f); }
         },
         [&](const AuditionNoteOnCmd& c) noexcept { applyAudition(c.trackId, c.pitch, c.velocity, true); },
         [&](const AuditionNoteOffCmd& c) noexcept { applyAudition(c.trackId, c.pitch, 1u, false); },
@@ -370,6 +365,47 @@ void DelugeApplicationShell::drainIsrCommands() noexcept {
         ++stats_.commandsApplied;
         applyIsrCommand(cmd);
     }
+}
+
+bool DelugeApplicationShell::advanceSchedulerBlock(
+    core::AbsoluteTick blockStartTick, core::AbsoluteTick endTick) noexcept {
+    if (scheduler_.playing() && endTick.value() > tickCursor_.value()) {
+        std::array<int, 32> tickets{};
+        for (int& t : tickets) {
+            std::uint32_t x = rngState_;
+            x ^= x << 13; x ^= x >> 17; x ^= x << 5;
+            rngState_ = x;
+            t = static_cast<int>(x % 20u);
+        }
+        auto stepRes = scheduler_.stepInto(
+            tickCursor_, endTick, tickets, schedBuf_, core::SchedulingLimits{128, 16, 128});
+        if (!stepRes) return false;
+        stats_.eventsScheduled += stepRes->eventCount;
+        for (std::size_t i = 0; i < stepRes->eventCount; ++i) routeEventToTrack(schedBuf_[i]);
+        const std::uint64_t tpqn = std::max<std::uint64_t>(1u, clock_.ticksPerQuarter.value());
+        const std::uint64_t curBeat = endTick.value() / tpqn;
+        if (curBeat != lastBeatIndex_) {
+            lastBeatIndex_ = curBeat;
+            mixer_.sidechainFx().trigger();
+            mixer_.metronomeFx().trigger((curBeat % 4u) == 0u);
+        }
+        for (auto& slot : tracks_) {
+            if (slot.arpeggiator.config().mode != core::ArpMode::Off) {
+                slot.arpeggiator.stepInto(blockStartTick, endTick, tickets[0], slot.tickEvents, slot.tickCount);
+            }
+        }
+        tickCursor_ = endTick;
+        return true;
+    }
+    if (!scheduler_.playing()) {
+        for (auto& slot : tracks_) {
+            if (slot.arpeggiator.config().mode != core::ArpMode::Off && endTick.value() > blockStartTick.value()) {
+                slot.arpeggiator.stepInto(blockStartTick, endTick, 0, slot.tickEvents, slot.tickCount);
+            }
+        }
+        tickCursor_ = endTick;
+    }
+    return true;
 }
 
 bool DelugeApplicationShell::renderTrackSlot(
@@ -440,39 +476,8 @@ std::expected<void, ShellError> DelugeApplicationShell::processAudioIsrBlock(
     clock_.tickOrigin = blockStartTick;
     clock_.sampleOrigin = beginFrame;
 
-    if (scheduler_.playing() && endTick->value() > tickCursor_.value()) {
-        std::array<int, 32> tickets{};
-        for (int& t : tickets) {
-            std::uint32_t x = rngState_;
-            x ^= x << 13; x ^= x >> 17; x ^= x << 5;
-            rngState_ = x;
-            t = static_cast<int>(x % 20u);
-        }
-        auto stepRes = scheduler_.stepInto(
-            tickCursor_, *endTick, tickets, schedBuf_, core::SchedulingLimits{128, 16, 128});
-        if (!stepRes) return std::unexpected(ShellError::AudioBlockFailure);
-        stats_.eventsScheduled += stepRes->eventCount;
-        for (std::size_t i = 0; i < stepRes->eventCount; ++i) routeEventToTrack(schedBuf_[i]);
-        const std::uint64_t tpqn = std::max<std::uint64_t>(1u, clock_.ticksPerQuarter.value());
-        const std::uint64_t curBeat = endTick->value() / tpqn;
-        if (curBeat != lastBeatIndex_) {
-            lastBeatIndex_ = curBeat;
-            mixer_.sidechainFx().trigger();
-            mixer_.metronomeFx().trigger((curBeat % 4u) == 0u);
-        }
-        for (auto& slot : tracks_) {
-            if (slot.arpeggiator.config().mode != core::ArpMode::Off) {
-                slot.arpeggiator.stepInto(blockStartTick, *endTick, tickets[0], slot.tickEvents, slot.tickCount);
-            }
-        }
-        tickCursor_ = *endTick;
-    } else if (!scheduler_.playing()) {
-        for (auto& slot : tracks_) {
-            if (slot.arpeggiator.config().mode != core::ArpMode::Off && endTick->value() > blockStartTick.value()) {
-                slot.arpeggiator.stepInto(blockStartTick, *endTick, 0, slot.tickEvents, slot.tickCount);
-            }
-        }
-        tickCursor_ = *endTick;
+    if (!advanceSchedulerBlock(blockStartTick, *endTick)) {
+        return std::unexpected(ShellError::AudioBlockFailure);
     }
 
     std::array<audio::StereoBusInput, kMaxHydratedTracks> buses{};

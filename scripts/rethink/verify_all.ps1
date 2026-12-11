@@ -44,7 +44,7 @@ try {
         python scripts/rethink/check_plan.py
     }
 
-    Invoke-Gate "DDD Boundary & Modularity Hygiene (<=90 lines/fn)" {
+    Invoke-Gate "DDD Boundary & Modularity Hygiene (<=75L/fn, <=600L/file, <=7p)" {
         python scripts/rethink/check_code_hygiene.py
     }
 

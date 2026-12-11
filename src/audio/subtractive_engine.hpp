@@ -199,6 +199,8 @@ private:
     };
 
     static float sampleWave(Waveform w, double phase01, float pulseWidth) noexcept;
+    static float renderOsc1Unison(
+        VoiceSlot& v, const SubtractivePatchSpec& spec, double semi1, double sr, float& outPanBias) noexcept;
     static float stepEnv(EnvState& st, const EnvelopeSpec& spec) noexcept;
     static void triggerRelease(EnvState& st, const EnvelopeSpec& spec) noexcept;
     static ModOffsets evaluateModMatrix(

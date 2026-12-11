@@ -301,6 +301,8 @@ private:
     void routeEventToTrack(const core::TrackTimedEvent& tev) noexcept;
     HydratedTrackSlot* findTrackSlot(std::uint32_t trackId) noexcept;
     void applyTrackSynthParams(const SetTrackSynthParamsCmd& c) noexcept;
+    void applyTrackFilterCmd(std::uint32_t trackId, float lpfCut, float lpfRes, float hpfCut, float hpfRes, bool dual) noexcept;
+    bool advanceSchedulerBlock(core::AbsoluteTick blockStartTick, core::AbsoluteTick endTick) noexcept;
     void emitAuditionOff(HydratedTrackSlot& slot, ActiveAudition& entry) noexcept;
     void releaseTrackAuditions(HydratedTrackSlot& slot) noexcept;
     void releaseAllAuditions() noexcept;

@@ -1,0 +1,33 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+
+#include "mini_xml_parser.hpp"
+#include "official_xml_importer.hpp"
+#include <charconv>
+#include <cstdint>
+#include <optional>
+#include <string_view>
+#include <vector>
+
+namespace deluge::adapters::persistence::detail {
+
+template <typename Int>
+std::optional<Int> parseInt(std::string_view sv) noexcept {
+    if (sv.empty()) return std::nullopt;
+    Int value{};
+    const auto* first = sv.data();
+    const auto* last = sv.data() + sv.size();
+    auto [ptr, ec] = std::from_chars(first, last, value, 10);
+    if (ec != std::errc{} || ptr != last) return std::nullopt;
+    return value;
+}
+
+std::optional<std::uint32_t> parseHexU32(std::string_view sv) noexcept;
+std::optional<std::int32_t> parseOfficialParamInt32(std::string_view sv) noexcept;
+std::optional<core::Condition> decodeOfficialConditionByte(
+    std::uint8_t raw, std::vector<ImportDiagnostic>& diagnostics);
+void checkFirmwareVersion(std::string_view fw, std::vector<ImportDiagnostic>& diagnostics);
+void scanCommunityAttributesAndChildren(const XmlNode& node, std::vector<ImportDiagnostic>& diagnostics);
+ImportedPatchSummary parseSoundPatchSummary(const XmlNode& soundNode);
+
+} // namespace deluge::adapters::persistence::detail

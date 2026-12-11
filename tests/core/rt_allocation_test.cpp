@@ -71,9 +71,10 @@ TEST(CoreRtZeroAllocation, SteadyStateAudioBlockStepPerformsZeroDynamicAllocatio
             const auto fEnd = *clock.map(tEnd);
             const auto frames = static_cast<std::size_t>(fEnd.value() - fBegin.value());
             auto step = stepAudioBlock(
-                rtPlayer, clock, rtRenderer, tBegin, tEnd, fBegin, fEnd,
-                std::span<const int>(tickets).subspan(ticketOffset),
-                {64, 32, 64}, {frames, 32, 64},
+                rtPlayer, clock, rtRenderer,
+                RtStepParams{tBegin, tEnd, fBegin, fEnd,
+                             std::span<const int>(tickets).subspan(ticketOffset),
+                             {64, 32, 64}, {frames, 32, 64}},
                 {timedBuf, sampleBuf, std::span<float>(audioBuf).subspan(0, frames)});
             if (!step) {
                 allSucceeded = false;
@@ -88,9 +89,10 @@ TEST(CoreRtZeroAllocation, SteadyStateAudioBlockStepPerformsZeroDynamicAllocatio
         const auto fNext = *clock.map(*AbsoluteTick::create(52));
         const auto frames = static_cast<std::size_t>(fNext.value() - fCur.value());
         auto forcedRollback = stepAudioBlock(
-            rtPlayer, clock, rtRenderer, *AbsoluteTick::create(48), *AbsoluteTick::create(52),
-            fCur, fNext, std::span<const int>(tickets).subspan(ticketOffset),
-            {64, 32, 64}, {frames, 0, 64}, // voice limit 0 forces render rollback
+            rtPlayer, clock, rtRenderer,
+            RtStepParams{*AbsoluteTick::create(48), *AbsoluteTick::create(52), fCur, fNext,
+                         std::span<const int>(tickets).subspan(ticketOffset),
+                         {64, 32, 64}, {frames, 0, 64}}, // voice limit 0 forces render rollback
             {timedBuf, sampleBuf, std::span<float>(audioBuf).subspan(0, frames)});
         if (forcedRollback.has_value()) allSucceeded = false;
 
