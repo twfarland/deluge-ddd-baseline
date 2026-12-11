@@ -12,7 +12,8 @@ enum class DinMidiEventKind : std::uint8_t {
     ClockPulse = 2,
     Start = 3,
     Continue = 4,
-    Stop = 5
+    Stop = 5,
+    ControlChange = 6
 };
 
 struct DinMidiEvent final {

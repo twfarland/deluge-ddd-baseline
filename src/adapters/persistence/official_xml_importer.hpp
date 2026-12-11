@@ -79,6 +79,8 @@ struct ImportedSongMeta final {
     std::uint8_t rootNote{0};
     bool inKeyMode{true};
     std::uint16_t scaleMask{0x0AB5u};
+    std::int32_t xScroll{0};
+    std::uint32_t xZoom{1};
     bool operator==(const ImportedSongMeta&) const = default;
 };
 
@@ -106,6 +108,26 @@ struct ImportedPatchSummary final {
     std::string lpfMode;
     std::string hpfMode;
     std::string modFxType;
+    std::uint8_t voicePriority{1};
+    std::uint8_t clippingAmount{0};
+    std::int8_t timeStretchAmount{0};
+    std::string lfo1Type;
+    std::uint8_t lfo1SyncLevel{0};
+    std::string lfo2Type;
+    std::uint8_t lfo2SyncLevel{0};
+    bool delayPingPong{true};
+    bool delayAnalog{false};
+    std::uint8_t delaySyncLevel{0};
+    std::optional<std::int32_t> reverbRoomSize;
+    std::optional<std::int32_t> reverbDamping;
+    std::optional<std::int32_t> reverbWidth;
+    std::uint8_t sidechainSyncLevel{0};
+    std::optional<std::int32_t> modulator1Amount;
+    std::optional<std::int32_t> modulator2Amount;
+    std::optional<std::int32_t> carrier1Feedback;
+    std::optional<std::int32_t> carrier2Feedback;
+    std::uint8_t chokeGroup{0};
+    std::vector<std::uint8_t> drumChokeGroups;
     std::int8_t osc1Transpose{0};
     std::int8_t osc1Cents{0};
     std::int8_t osc2Transpose{0};

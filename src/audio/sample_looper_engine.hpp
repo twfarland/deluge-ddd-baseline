@@ -35,11 +35,12 @@ struct MultisampleZone final {
     float stretchRatio{1.0f};   // [0.25, 4.0] used in Stretch mode
     float gain{1.0f};           // [0.0, 2.0]
     float pan{0.0f};            // [-1.0, +1.0]
-    // Official 4.1.4 per-zone sample slicing, reverse & transpose
+    // Official 4.1.4 per-zone sample slicing, reverse, transpose & Kit choke groups
     std::uint64_t sampleStart{0}; // [0, sampleEnd)
     std::uint64_t sampleEnd{0};   // 0 = asset.totalFrames
     bool reversed{false};
     std::int8_t transposeSemi{0};
+    std::uint8_t chokeGroup{0};   // 0 = none, 1..15 = mutually exclusive choke group (e.g. hi-hats)
 };
 
 // Pure Official 4.1.4 equal-division Sample Slicer (splits a sample into N pad zones).

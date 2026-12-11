@@ -81,6 +81,9 @@ std::optional<DinMidiEvent> DinMidiByteParser::feed(std::uint8_t byte) noexcept 
     if (hi == 0x80u) {
         return DinMidiEvent{DinMidiEventKind::NoteOff, ch, d1, d2};
     }
+    if (hi == 0xB0u) {
+        return DinMidiEvent{DinMidiEventKind::ControlChange, ch, d1, d2};
+    }
     return std::nullopt;
 }
 

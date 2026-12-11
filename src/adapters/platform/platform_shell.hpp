@@ -6,6 +6,8 @@
 #include "midi_input_adapter.hpp"
 #include "official_xml_exporter.hpp"
 #include "project.hpp"
+#include "project_editor.hpp"
+#include "resample_recorder.hpp"
 #include "rt_step.hpp"
 #include "sample_clock.hpp"
 #include "sd_safety.hpp"
@@ -166,6 +168,26 @@ struct SetSwingCmd final {
 struct SetMetronomeCmd final {
     bool enabled{false};
 };
+struct SetTrackSoloCmd final {
+    std::uint32_t trackId{0};
+    bool solo{false};
+};
+struct SetInputMonitorCmd final {
+    float gain{0.0f}; // [0.0, 1.0] live SSI0 RX stereo monitoring level
+};
+struct SetResampleArmCmd final {
+    bool armed{false};
+};
+struct SetFxRackCmd final {
+    audio::DelayMode delayMode{audio::DelayMode::PingPong};
+    std::size_t delayFrames{441};
+    float delayFeedback{0.3f};
+    float reverbRoomSize{0.6f};
+    float reverbDamping{0.4f};
+    audio::ModFxMode modFxMode{audio::ModFxMode::Off};
+    float modFxRateHz{0.8f};
+    float modFxDepth{0.5f};
+};
 
 // Audio-ISR -> Main-Loop lock-free external MIDI / CV-Gate output event (0 allocs).
 struct ExternalOutputEvent final {
@@ -190,6 +212,10 @@ using IsrCommand = std::variant<
     SetTrackArpCmd,
     SetSwingCmd,
     SetMetronomeCmd,
+    SetTrackSoloCmd,
+    SetInputMonitorCmd,
+    SetResampleArmCmd,
+    SetFxRackCmd,
     AdjustTrackFxCmd,
     AuditionNoteOnCmd,
     AuditionNoteOffCmd,
@@ -249,6 +275,19 @@ public:
 
     // Steady-state Audio ISR callback: 0 dynamic heap allocations!
     std::expected<void, ShellError> processAudioIsrBlock(audio::StereoBufferView out) noexcept;
+    std::expected<void, ShellError> processAudioIsrBlockWithInput(
+        audio::StereoBufferView inputIn, audio::StereoBufferView out) noexcept;
+
+    // Non-RT live clip editing (Official Ch 3 & Ch 7) backed by reversible LiveProjectEditor.
+    std::expected<bool, LiveEditError> toggleClipStepLive(
+        std::size_t trackIndex, std::uint8_t stepCol16, std::int32_t midiPitch, std::uint8_t velocity = 100u);
+    std::expected<void, LiveEditError> undoLiveEdit();
+    std::expected<void, LiveEditError> redoLiveEdit();
+    std::expected<core::ClipId, LiveEditError> cloneTrackClipLive(std::size_t trackIndex);
+
+    // Non-RT flush of captured stereo resample buffer into /DELUGE_DDD/SAMPLES/RESAMPLE/...
+    std::expected<std::string, ResampleError> flushResampleWav(
+        std::string_view fileName, PlatformStorageBackend& storage) const;
 
     // Main-loop SD-safe save: ALWAYS redirects through SdPathPolicy into /DELUGE_DDD/...
     std::expected<std::string, ShellError> saveSongSandboxed(
@@ -267,11 +306,17 @@ public:
     bool transportPlaying() const noexcept { return scheduler_.playing(); }
     std::uint16_t currentBpm() const noexcept { return clock_.bpm.value(); }
     std::optional<core::SectionId> activeSection() const noexcept { return scheduler_.activeSection(); }
-    const core::Project& project() const noexcept { return project_; }
+    const core::Project& project() const noexcept { return editor_.project(); }
     std::size_t hydratedTrackCount() const noexcept { return tracks_.size(); }
     std::optional<HydratedEngineKind> hydratedEngineKind(std::size_t trackIndex) const noexcept;
     std::optional<core::TrackId> trackIdAt(std::size_t trackIndex) const noexcept;
     bool isTrackMuted(std::size_t trackIndex) const noexcept;
+    bool isTrackSoloed(std::size_t trackIndex) const noexcept;
+    float inputMonitorGain() const noexcept { return inputMonitorGain_; }
+    bool resampleArmed() const noexcept { return resampler_.armed(); }
+    std::size_t resampleRecordedFrames() const noexcept { return resampler_.recordedFrames(); }
+    std::size_t undoDepth() const noexcept { return editor_.undoDepth(); }
+    std::size_t redoDepth() const noexcept { return editor_.redoDepth(); }
     std::uint16_t trackStepMask16(std::size_t trackIndex) const noexcept;
     float trackCutoffNormalized(std::size_t trackIndex) const noexcept;
     float trackResonanceNormalized(std::size_t trackIndex) const noexcept;
@@ -301,6 +346,9 @@ private:
     void routeEventToTrack(const core::TrackTimedEvent& tev) noexcept;
     HydratedTrackSlot* findTrackSlot(std::uint32_t trackId) noexcept;
     void applyTrackSynthParams(const SetTrackSynthParamsCmd& c) noexcept;
+    void applyTrackSoloCmd(const SetTrackSoloCmd& c) noexcept;
+    void applyFxRackCmd(const SetFxRackCmd& c) noexcept;
+    bool syncProjectToScheduler();
     void applyTrackFilterCmd(std::uint32_t trackId, float lpfCut, float lpfRes, float hpfCut, float hpfRes, bool dual) noexcept;
     bool advanceSchedulerBlock(core::AbsoluteTick blockStartTick, core::AbsoluteTick endTick) noexcept;
     void emitAuditionOff(HydratedTrackSlot& slot, ActiveAudition& entry) noexcept;
@@ -315,7 +363,9 @@ private:
         core::SampleFrame endFrame,
         std::size_t frameCount) noexcept;
 
-    core::Project project_;
+    LiveProjectEditor editor_;
+    StereoResampleRecorder resampler_;
+    float inputMonitorGain_{0.0f};
     std::vector<persistence::ImportedPatchSummary> trackPatches_;
     SdPathPolicy sdPolicy_;
     core::SampleClock clock_;

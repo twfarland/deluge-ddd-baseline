@@ -227,11 +227,15 @@ void SsiAudioDmaPump::pump(deluge::adapters::platform::DelugeApplicationShell* s
 	lastInputPeak_ = peak;
 
 	const uint16_t t0 = *TCNT[TIMER_SYSTEM_SUPERFAST];
+	deluge::audio::StereoBufferView inView{
+		std::span<float>(inL_.data(), framesToRender),
+		std::span<float>(inR_.data(), framesToRender),
+	};
 	deluge::audio::StereoBufferView view{
 		std::span<float>(mixL_.data(), framesToRender),
 		std::span<float>(mixR_.data(), framesToRender),
 	};
-	(void)shell->processAudioIsrBlock(view);
+	(void)shell->processAudioIsrBlockWithInput(inView, view);
 	const uint16_t elapsedTicks = static_cast<uint16_t>(*TCNT[TIMER_SYSTEM_SUPERFAST] - t0);
 	const uint32_t elapsedUs = superfastTimerCountToUS(elapsedTicks);
 	if (elapsedUs > maxIsrUs_) maxIsrUs_ = elapsedUs;

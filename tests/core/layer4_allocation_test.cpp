@@ -5,7 +5,9 @@
 #include "oled_menu_tree.hpp"
 #include "pad_grid_renderer.hpp"
 #include "din_midi_stream.hpp"
+#include "midi_cc_clock_sync.hpp"
 #include "platform_shell.hpp"
+#include "preset_browser.hpp"
 #include "CppUTest/TestHarness.h"
 #include <array>
 
@@ -139,11 +141,16 @@ TEST(Layer4ZeroAllocIsr, MultiTrackFourEngineHydratedShellPerformsZeroHeapAlloca
             if (blk == 9) allOk = allOk && shell.enqueueIsrCommand(SetTrackArpCmd{1u, {ArpMode::Up, 2u, 6u, 0.5f}}).has_value();
             if (blk == 12) allOk = allOk && shell.enqueueIsrCommand(AuditionNoteOnCmd{1u, 64u, 100u}).has_value();
             if (blk == 14) allOk = allOk && shell.enqueueIsrCommand(AuditionNoteOnCmd{1u, 67u, 90u}).has_value();
+            if (blk == 15) allOk = allOk && shell.enqueueIsrCommand(SetTrackSoloCmd{1u, true}).has_value();
             if (blk == 16) allOk = allOk && shell.enqueueIsrCommand(SetTrackMuteCmd{4u, true}).has_value();
+            if (blk == 17) allOk = allOk && shell.enqueueIsrCommand(SetTrackSoloCmd{1u, false}).has_value();
             if (blk == 18) allOk = allOk && shell.enqueueIsrCommand(ReleaseAllAuditionCmd{}).has_value();
-            if (blk == 20) allOk = allOk && shell.enqueueIsrCommand(AuditionNoteOffCmd{1u, 64u}).has_value();
+            if (blk == 19) allOk = allOk && shell.enqueueIsrCommand(SetInputMonitorCmd{0.35f}).has_value();
+            if (blk == 20) allOk = allOk && shell.enqueueIsrCommand(SetResampleArmCmd{true}).has_value();
+            if (blk == 21) allOk = allOk && shell.enqueueIsrCommand(SetFxRackCmd{deluge::audio::DelayMode::Analog, 512u, 0.35f, 0.65f, 0.45f, deluge::audio::ModFxMode::Chorus, 1.2f, 0.4f}).has_value();
             if (blk == 22) allOk = allOk && shell.enqueueIsrCommand(SetTrackMuteCmd{4u, false}).has_value();
-            allOk = allOk && shell.processAudioIsrBlock({outL, outR}).has_value();
+            if (blk == 24) allOk = allOk && shell.enqueueIsrCommand(SetResampleArmCmd{false}).has_value();
+            allOk = allOk && shell.processAudioIsrBlockWithInput({outL, outR}, {outL, outR}).has_value();
         }
         observed = allocation_observer::observed;
         hit = allocation_observer::hit;

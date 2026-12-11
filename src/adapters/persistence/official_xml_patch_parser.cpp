@@ -149,6 +149,55 @@ void parseDefaultParamsNode(const XmlNode& params, ImportedPatchSummary& patch) 
     if (auto v = params.attr("sidechainSend")) patch.sidechainSend = parseOfficialParamInt32(*v);
     if (auto v = params.attr("arpeggiatorGate")) patch.arpeggiator.gate = parseOfficialParamInt32(*v);
     if (auto v = params.attr("arpeggiatorRate")) patch.arpeggiator.rate = parseOfficialParamInt32(*v);
+    if (auto v = params.attr("modulator1Amount")) patch.modulator1Amount = parseOfficialParamInt32(*v);
+    if (auto v = params.attr("modulator2Amount")) patch.modulator2Amount = parseOfficialParamInt32(*v);
+    if (auto v = params.attr("carrier1Feedback")) patch.carrier1Feedback = parseOfficialParamInt32(*v);
+    if (auto v = params.attr("carrier2Feedback")) patch.carrier2Feedback = parseOfficialParamInt32(*v);
+}
+
+void parseSoundSubNodes(const XmlNode& soundNode, ImportedPatchSummary& patch) {
+    if (const auto* l1 = soundNode.firstChild("lfo1")) {
+        if (auto t = l1->attr("type")) patch.lfo1Type = std::string(*t);
+        if (auto s = l1->attr("syncLevel")) patch.lfo1SyncLevel = static_cast<std::uint8_t>(std::clamp(parseInt<int>(*s).value_or(0), 0, 12));
+    }
+    if (const auto* l2 = soundNode.firstChild("lfo2")) {
+        if (auto t = l2->attr("type")) patch.lfo2Type = std::string(*t);
+        if (auto s = l2->attr("syncLevel")) patch.lfo2SyncLevel = static_cast<std::uint8_t>(std::clamp(parseInt<int>(*s).value_or(0), 0, 12));
+    }
+    if (const auto* dl = soundNode.firstChild("delay")) {
+        if (auto p = dl->attr("pingPong")) patch.delayPingPong = (*p == "1" || *p == "true");
+        if (auto a = dl->attr("analog")) patch.delayAnalog = (*a == "1" || *a == "true");
+        if (auto s = dl->attr("syncLevel")) patch.delaySyncLevel = static_cast<std::uint8_t>(std::clamp(parseInt<int>(*s).value_or(0), 0, 12));
+    }
+    if (const auto* rv = soundNode.firstChild("reverb")) {
+        if (auto r = rv->attr("roomSize")) patch.reverbRoomSize = parseOfficialParamInt32(*r);
+        if (auto d = rv->attr("damp")) patch.reverbDamping = parseOfficialParamInt32(*d);
+        if (auto w = rv->attr("width")) patch.reverbWidth = parseOfficialParamInt32(*w);
+    }
+    if (const auto* sc = soundNode.firstChild("sidechain")) {
+        if (auto s = sc->attr("syncLevel")) patch.sidechainSyncLevel = static_cast<std::uint8_t>(std::clamp(parseInt<int>(*s).value_or(0), 0, 12));
+    } else if (const auto* cp = soundNode.firstChild("compressor")) {
+        if (auto s = cp->attr("syncLevel")) patch.sidechainSyncLevel = static_cast<std::uint8_t>(std::clamp(parseInt<int>(*s).value_or(0), 0, 12));
+    }
+    if (const auto* uni = soundNode.firstChild("unison")) {
+        if (auto n = uni->attr("num")) patch.unison.num = static_cast<std::uint8_t>(std::clamp(parseInt<int>(*n).value_or(1), 1, 8));
+        if (auto d = uni->attr("detune")) patch.unison.detune = static_cast<std::int8_t>(std::clamp(parseInt<int>(*d).value_or(8), 0, 50));
+        if (auto s = uni->attr("stereoSpread")) patch.unison.stereoSpread = static_cast<std::uint8_t>(std::clamp(parseInt<int>(*s).value_or(0), 0, 50));
+    }
+    if (const auto* arp = soundNode.firstChild("arpeggiator")) {
+        if (auto m = arp->attr("mode")) patch.arpeggiator.mode = std::string(*m);
+        if (auto o = arp->attr("numOctaves")) patch.arpeggiator.numOctaves = static_cast<std::uint8_t>(std::clamp(parseInt<int>(*o).value_or(1), 1, 4));
+    }
+    if (const auto* cables = soundNode.firstChild("patchCables")) {
+        for (const auto& c : cables->children) {
+            if (c.name != "patchCable") continue;
+            ImportedPatchCable pc{};
+            if (auto s = c.attr("source")) pc.source = std::string(*s);
+            if (auto d = c.attr("destination")) pc.destination = std::string(*d);
+            if (auto a = c.attr("amount")) pc.amount = parseOfficialParamInt32(*a).value_or(0);
+            if (!pc.source.empty() && !pc.destination.empty()) patch.patchCables.push_back(std::move(pc));
+        }
+    }
 }
 
 void parseSampleRangesNode(const XmlNode& ranges, ImportedPatchSummary& patch) {
@@ -176,6 +225,9 @@ ImportedPatchSummary parseSoundPatchSummary(const XmlNode& soundNode) {
     if (auto lpfM = soundNode.attr("lpfMode")) patch.lpfMode = std::string(*lpfM);
     if (auto hpfM = soundNode.attr("hpfMode")) patch.hpfMode = std::string(*hpfM);
     if (auto mfx = soundNode.attr("modFXType")) patch.modFxType = std::string(*mfx);
+    if (auto vp = soundNode.attr("voicePriority")) patch.voicePriority = static_cast<std::uint8_t>(std::clamp(parseInt<int>(*vp).value_or(1), 0, 2));
+    if (auto cl = soundNode.attr("clippingAmount")) patch.clippingAmount = static_cast<std::uint8_t>(std::clamp(parseInt<int>(*cl).value_or(0), 0, 15));
+    if (auto cg = soundNode.attr("chokeGroup")) patch.chokeGroup = static_cast<std::uint8_t>(std::clamp(parseInt<int>(*cg).value_or(0), 0, 15));
 
     if (const auto* osc1 = soundNode.firstChild("osc1")) {
         if (auto type = osc1->attr("type")) patch.osc1Type = std::string(*type);
@@ -185,6 +237,7 @@ ImportedPatchSummary parseSoundPatchSummary(const XmlNode& soundNode) {
         if (auto lm = osc1->attr("loopMode")) patch.sampleLoopMode = std::string(*lm);
         if (auto rv = osc1->attr("reversed")) patch.sampleReversed = (*rv == "1" || *rv == "true");
         if (auto ts = osc1->attr("timeStretchEnable")) patch.timeStretchEnable = (*ts == "1" || *ts == "true");
+        if (auto ta = osc1->attr("timeStretchAmount")) patch.timeStretchAmount = static_cast<std::int8_t>(std::clamp(parseInt<int>(*ta).value_or(0), -48, 48));
         if (const auto* ranges = osc1->firstChild("sampleRanges")) parseSampleRangesNode(*ranges, patch);
     }
     if (const auto* osc2 = soundNode.firstChild("osc2")) {
@@ -193,25 +246,7 @@ ImportedPatchSummary parseSoundPatchSummary(const XmlNode& soundNode) {
         if (auto ct = osc2->attr("cents")) patch.osc2Cents = static_cast<std::int8_t>(std::clamp(parseInt<int>(*ct).value_or(0), -50, 50));
         if (auto sy = osc2->attr("oscillatorSync")) patch.osc2Sync = (*sy == "1" || *sy == "true");
     }
-    if (const auto* uni = soundNode.firstChild("unison")) {
-        if (auto n = uni->attr("num")) patch.unison.num = static_cast<std::uint8_t>(std::clamp(parseInt<int>(*n).value_or(1), 1, 8));
-        if (auto d = uni->attr("detune")) patch.unison.detune = static_cast<std::int8_t>(std::clamp(parseInt<int>(*d).value_or(8), 0, 50));
-        if (auto s = uni->attr("stereoSpread")) patch.unison.stereoSpread = static_cast<std::uint8_t>(std::clamp(parseInt<int>(*s).value_or(0), 0, 50));
-    }
-    if (const auto* arp = soundNode.firstChild("arpeggiator")) {
-        if (auto m = arp->attr("mode")) patch.arpeggiator.mode = std::string(*m);
-        if (auto o = arp->attr("numOctaves")) patch.arpeggiator.numOctaves = static_cast<std::uint8_t>(std::clamp(parseInt<int>(*o).value_or(1), 1, 4));
-    }
-    if (const auto* cables = soundNode.firstChild("patchCables")) {
-        for (const auto& c : cables->children) {
-            if (c.name != "patchCable") continue;
-            ImportedPatchCable pc{};
-            if (auto s = c.attr("source")) pc.source = std::string(*s);
-            if (auto d = c.attr("destination")) pc.destination = std::string(*d);
-            if (auto a = c.attr("amount")) pc.amount = parseOfficialParamInt32(*a).value_or(0);
-            if (!pc.source.empty() && !pc.destination.empty()) patch.patchCables.push_back(std::move(pc));
-        }
-    }
+    parseSoundSubNodes(soundNode, patch);
     if (const auto* params = soundNode.firstChild("defaultParams")) parseDefaultParamsNode(*params, patch);
     return patch;
 }

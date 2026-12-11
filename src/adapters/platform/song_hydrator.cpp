@@ -153,6 +153,38 @@ std::uint16_t computeTrackStepMask16(const core::Track& track) noexcept {
     return mask;
 }
 
+std::expected<std::vector<audio::MultisampleZone>, ShellError> buildKitDrumZones(
+    const core::Track& track, const persistence::ImportedPatchSummary& patch, HydrationContext& ctx) {
+    std::vector<std::int32_t> kitPitches;
+    for (const auto& cd : track.clips()) {
+        if (const auto* kc = std::get_if<core::KitClip>(&cd)) {
+            for (const auto& row : kc->rows()) {
+                const auto p = row.triggerPitch().value();
+                if (std::find(kitPitches.begin(), kitPitches.end(), p) == kitPitches.end()) kitPitches.push_back(p);
+            }
+        }
+    }
+    if (kitPitches.empty()) kitPitches.push_back(36);
+    std::vector<audio::MultisampleZone> zones;
+    for (std::size_t r = 0; r < kitPitches.size(); ++r) {
+        const std::string_view sp =
+            (r < patch.drumSamplePaths.size()) ? std::string_view(patch.drumSamplePaths[r]) : std::string_view{};
+        auto meta = registerWavOrFallback(sp, r, ctx);
+        if (!meta) return std::unexpected(ShellError::InitFailed);
+        audio::MultisampleZone z{};
+        z.minPitch = kitPitches[r];
+        z.maxPitch = kitPitches[r];
+        z.rootPitch = kitPitches[r];
+        z.asset = *meta;
+        z.mode = audio::SamplePlayMode::Once;
+        z.loopEnd = meta->totalFrames.value();
+        z.gain = 0.9f;
+        z.chokeGroup = (r < patch.drumChokeGroups.size()) ? patch.drumChokeGroups[r] : 0u;
+        zones.push_back(z);
+    }
+    return zones;
+}
+
 std::expected<audio::SampleVoiceEngine, ShellError> buildSampleKitEngine(
     const core::Track& track,
     const persistence::ImportedPatchSummary& patch,
@@ -160,27 +192,9 @@ std::expected<audio::SampleVoiceEngine, ShellError> buildSampleKitEngine(
     HydrationContext& ctx) {
     std::vector<audio::MultisampleZone> zones;
     if (track.kind() == core::TrackKind::Kit) {
-        std::vector<std::int32_t> kitPitches;
-        for (const auto& cd : track.clips()) {
-            if (const auto* kc = std::get_if<core::KitClip>(&cd)) {
-                for (const auto& row : kc->rows()) {
-                    const auto p = row.triggerPitch().value();
-                    if (std::find(kitPitches.begin(), kitPitches.end(), p) == kitPitches.end()) {
-                        kitPitches.push_back(p);
-                    }
-                }
-            }
-        }
-        if (kitPitches.empty()) kitPitches.push_back(36);
-        for (std::size_t r = 0; r < kitPitches.size(); ++r) {
-            const std::string_view sp =
-                (r < patch.drumSamplePaths.size()) ? std::string_view(patch.drumSamplePaths[r]) : std::string_view{};
-            auto meta = registerWavOrFallback(sp, r, ctx);
-            if (!meta) return std::unexpected(ShellError::InitFailed);
-            zones.push_back(audio::MultisampleZone{
-                kitPitches[r], kitPitches[r], kitPitches[r], *meta,
-                audio::SamplePlayMode::Once, 0u, meta->totalFrames.value(), 1.0f, 0.9f, 0.0f});
-        }
+        auto kitZones = buildKitDrumZones(track, patch, ctx);
+        if (!kitZones) return std::unexpected(kitZones.error());
+        zones = std::move(*kitZones);
     } else if (!patch.sampleZones.empty()) {
         std::int32_t prevTop = -1;
         for (std::size_t z = 0; z < patch.sampleZones.size(); ++z) {

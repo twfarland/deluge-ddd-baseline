@@ -24,7 +24,8 @@ DelugeApplicationShell::DelugeApplicationShell(
     audio::StereoMasterMixer mixer,
     std::size_t wavSamplesLoaded,
     std::size_t synthFallbackSamples)
-    : project_(std::move(project)),
+    : editor_(std::move(project)),
+      resampler_(*StereoResampleRecorder::create(44100u, clock.rate.value())),
       trackPatches_(std::move(trackPatches)),
       sdPolicy_(std::move(sdPolicy)),
       clock_(clock),
@@ -350,6 +351,10 @@ void DelugeApplicationShell::applyIsrCommand(const IsrCommand& cmd) noexcept {
         },
         [&](const SetSwingCmd& c) noexcept { if (auto sw = core::makeSwingSpec(c.amount, c.intervalTicks)) swing_ = *sw; },
         [&](const SetMetronomeCmd& c) noexcept { mixer_.metronomeFx().setEnabled(c.enabled); },
+        [&](const SetTrackSoloCmd& c) noexcept { applyTrackSoloCmd(c); },
+        [&](const SetInputMonitorCmd& c) noexcept { inputMonitorGain_ = std::clamp(c.gain, 0.0f, 1.0f); },
+        [&](const SetResampleArmCmd& c) noexcept { if (c.armed) resampler_.arm(); else resampler_.disarm(); },
+        [&](const SetFxRackCmd& c) noexcept { applyFxRackCmd(c); },
         [&](const AdjustTrackFxCmd& c) noexcept {
             if (auto* s = findTrackSlot(c.trackId)) { s->delaySend = std::clamp(c.delaySend, 0.0f, 0.80f); s->reverbSend = std::clamp(c.reverbSend, 0.0f, 0.80f); }
         },
@@ -452,6 +457,11 @@ bool DelugeApplicationShell::renderTrackSlot(
 
 std::expected<void, ShellError> DelugeApplicationShell::processAudioIsrBlock(
     audio::StereoBufferView out) noexcept {
+    return processAudioIsrBlockWithInput({}, out);
+}
+
+std::expected<void, ShellError> DelugeApplicationShell::processAudioIsrBlockWithInput(
+    audio::StereoBufferView inputIn, audio::StereoBufferView out) noexcept {
     const std::size_t n = out.left.size();
     if (n == 0u || n > kHardwareBlockFrames || out.right.size() != n) {
         return std::unexpected(ShellError::AudioBlockFailure);
@@ -480,13 +490,18 @@ std::expected<void, ShellError> DelugeApplicationShell::processAudioIsrBlock(
         return std::unexpected(ShellError::AudioBlockFailure);
     }
 
-    std::array<audio::StereoBusInput, kMaxHydratedTracks> buses{};
+    std::array<audio::StereoBusInput, kMaxHydratedTracks + 1u> buses{};
     std::size_t busCount = 0u;
     for (auto& slot : tracks_) {
         if (!renderTrackSlot(slot, beginFrame, *endFrame, n)) return std::unexpected(ShellError::AudioBlockFailure);
         buses[busCount++] = audio::StereoBusInput{
             std::span<const float>{slot.busL.data(), n}, std::span<const float>{slot.busR.data(), n},
             slot.gain, slot.pan, slot.delaySend, slot.reverbSend, slot.sidechainSend};
+    }
+    if (inputMonitorGain_ > 0.001f && inputIn.left.size() >= n && inputIn.right.size() >= n) {
+        buses[busCount++] = audio::StereoBusInput{
+            inputIn.left.subspan(0, n), inputIn.right.subspan(0, n),
+            inputMonitorGain_, 0.0f, 0.0f, 0.0f, 0.0f};
     }
 
     if (busCount == 0u) {
@@ -495,6 +510,7 @@ std::expected<void, ShellError> DelugeApplicationShell::processAudioIsrBlock(
     } else if (!mixer_.mixAndProcess(std::span<const audio::StereoBusInput>{buses.data(), busCount}, out)) {
         return std::unexpected(ShellError::AudioBlockFailure);
     }
+    if (resampler_.armed()) resampler_.captureBlock(out);
 
     sampleCursor_ = *endFrame;
     ++stats_.blocksProcessed;
@@ -509,7 +525,7 @@ std::expected<std::string, ShellError> DelugeApplicationShell::saveSongSandboxed
     auto verifiedWrite = sdPolicy_.validateWrite(*safePath);
     if (!verifiedWrite) return std::unexpected(ShellError::SdPolicyViolation);
 
-    auto xml = persistence::exportOfficialSongXml(project_, trackPatches_);
+    auto xml = persistence::exportOfficialSongXml(editor_.project(), trackPatches_);
     if (!xml) return std::unexpected(ShellError::PersistenceFailure);
     if (!storage.writeTextFile(*verifiedWrite, *xml)) return std::unexpected(ShellError::StorageFailure);
     return *verifiedWrite;

@@ -18,9 +18,12 @@
 #include "deluge_ui_controller.hpp"
 #include "din_midi_stream.hpp"
 #include "fatfs_sandbox_storage.hpp"
+#include "global_settings.hpp"
+#include "midi_cc_clock_sync.hpp"
 #include "oled_framebuffer.hpp"
 #include "pad_grid_renderer.hpp"
 #include "platform_shell.hpp"
+#include "preset_browser.hpp"
 #include "rza1_board_init.hpp"
 #include "rza1_hardware_io.hpp"
 #include "rza1_oled_dma.hpp"
@@ -85,6 +88,10 @@ struct FirmwareRuntime final {
 	SsiAudioDmaPump audioPump{};
 	HardwareEncoderBank encoders{};
 	io::DinMidiByteParser midiInParser{};
+	io::MidiCcLearnTable ccLearn{};
+	io::ExternalMidiClockFollower clockFollower{};
+	io::CvCalibrationProfile cvCal{};
+	platform::GlobalSettings settings{};
 	std::unique_ptr<platform::DelugeApplicationShell> shell;
 
 	ui::DelugeUiController ui{};
@@ -230,12 +237,13 @@ void handlePadEvent(ui::PicPadCoord pad, bool isPress) {
 			else (void)g_rt.shell->enqueueIsrCommand(platform::AuditionNoteOffCmd{tid->value(), p});
 		}
 	} else if (const auto* t = std::get_if<ui::UiToggleStep>(&act)) {
+		(void)g_rt.shell->toggleClipStepLive(t->trackIndex, t->stepCol, t->pitch, 100u);
 		if (auto tid = g_rt.shell->trackIdAt(t->trackIndex)) {
 			const auto p = static_cast<uint8_t>(std::clamp<int32_t>(t->pitch, 0, 127));
 			(void)g_rt.shell->enqueueIsrCommand(platform::AuditionNoteOnCmd{tid->value(), p, 100u});
 			(void)g_rt.shell->enqueueIsrCommand(platform::AuditionNoteOffCmd{tid->value(), p});
-			g_rt.oledDirty = true;
 		}
+		g_rt.oledDirty = true;
 	}
 }
 
@@ -254,13 +262,14 @@ void handleButtonPress(uint8_t code) {
 		return;
 	}
 	if (code == kBtnBack) {
-		if (g_rt.ui.menu().isOpen()) {
-			g_rt.ui.menu().pressBack();
-		} else if (g_rt.browserOpen && !g_rt.songFiles.empty()) {
-			g_rt.selectedSongIdx = (g_rt.selectedSongIdx + g_rt.songFiles.size() - 1u) % g_rt.songFiles.size();
-		} else {
-			g_rt.browserOpen = false;
+		if (g_rt.shiftHeld) {
+			setPopup(g_rt.shell->undoLiveEdit() ? "UNDO OK" : "NO UNDO");
+			return;
 		}
+		if (g_rt.ui.menu().isOpen()) g_rt.ui.menu().pressBack();
+		else if (g_rt.browserOpen && !g_rt.songFiles.empty()) {
+			g_rt.selectedSongIdx = (g_rt.selectedSongIdx + g_rt.songFiles.size() - 1u) % g_rt.songFiles.size();
+		} else g_rt.browserOpen = false;
 		g_rt.oledDirty = true;
 		return;
 	}
@@ -288,6 +297,17 @@ void handleButtonPress(uint8_t code) {
 	if (code == kBtnSave) {
 		auto saved = g_rt.shell->saveSongSandboxed(g_rt.activeSongPath, g_rt.storage);
 		setPopup(saved ? "SAVED SANDBOX" : "SAVE ERR");
+		return;
+	}
+	if (code == kBtnRecord && !g_rt.shiftHeld) {
+		if (!g_rt.shell->resampleArmed()) {
+			(void)g_rt.shell->enqueueIsrCommand(platform::SetResampleArmCmd{true});
+			setPopup("RESAMPLE ARM");
+		} else {
+			(void)g_rt.shell->enqueueIsrCommand(platform::SetResampleArmCmd{false});
+			auto saved = g_rt.shell->flushResampleWav("REC.WAV", g_rt.storage);
+			setPopup(saved ? "WAV SAVED" : "REC STOP");
+		}
 		return;
 	}
 	if (code == kBtnTriplets || (g_rt.shiftHeld && code == kBtnRecord)) {
@@ -337,6 +357,27 @@ void pollHardwareEncoders() {
 	}
 }
 
+void drainExternalMidiCvOutputs() noexcept {
+	platform::ExternalOutputEvent extEv{};
+	for (int i = 0; i < 16 && g_rt.shell->popExternalOutput(extEv); ++i) {
+		if (extEv.kind == platform::ExternalOutputEvent::Kind::MidiNoteOn) {
+			deluge::firmware::rza1::sendDinMidiChannelMsg(
+				static_cast<uint8_t>(0x90u | ((extEv.channel - 1u) & 0x0Fu)), extEv.pitch, extEv.velocity);
+		} else if (extEv.kind == platform::ExternalOutputEvent::Kind::MidiNoteOff) {
+			deluge::firmware::rza1::sendDinMidiChannelMsg(
+				static_cast<uint8_t>(0x80u | ((extEv.channel - 1u) & 0x0Fu)), extEv.pitch, 0u);
+		} else if (extEv.kind == platform::ExternalOutputEvent::Kind::CvGateOn) {
+			const uint8_t ch = static_cast<uint8_t>((extEv.channel - 1u) & 1u);
+			const uint16_t dacCode = g_rt.cvCal.midiPitchToDacCode(ch, extEv.pitch);
+			deluge::firmware::rza1::sendPhysicalCvVoltageCode(ch, dacCode);
+			deluge::firmware::rza1::setPhysicalGateOutput(ch, true, g_rt.cvCal.isGateSTrig(ch));
+		} else if (extEv.kind == platform::ExternalOutputEvent::Kind::CvGateOff) {
+			const uint8_t ch = static_cast<uint8_t>((extEv.channel - 1u) & 1u);
+			deluge::firmware::rza1::setPhysicalGateOutput(ch, false, g_rt.cvCal.isGateSTrig(ch));
+		}
+	}
+}
+
 void pollDinMidiBridge() {
 	if (!g_rt.shell) return;
 	std::array<io::DinMidiEvent, 8> events{};
@@ -350,24 +391,36 @@ void pollDinMidiBridge() {
 			(void)g_rt.shell->enqueueIsrCommand(platform::AuditionNoteOnCmd{activeTid, ev.data1, ev.data2});
 		} else if (ev.kind == io::DinMidiEventKind::NoteOff) {
 			(void)g_rt.shell->enqueueIsrCommand(platform::AuditionNoteOffCmd{activeTid, ev.data1});
-		} else if (ev.kind == io::DinMidiEventKind::Start || ev.kind == io::DinMidiEventKind::Continue) {
-			(void)g_rt.shell->enqueueIsrCommand(platform::StartTransportCmd{});
-			g_rt.oledDirty = true;
-		} else if (ev.kind == io::DinMidiEventKind::Stop) {
-			(void)g_rt.shell->enqueueIsrCommand(platform::StopTransportCmd{});
-			g_rt.oledDirty = true;
+		} else if (ev.kind == io::DinMidiEventKind::ControlChange) {
+			if (auto act = g_rt.ccLearn.processCc(ev.channel, ev.data1, ev.data2)) {
+				if (auto tid = g_rt.shell->trackIdAt(act->trackIndex)) {
+					(void)g_rt.shell->enqueueIsrCommand(platform::SetTrackFilterCmd{
+						tid->value(), std::clamp(act->normalizedValue, 0.04f, 0.98f), g_rt.shell->trackResonanceNormalized(act->trackIndex)});
+				}
+			}
+		} else if (ev.kind == io::DinMidiEventKind::ClockPulse || ev.kind == io::DinMidiEventKind::Start ||
+		           ev.kind == io::DinMidiEventKind::Continue || ev.kind == io::DinMidiEventKind::Stop) {
+			const auto cf = g_rt.clockFollower.onRealtimeEvent(ev, g_rt.shell->sampleCursor().value(), 44100u);
+			if (cf.updatedBpm) (void)g_rt.shell->enqueueIsrCommand(platform::SetTempoBpmCmd{*cf.updatedBpm});
+			if (cf.startTransport || ev.kind == io::DinMidiEventKind::Start || ev.kind == io::DinMidiEventKind::Continue) {
+				(void)g_rt.shell->enqueueIsrCommand(platform::StartTransportCmd{});
+				g_rt.oledDirty = true;
+			} else if (cf.stopTransport || ev.kind == io::DinMidiEventKind::Stop) {
+				(void)g_rt.shell->enqueueIsrCommand(platform::StopTransportCmd{});
+				g_rt.oledDirty = true;
+			}
 		}
 	}
 
 	const bool playing = g_rt.shell->transportPlaying();
 	if (playing && !g_rt.lastTransportPlaying) {
 		deluge::firmware::rza1::sendDinMidiRealtimeByte(0xFAu);
-		deluge::firmware::rza1::setPhysicalGateOutput(2u, true); // Gate 2 = Run High
+		deluge::firmware::rza1::setPhysicalGateOutput(2u, true);
 		g_rt.lastMidiClockTick = g_rt.shell->transportTick().value();
 	} else if (!playing && g_rt.lastTransportPlaying) {
 		deluge::firmware::rza1::sendDinMidiRealtimeByte(0xFCu);
-		deluge::firmware::rza1::setPhysicalGateOutput(2u, false); // Gate 2 = Run Low
-		deluge::firmware::rza1::setPhysicalGateOutput(3u, false); // Gate 3 = Clock Low
+		deluge::firmware::rza1::setPhysicalGateOutput(2u, false);
+		deluge::firmware::rza1::setPhysicalGateOutput(3u, false);
 	}
 	g_rt.lastTransportPlaying = playing;
 	if (playing) {
@@ -378,26 +431,7 @@ void pollDinMidiBridge() {
 			deluge::firmware::rza1::setPhysicalGateOutput(3u, (g_rt.lastMidiClockTick & 1u) == 0u);
 		}
 	}
-
-	// Drain lock-free Audio-ISR -> Main-Loop MIDI & CV-Gate Clip outputs!
-	platform::ExternalOutputEvent extEv{};
-	for (int i = 0; i < 16 && g_rt.shell->popExternalOutput(extEv); ++i) {
-		if (extEv.kind == platform::ExternalOutputEvent::Kind::MidiNoteOn) {
-			deluge::firmware::rza1::sendDinMidiChannelMsg(
-				static_cast<uint8_t>(0x90u | ((extEv.channel - 1u) & 0x0Fu)), extEv.pitch, extEv.velocity);
-		} else if (extEv.kind == platform::ExternalOutputEvent::Kind::MidiNoteOff) {
-			deluge::firmware::rza1::sendDinMidiChannelMsg(
-				static_cast<uint8_t>(0x80u | ((extEv.channel - 1u) & 0x0Fu)), extEv.pitch, 0u);
-		} else if (extEv.kind == platform::ExternalOutputEvent::Kind::CvGateOn) {
-			const uint8_t ch = static_cast<uint8_t>((extEv.channel - 1u) & 1u);
-			// 1V/Oct mapping across 10V full-scale 16-bit DAC (6553.5 counts/octave, C0=0V)
-			const uint16_t dacCode = static_cast<uint16_t>(std::min<uint32_t>(65535u, static_cast<uint32_t>(extEv.pitch) * 546u));
-			deluge::firmware::rza1::sendPhysicalCvVoltageCode(ch, dacCode);
-			deluge::firmware::rza1::setPhysicalGateOutput(ch, true);
-		} else if (extEv.kind == platform::ExternalOutputEvent::Kind::CvGateOff) {
-			deluge::firmware::rza1::setPhysicalGateOutput(static_cast<uint8_t>((extEv.channel - 1u) & 1u), false);
-		}
-	}
+	drainExternalMidiCvOutputs();
 }
 
 void pollPicAndOledHandshake() {

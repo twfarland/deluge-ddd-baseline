@@ -19,51 +19,43 @@ using detail::parseSoundPatchSummary;
 using detail::scanCommunityAttributesAndChildren;
 constexpr std::size_t kMaxInputBytes = 1024u * 1024u;
 
-std::expected<std::vector<core::Note>, ImportError> parseOfficialNoteDataWithLift(
+// Parses Official 4.x `noteDataWithLift` (22 hex chars/note) or legacy `noteData` (20 hex chars/note).
+std::expected<std::vector<core::Note>, ImportError> parseOfficialNoteHex(
     std::string_view hexStr,
+    std::size_t stride,
     core::Pitch pitch,
     core::TickDuration loopLength,
     std::uint32_t& nextNoteId,
     std::vector<ImportDiagnostic>& diagnostics) {
-    if (!hexStr.starts_with("0x") && !hexStr.starts_with("0X")) {
-        return std::unexpected(ImportError::InvalidNoteHex);
-    }
+    if (!hexStr.starts_with("0x") && !hexStr.starts_with("0X")) return std::unexpected(ImportError::InvalidNoteHex);
     hexStr.remove_prefix(2);
-    if (hexStr.size() % 22 != 0) return std::unexpected(ImportError::InvalidNoteHex);
+    if (stride != 20u && stride != 22u) return std::unexpected(ImportError::InvalidNoteHex);
+    if (hexStr.size() % stride != 0) return std::unexpected(ImportError::InvalidNoteHex);
 
     std::vector<core::Note> notes;
-    const std::size_t count = hexStr.size() / 22;
+    const std::size_t count = hexStr.size() / stride;
     notes.reserve(count);
 
     for (std::size_t i = 0; i < count; ++i) {
-        const auto rec = hexStr.substr(i * 22, 22);
+        const auto rec = hexStr.substr(i * stride, stride);
         const auto pos = parseHexU32(rec.substr(0, 8));
         const auto len = parseHexU32(rec.substr(8, 8));
         const auto vel = parseHexU32(rec.substr(16, 2));
-        const auto lift = parseHexU32(rec.substr(18, 2));
-        const auto prob = parseHexU32(rec.substr(20, 2));
-        if (!pos || !len || !vel || !lift || !prob) {
-            return std::unexpected(ImportError::InvalidNoteHex);
-        }
+        const auto prob = parseHexU32(rec.substr(stride == 22u ? 20 : 18, 2));
+        if (!pos || !len || !vel || !prob) return std::unexpected(ImportError::InvalidNoteHex);
+        if (stride == 22u && !parseHexU32(rec.substr(18, 2))) return std::unexpected(ImportError::InvalidNoteHex);
         auto cond = decodeOfficialConditionByte(static_cast<std::uint8_t>(*prob), diagnostics);
-        if (!cond) {
-            // Skip unsupported community condition note rather than silently mutating it to Always.
-            continue;
-        }
+        if (!cond) continue;
         auto nid = core::NoteId::create(nextNoteId++);
         auto tickPos = core::TickPosition::create(*pos);
         auto velocity = core::Velocity::create(*vel);
         if (!nid || !tickPos || !velocity) return std::unexpected(ImportError::DomainValidationFailed);
-
         core::Articulation art = core::SustainedLoop{};
-        if (*pos == 0 && *len == loopLength.value()) {
-            art = core::SustainedLoop{};
-        } else {
+        if (!(*pos == 0 && *len == loopLength.value())) {
             auto dur = core::TickDuration::create(*len);
             if (!dur) return std::unexpected(ImportError::DomainValidationFailed);
             art = core::FiniteGate{*dur};
         }
-
         auto note = core::Note::create(*nid, *tickPos, pitch, *velocity, art, *cond);
         if (!note) return std::unexpected(ImportError::DomainValidationFailed);
         notes.push_back(std::move(*note));
@@ -106,9 +98,10 @@ std::expected<std::vector<TrackBuilder>, ImportError> parseInstrumentsSection(
             if (auto name = inst.attr("name")) patch.name = std::string(*name);
             if (const auto* sources = inst.firstChild("soundSources")) {
                 for (const auto& snd : sources->children) {
-                    if (snd.name != "sound") continue;
+                    if (snd.name != "sound" && snd.name != "drum") continue;
                     auto sp = parseSoundPatchSummary(snd);
                     patch.drumSamplePaths.push_back(std::move(sp.samplePath));
+                    patch.drumChokeGroups.push_back(sp.chokeGroup);
                 }
             }
             builders.push_back({*tid, core::TrackKind::Kit, patch.name, std::move(patch), {}});
@@ -179,7 +172,11 @@ std::expected<core::SynthClip, ImportError> parseSynthClipNode(
             auto pitch = core::Pitch::create(*yInt);
             if (!pitch) return std::unexpected(ImportError::DomainValidationFailed);
             if (auto hex = rowNode.attr("noteDataWithLift")) {
-                auto parsed = parseOfficialNoteDataWithLift(*hex, *pitch, loopLen, nextNoteId, diagnostics);
+                auto parsed = parseOfficialNoteHex(*hex, 22u, *pitch, loopLen, nextNoteId, diagnostics);
+                if (!parsed) return std::unexpected(parsed.error());
+                for (auto& n : *parsed) clipNotes.push_back(std::move(n));
+            } else if (auto hex20 = rowNode.attr("noteData")) {
+                auto parsed = parseOfficialNoteHex(*hex20, 20u, *pitch, loopLen, nextNoteId, diagnostics);
                 if (!parsed) return std::unexpected(parsed.error());
                 for (auto& n : *parsed) clipNotes.push_back(std::move(n));
             }
@@ -221,7 +218,11 @@ std::expected<core::KitClip, ImportError> parseKitClipNode(
 
             std::vector<core::Note> rowNotes;
             if (auto hex = rowNode.attr("noteDataWithLift")) {
-                auto parsed = parseOfficialNoteDataWithLift(*hex, *pitch, *rowLoop, nextNoteId, diagnostics);
+                auto parsed = parseOfficialNoteHex(*hex, 22u, *pitch, *rowLoop, nextNoteId, diagnostics);
+                if (!parsed) return std::unexpected(parsed.error());
+                rowNotes = std::move(*parsed);
+            } else if (auto hex20 = rowNode.attr("noteData")) {
+                auto parsed = parseOfficialNoteHex(*hex20, 20u, *pitch, *rowLoop, nextNoteId, diagnostics);
                 if (!parsed) return std::unexpected(parsed.error());
                 rowNotes = std::move(*parsed);
             }
@@ -293,43 +294,78 @@ std::expected<void, ImportError> parseSessionClips(
     return {};
 }
 
-std::expected<std::optional<core::Arrangement>, ImportError> parseArrangementSection(
-    const XmlNode& root, const core::Project& project) {
-    const auto* arrNode = root.firstChild("arrangement");
-    if (!arrNode) return std::optional<core::Arrangement>{};
-
-    std::vector<core::ArrangementRegion> regions;
-    std::uint32_t autoRegionId = 1;
-    for (const auto& regNode : arrNode->children) {
-        if (regNode.name != "region") continue;
-        const auto rawId = regNode.attr("id")
-                               ? parseInt<std::uint32_t>(*regNode.attr("id"))
-                               : std::optional<std::uint32_t>(autoRegionId++);
-        const auto rawTrack = parseInt<std::uint32_t>(regNode.attr("trackId").value_or(""));
-        const auto rawClip = parseInt<std::uint32_t>(regNode.attr("clipId").value_or(""));
-        const auto rawStart = parseInt<std::uint64_t>(regNode.attr("start").value_or(""));
-        const auto rawLen = parseInt<std::uint32_t>(regNode.attr("length").value_or(""));
-        if (!rawId || !rawTrack || !rawClip || !rawStart || !rawLen) {
-            return std::unexpected(ImportError::InvalidAttributeValue);
+void collectClipInstanceRegions(
+    const XmlNode& insts, const core::Project& project,
+    std::uint32_t& autoRegionId, std::vector<core::ArrangementRegion>& regions) {
+    std::size_t trackIdx = 0;
+    for (const auto& inst : insts.children) {
+        if (inst.name != "sound" && inst.name != "kit" && inst.name != "midiChannel" &&
+            inst.name != "cvChannel" && inst.name != "audioTrack") {
+            continue;
         }
-        auto rid = core::RegionId::create(*rawId);
-        auto tid = core::TrackId::create(*rawTrack);
-        auto cid = core::ClipId::create(*rawClip);
-        auto start = core::AbsoluteTick::create(*rawStart);
-        auto len = core::TickDuration::create(*rawLen);
-        if (!rid || !tid || !cid || !start || !len) return std::unexpected(ImportError::DomainValidationFailed);
-
-        bool refValid = false;
-        for (const auto& tr : project.tracks()) {
-            if (tr.id() == *tid) {
-                for (const auto& cd : tr.clips()) {
-                    if (core::clipIdOf(cd) == *cid) { refValid = true; break; }
+        if (trackIdx < project.tracks().size()) {
+            const auto& tr = project.tracks()[trackIdx];
+            if (const auto* cis = inst.firstChild("clipInstances"); cis && !tr.clips().empty()) {
+                const auto defaultCid = core::clipIdOf(tr.clips()[0]);
+                for (const auto& ci : cis->children) {
+                    if (ci.name != "clipInstance") continue;
+                    const auto pos = parseInt<std::uint64_t>(ci.attr("pos").value_or(""));
+                    const auto len = parseInt<std::uint32_t>(ci.attr("length").value_or(""));
+                    if (!pos || !len || *len == 0u) continue;
+                    auto rid = core::RegionId::create(autoRegionId++);
+                    auto start = core::AbsoluteTick::create(*pos);
+                    auto dur = core::TickDuration::create(*len);
+                    if (rid && start && dur) {
+                        regions.push_back(core::ArrangementRegion{*rid, tr.id(), defaultCid, *start, *dur});
+                    }
                 }
-                break;
             }
         }
-        if (!refValid) return std::unexpected(ImportError::DomainValidationFailed);
-        regions.push_back(core::ArrangementRegion{*rid, *tid, *cid, *start, *len});
+        ++trackIdx;
+    }
+}
+
+std::expected<std::optional<core::Arrangement>, ImportError> parseArrangementSection(
+    const XmlNode& root, const core::Project& project) {
+    std::vector<core::ArrangementRegion> regions;
+    std::uint32_t autoRegionId = 1;
+    if (const auto* arrNode = root.firstChild("arrangement")) {
+        for (const auto& regNode : arrNode->children) {
+            if (regNode.name != "region") continue;
+            const auto rawId = regNode.attr("id")
+                                   ? parseInt<std::uint32_t>(*regNode.attr("id"))
+                                   : std::optional<std::uint32_t>(autoRegionId++);
+            const auto rawTrack = parseInt<std::uint32_t>(regNode.attr("trackId").value_or(""));
+            const auto rawClip = parseInt<std::uint32_t>(regNode.attr("clipId").value_or(""));
+            const auto rawStart = parseInt<std::uint64_t>(regNode.attr("start").value_or(""));
+            const auto rawLen = parseInt<std::uint32_t>(regNode.attr("length").value_or(""));
+            if (!rawId || !rawTrack || !rawClip || !rawStart || !rawLen) {
+                return std::unexpected(ImportError::InvalidAttributeValue);
+            }
+            auto rid = core::RegionId::create(*rawId);
+            auto tid = core::TrackId::create(*rawTrack);
+            auto cid = core::ClipId::create(*rawClip);
+            auto start = core::AbsoluteTick::create(*rawStart);
+            auto len = core::TickDuration::create(*rawLen);
+            if (!rid || !tid || !cid || !start || !len) return std::unexpected(ImportError::DomainValidationFailed);
+
+            bool refValid = false;
+            for (const auto& tr : project.tracks()) {
+                if (tr.id() == *tid) {
+                    for (const auto& cd : tr.clips()) {
+                        if (core::clipIdOf(cd) == *cid) { refValid = true; break; }
+                    }
+                    break;
+                }
+            }
+            if (!refValid) return std::unexpected(ImportError::DomainValidationFailed);
+            regions.push_back(core::ArrangementRegion{*rid, *tid, *cid, *start, *len});
+        }
+    } else if (const auto* insts = root.firstChild("instruments")) {
+        collectClipInstanceRegions(*insts, project, autoRegionId, regions);
+        if (regions.empty()) return std::optional<core::Arrangement>{};
+    } else {
+        return std::optional<core::Arrangement>{};
     }
     auto builtArr = core::Arrangement::create(regions);
     if (!builtArr) return std::unexpected(ImportError::DomainValidationFailed);
@@ -346,10 +382,12 @@ ImportedSongMeta parseSongMeta(const XmlNode& root) noexcept {
     }
     if (auto rn = root.attr("rootNote")) {
         meta.rootNote = static_cast<std::uint8_t>(std::clamp(parseInt<int>(*rn).value_or(0), 0, 11));
+    } else if (auto key = root.attr("key")) {
+        meta.rootNote = static_cast<std::uint8_t>(std::clamp(parseInt<int>(*key).value_or(0), 0, 11));
     }
-    if (auto ik = root.attr("inKeyMode")) {
-        meta.inKeyMode = (*ik == "1" || *ik == "true");
-    }
+    if (auto ik = root.attr("inKeyMode")) meta.inKeyMode = (*ik == "1" || *ik == "true");
+    if (auto xs = root.attr("xScroll")) meta.xScroll = parseInt<std::int32_t>(*xs).value_or(0);
+    if (auto xz = root.attr("xZoom")) meta.xZoom = static_cast<std::uint32_t>(std::max(1, parseInt<int>(*xz).value_or(1)));
     if (const auto* modeNotes = root.firstChild("modeNotes")) {
         std::uint16_t mask = 0u;
         for (const auto& ch : modeNotes->children) {

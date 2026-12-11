@@ -84,13 +84,13 @@ class AuditSongXmlTest(unittest.TestCase):
             self.assertIn("arpeggiator", report.supported_elements)
             self.assertIn("patchCables", report.supported_elements)
             self.assertIn("song.swingAmount", report.supported_attributes)
+            self.assertIn("song.xScroll", report.supported_attributes)
+            self.assertIn("sound.voicePriority", report.supported_attributes)
+            self.assertIn("defaultParams.modulator1Amount", report.supported_attributes)
             self.assertIn("sampleRange.rangeTopNote", report.supported_attributes)
             self.assertIn("defaultParams.hpfFrequency", report.supported_attributes)
             # Remaining gaps are still accurately flagged
             self.assertIn("arrangementOnlyTracks", report.official_gap_elements)
-            self.assertIn("song.xScroll", report.official_gap_attributes)
-            self.assertIn("sound.voicePriority", report.official_gap_attributes)
-            self.assertIn("defaultParams.modulator1Amount", report.official_gap_attributes)
 
             # Community tags must be isolated from Official 4.x gaps
             self.assertIn("song.sessionLayout", report.community_excluded)

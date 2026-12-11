@@ -187,6 +187,7 @@ class SidechainDuckFx final {
 public:
     void setParams(SidechainParams p) noexcept;
     void trigger() noexcept;
+    [[nodiscard]] float currentDepth() const noexcept { return duckDepth_; }
     [[nodiscard]] float nextGainForSend(float sendAmount) noexcept;
     void advanceSample() noexcept;
     void reset() noexcept;
@@ -274,6 +275,7 @@ private:
     std::vector<float> delaySendR_;
     std::vector<float> reverbSendL_;
     std::vector<float> reverbSendR_;
+    std::vector<float> sidechainCurve_;
 };
 
 } // namespace deluge::audio

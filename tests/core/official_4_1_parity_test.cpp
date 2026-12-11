@@ -1,16 +1,22 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "arpeggiator.hpp"
 #include "deluge_ui_controller.hpp"
+#include "fast_dsp_math.hpp"
 #include "fx_mixer.hpp"
+#include "global_settings.hpp"
+#include "midi_cc_clock_sync.hpp"
 #include "musical_feel.hpp"
+#include "official_xml_exporter.hpp"
 #include "official_xml_importer.hpp"
 #include "oled_menu_tree.hpp"
 #include "platform_shell.hpp"
+#include "preset_browser.hpp"
 #include "sample_looper_engine.hpp"
 #include "subtractive_engine.hpp"
 #include "CppUTest/TestHarness.h"
 #include <array>
 #include <cmath>
+#include <map>
 
 #undef CHECK
 #define CHECK(condition) CHECK_TRUE(condition)
@@ -259,4 +265,173 @@ TEST(Official41Parity, OledMenuTreeAndMultiViewUiControllerZeroAllocation) {
     ctx.trackCount = 2u;
     DelugeUiController::renderPadGridForView(grid, ctx);
     CHECK(grid.get(0u, 0u).b > 100u); // root note lit blue
+}
+
+namespace {
+class TestMemoryStorage final : public PlatformStorageBackend {
+public:
+    std::map<std::string, std::string> textFiles;
+    std::map<std::string, std::vector<std::uint8_t>> binFiles;
+    std::expected<std::string, std::string> readTextFile(std::string_view p) const override {
+        auto it = textFiles.find(std::string(p));
+        if (it == textFiles.end()) return std::unexpected("not found");
+        return it->second;
+    }
+    std::expected<void, std::string> writeTextFile(std::string_view p, std::string_view c) override {
+        textFiles[std::string(p)] = std::string(c);
+        return {};
+    }
+    std::expected<std::vector<std::uint8_t>, std::string> readBinaryFile(std::string_view p) const override {
+        auto it = binFiles.find(std::string(p));
+        if (it == binFiles.end()) return std::unexpected("not found");
+        return it->second;
+    }
+    std::expected<void, std::string> writeBinaryFile(std::string_view p, std::span<const std::uint8_t> b) override {
+        binFiles[std::string(p)] = std::vector<std::uint8_t>(b.begin(), b.end());
+        return {};
+    }
+};
+} // namespace
+
+TEST(Official41Parity, FastDspMathAccuracyAndKitChokeGroups) {
+    // 1. Fast DSP math accuracy checks (Cortex-A9 VFPv3/NEON primitives)
+    DOUBLES_EQUAL(440.0, static_cast<double>(midiSemitoneToHz(69.0f, 20000.0f)), 0.25);
+    DOUBLES_EQUAL(880.0, static_cast<double>(midiSemitoneToHz(81.0f, 20000.0f)), 0.5);
+    DOUBLES_EQUAL(0.0, static_cast<double>(fastSin2Pif(0.0f)), 1e-4);
+    DOUBLES_EQUAL(1.0, static_cast<double>(fastSin2Pif(0.25f)), 1e-4);
+    DOUBLES_EQUAL(-1.0, static_cast<double>(fastSin2Pif(0.75f)), 1e-4);
+    DOUBLES_EQUAL(std::tan(1.0), static_cast<double>(fastTanPosf(1.0f)), 0.002);
+    DOUBLES_EQUAL(2.0, static_cast<double>(syncTicksToLfoHz(120.0, 24u, 24u)), 1e-3);
+    CHECK_EQUAL(22050u, syncTicksToDelayFrames(120.0, 44100u, 24u, 24u));
+
+    // 2. Kit Choke Groups: closed hi-hat (chokeGroup=1) silences open hi-hat (chokeGroup=1), leaves kick (0) active
+    auto cache = *deluge::adapters::media::ClusterSampleCache::create(16u, 512u);
+    std::array<float, 256> wave{};
+    wave.fill(0.5f);
+    const deluge::core::media::SampleAssetMetadata m1{*deluge::core::media::AssetId::create(1), *SampleRate::create(44100), 1u, *SampleFrame::create(256)};
+    const deluge::core::media::SampleAssetMetadata m2{*deluge::core::media::AssetId::create(2), *SampleRate::create(44100), 1u, *SampleFrame::create(256)};
+    CHECK(cache.registerBackingAsset(m1, wave).has_value());
+    CHECK(cache.registerBackingAsset(m2, wave).has_value());
+    MultisampleZone openHat{46, 46, 46, m1, SamplePlayMode::Once, 0u, 256u, 1.0f, 1.0f, 0.0f, 0u, 256u, false, 0, 1u};
+    MultisampleZone closedHat{42, 42, 42, m2, SamplePlayMode::Once, 0u, 256u, 1.0f, 1.0f, 0.0f, 0u, 256u, false, 0, 1u};
+    MultisampleZone kick{36, 36, 36, m1, SamplePlayMode::Once, 0u, 256u, 1.0f, 1.0f, 0.0f, 0u, 256u, false, 0, 0u};
+    auto eng = *SampleVoiceEngine::create(*SampleRate::create(44100), std::array{openHat, closedHat, kick}, 8u, *SampleFrame::create(0));
+
+    std::array<float, 64> outL{}, outR{};
+    const std::array<SampleEvent, 3> evs{{
+        {*SampleFrame::create(0), EventKind::On, {*ActivationId::create(1), *NoteId::create(1), *AbsoluteTick::create(0)}, *Pitch::create(36), *Velocity::create(100)},
+        {*SampleFrame::create(0), EventKind::On, {*ActivationId::create(1), *NoteId::create(2), *AbsoluteTick::create(0)}, *Pitch::create(46), *Velocity::create(100)},
+        {*SampleFrame::create(16), EventKind::On, {*ActivationId::create(1), *NoteId::create(3), *AbsoluteTick::create(1)}, *Pitch::create(42), *Velocity::create(100)},
+    }};
+    auto r = eng.renderStereoBlock(*SampleFrame::create(0), *SampleFrame::create(64), evs, cache, {outL, outR});
+    CHECK(r.has_value());
+    // Open hat choked at frame 16 -> only kick + closed hat (2 voices) remain active!
+    CHECK_EQUAL(2u, r->activeVoicesAfter);
+}
+
+TEST(Official41Parity, LiveEditingSoloInputMonitorResamplingSettingsBrowserAndMidiClockUsb) {
+    // 1. Legacy 20-hex noteData + <clipInstances> + <lfo1>/<delay>/<reverb> Official 4.1.4 XML import + export round-trip
+    const std::string xml =
+        "<song firmwareVersion=\"4.1.4\" timePerTimerTick=\"919\" xScroll=\"4\" xZoom=\"2\">\n"
+        "  <instruments>\n"
+        "    <sound name=\"Lead\" mode=\"subtractive\" voicePriority=\"2\">\n"
+        "      <osc1 type=\"saw\" /><lfo1 type=\"sine\" syncLevel=\"6\" /><delay pingPong=\"1\" analog=\"1\" syncLevel=\"4\" />\n"
+        "      <reverb roomSize=\"0x20000000\" damp=\"0x10000000\" />\n"
+        "      <defaultParams env1Attack=\"0x80000000\" modulator1Amount=\"0x10000000\" />\n"
+        "      <clipInstances><clipInstance pos=\"0\" length=\"16\" clipCode=\"0\" /></clipInstances>\n"
+        "    </sound>\n"
+        "    <sound name=\"Bass\" mode=\"subtractive\"><osc1 type=\"square\" /></sound>\n"
+        "  </instruments>\n"
+        "  <sections><section id=\"0\" numRepeats=\"-1\" /></sections>\n"
+        "  <sessionClips>\n"
+        "    <instrumentClip instrumentPresetName=\"Lead\" length=\"16\" section=\"0\"><noteRows><noteRow y=\"60\" noteData=\"0x00000000000000046414\" /></noteRows></instrumentClip>\n"
+        "    <instrumentClip instrumentPresetName=\"Bass\" length=\"16\" section=\"0\"><noteRows><noteRow y=\"36\" noteDataWithLift=\"0x0000000000000004644014\" /></noteRows></instrumentClip>\n"
+        "  </sessionClips>\n"
+        "</song>\n";
+    auto imp = importOfficialSongXml(xml);
+    CHECK(imp.has_value());
+    CHECK_EQUAL(4, imp->meta.xScroll);
+    CHECK_EQUAL(2u, imp->meta.xZoom);
+    CHECK(imp->arrangement.has_value());
+    CHECK_EQUAL(1u, imp->arrangement->regions().size());
+    CHECK_EQUAL(2u, imp->trackPatches[0].voicePriority);
+    CHECK(imp->trackPatches[0].modulator1Amount.has_value());
+    auto exported = exportOfficialSongXml(imp->project, imp->trackPatches, imp->arrangement);
+    CHECK(exported.has_value());
+    CHECK(importOfficialSongXml(*exported).has_value());
+
+    // 2. Live Clip Step Editing + Clone + Undo/Redo + Track Solo + Input Monitor + Resample WAV Sandbox Flush
+    auto shell = *DelugeApplicationShell::create(
+        imp->project, imp->trackPatches, *SampleRate::create(44100), *BPM::create(120), *TicksPerQuarter::create(24));
+    const auto added = shell.toggleClipStepLive(0u, 4u, 64, 110u);
+    CHECK(added.has_value() && *added);
+    CHECK_EQUAL(1u, shell.undoDepth());
+    CHECK((shell.trackStepMask16(0u) & (1u << 4u)) != 0u);
+    CHECK(shell.undoLiveEdit().has_value());
+    CHECK_EQUAL(0u, shell.undoDepth());
+    CHECK_EQUAL(1u, shell.redoDepth());
+    CHECK(shell.redoLiveEdit().has_value());
+    CHECK(shell.cloneTrackClipLive(0u).has_value());
+
+    // Solo track 0, monitor live SSI0 RX input, capture stereo resample, flush safely to /DELUGE_DDD/SAMPLES/RESAMPLE/
+    CHECK(shell.enqueueIsrCommand(SetTrackSoloCmd{1u, true}).has_value());
+    CHECK(shell.enqueueIsrCommand(SetInputMonitorCmd{0.5f}).has_value());
+    CHECK(shell.enqueueIsrCommand(SetResampleArmCmd{true}).has_value());
+    std::array<float, 128> inL{}, inR{}, outL{}, outR{};
+    inL.fill(0.25f); inR.fill(-0.25f);
+    CHECK(shell.processAudioIsrBlockWithInput({inL, inR}, {outL, outR}).has_value());
+    CHECK(shell.isTrackSoloed(0u));
+    CHECK_EQUAL(128u, shell.resampleRecordedFrames());
+    TestMemoryStorage storage;
+    auto wavPath = shell.flushResampleWav("TAKE1.WAV", storage);
+    CHECK(wavPath.has_value());
+    CHECK(*wavPath == "/DELUGE_DDD/SAMPLES/RESAMPLE/TAKE1.WAV");
+    CHECK(storage.binFiles.count(*wavPath) == 1u);
+
+    // 3. Global Settings XML round-trip inside /DELUGE_DDD/SETTINGS.XML
+    GlobalSettings gs{};
+    gs.defaultBpm = 132u; gs.defaultSwing = 15; gs.metronomeEnabled = true;
+    gs.cv1TransposeCents = 100; gs.gateSTrigMask = 0x05u; gs.midiClockInEnabled = true;
+    auto savedSet = saveGlobalSettingsSandboxed(gs, shell.sdPolicy(), storage);
+    CHECK(savedSet.has_value() && *savedSet == "/DELUGE_DDD/SETTINGS.XML");
+    auto loadedSet = loadGlobalSettingsSandboxed(shell.sdPolicy(), storage);
+    CHECK(loadedSet.has_value() && *loadedSet == gs);
+
+    // 4. Preset Browser OLED + MIDI CC Learn + External 24-PPQN MIDI Clock Follower + CV Cal + USB-MIDI Packet Codec
+    OledPresetBrowser browser;
+    browser.setCategory(BrowserCategory::Synths);
+    CHECK(browser.addEntry("BASS01.XML"));
+    CHECK(browser.addEntry("LEAD02.XML"));
+    browser.scroll(1);
+    CHECK(browser.selectedName() == "LEAD02.XML");
+    OledFramebuffer fb;
+    browser.renderToOled(fb);
+
+    deluge::adapters::io::MidiCcLearnTable cc;
+    cc.armLearn(0u, deluge::adapters::io::CcTargetParam::LpfCutoff);
+    auto learned = cc.processCc(2u, 74u, 64u);
+    CHECK(learned.has_value() && cc.bindingCount() == 1u && !cc.isLearning());
+    auto mapped = cc.processCc(2u, 74u, 127u);
+    CHECK(mapped.has_value() && mapped->normalizedValue > 0.99f);
+
+    deluge::adapters::io::ExternalMidiClockFollower clk;
+    clk.setEnabled(true);
+    // 120 BPM @ 44100 Hz, 24 PPQN -> 918.75 frames per clock pulse
+    const deluge::adapters::io::DinMidiEvent tickEv{deluge::adapters::io::DinMidiEventKind::ClockPulse, 0u, 0u, 0u};
+    (void)clk.onRealtimeEvent(tickEv, 0u, 44100u);
+    auto cf = clk.onRealtimeEvent(tickEv, 919u, 44100u);
+    CHECK(cf.updatedBpm.has_value() && *cf.updatedBpm == 120u);
+
+    deluge::adapters::io::CvCalibrationProfile cvCal{};
+    cvCal.centsOffset[0] = 1200; // +1 octave
+    cvCal.gateSTrigMask = 0b0010u;
+    CHECK(cvCal.midiPitchToDacCode(0u, 24) > cvCal.midiPitchToDacCode(0u, 12));
+    CHECK(cvCal.isGateSTrig(1u) && !cvCal.isGateSTrig(0u));
+
+    const deluge::adapters::io::DinMidiEvent noteOn{deluge::adapters::io::DinMidiEventKind::NoteOn, 3u, 60u, 100u};
+    auto usbPkt = deluge::adapters::io::encodeUsbMidiPacket(noteOn, 0u);
+    CHECK(usbPkt.has_value());
+    auto decodedUsb = deluge::adapters::io::decodeUsbMidiPacket(*usbPkt);
+    CHECK(decodedUsb.has_value() && decodedUsb->kind == noteOn.kind &&
+          decodedUsb->channel == 3u && decodedUsb->data1 == 60u && decodedUsb->data2 == 100u);
 }

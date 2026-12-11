@@ -87,6 +87,15 @@ std::expected<void, EngineError> SampleVoiceEngine::applyEvent(const core::Sampl
         }
         if (zoneIdx == zones_.size()) return {}; // unmapped pitch skipped cleanly
 
+        const auto& zone = zones_[zoneIdx];
+        // Official 4.1.4 Kit choke groups: triggering a non-zero chokeGroup silences active peers in that group.
+        if (zone.chokeGroup != 0u) {
+            for (auto& existing : voices_) {
+                if (existing.active && zones_[existing.zoneIndex].chokeGroup == zone.chokeGroup) {
+                    existing.active = false;
+                }
+            }
+        }
         std::size_t freeIdx = voices_.size();
         for (std::size_t i = 0; i < voices_.size(); ++i) {
             if (voices_[i].active && voices_[i].identity == ev.identity) {
@@ -96,7 +105,6 @@ std::expected<void, EngineError> SampleVoiceEngine::applyEvent(const core::Sampl
         }
         if (freeIdx == voices_.size()) return std::unexpected(EngineError::VoiceCapacityExceeded);
 
-        const auto& zone = zones_[zoneIdx];
         auto& v = voices_[freeIdx];
         v = VoiceSlot{};
         v.active = true;

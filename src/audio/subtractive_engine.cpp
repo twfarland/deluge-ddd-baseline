@@ -140,7 +140,7 @@ bool SubtractiveVoiceEngine::setVoiceExpression(
 float SubtractiveVoiceEngine::sampleWave(Waveform w, double phase01, float pulseWidth) noexcept {
     switch (w) {
         case Waveform::Sine:
-            return static_cast<float>(std::sin(kTwoPi * phase01));
+            return fastSin2Pif(static_cast<float>(phase01));
         case Waveform::Saw:
             return static_cast<float>(2.0 * phase01 - 1.0);
         case Waveform::Square:

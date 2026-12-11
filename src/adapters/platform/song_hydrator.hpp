@@ -71,6 +71,7 @@ struct HydratedTrackSlot final {
     core::RtArpeggiator arpeggiator{};
     std::uint8_t midiChannel{0}; // 1..16 for TrackKind::Midi
     std::uint8_t cvChannel{0};   // 1..2 for TrackKind::Cv
+    bool soloed{false};
 };
 
 struct HydratedTracksResult final {

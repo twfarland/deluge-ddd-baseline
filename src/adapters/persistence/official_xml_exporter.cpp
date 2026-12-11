@@ -73,41 +73,79 @@ bool appendNoteDataWithLift(
     return true;
 }
 
+bool appendOptAttr(
+    std::string& out, std::string_view key, const std::optional<std::int32_t>& val, std::size_t maxBytes) {
+    if (!val) return true;
+    return appendStr(out, " ", maxBytes) && appendStr(out, key, maxBytes) &&
+           appendStr(out, "=\"", maxBytes) && appendStr(out, std::to_string(*val), maxBytes) &&
+           appendStr(out, "\"", maxBytes);
+}
+
+bool appendSoundExtensions(
+    std::string& out, const ImportedPatchSummary& patch, std::string_view indent, std::size_t maxBytes) {
+    if (!patch.osc2Type.empty() || patch.osc2Sync) {
+        if (!appendStr(out, indent, maxBytes) || !appendStr(out, "  <osc2", maxBytes)) return false;
+        if (!patch.osc2Type.empty() && (!appendStr(out, " type=\"", maxBytes) || !appendEscaped(out, patch.osc2Type, maxBytes) || !appendStr(out, "\"", maxBytes))) return false;
+        if (patch.osc2Sync && !appendStr(out, " oscillatorSync=\"1\"", maxBytes)) return false;
+        if (!appendStr(out, " />\n", maxBytes)) return false;
+    }
+    if (patch.unison.num > 1u) {
+        if (!appendStr(out, indent, maxBytes) || !appendStr(out, "  <unison num=\"", maxBytes) ||
+            !appendStr(out, std::to_string(patch.unison.num), maxBytes) || !appendStr(out, "\" detune=\"", maxBytes) ||
+            !appendStr(out, std::to_string(patch.unison.detune), maxBytes) || !appendStr(out, "\" stereoSpread=\"", maxBytes) ||
+            !appendStr(out, std::to_string(patch.unison.stereoSpread), maxBytes) || !appendStr(out, "\" />\n", maxBytes)) return false;
+    }
+    if (!patch.arpeggiator.mode.empty() && patch.arpeggiator.mode != "off") {
+        if (!appendStr(out, indent, maxBytes) || !appendStr(out, "  <arpeggiator mode=\"", maxBytes) ||
+            !appendEscaped(out, patch.arpeggiator.mode, maxBytes) || !appendStr(out, "\" numOctaves=\"", maxBytes) ||
+            !appendStr(out, std::to_string(patch.arpeggiator.numOctaves), maxBytes) || !appendStr(out, "\" />\n", maxBytes)) return false;
+    }
+    if (!patch.patchCables.empty()) {
+        if (!appendStr(out, indent, maxBytes) || !appendStr(out, "  <patchCables>\n", maxBytes)) return false;
+        for (const auto& pc : patch.patchCables) {
+            if (!appendStr(out, indent, maxBytes) || !appendStr(out, "    <patchCable source=\"", maxBytes) ||
+                !appendEscaped(out, pc.source, maxBytes) || !appendStr(out, "\" destination=\"", maxBytes) ||
+                !appendEscaped(out, pc.destination, maxBytes) || !appendStr(out, "\" amount=\"", maxBytes) ||
+                !appendStr(out, std::to_string(pc.amount), maxBytes) || !appendStr(out, "\" />\n", maxBytes)) return false;
+        }
+        if (!appendStr(out, indent, maxBytes) || !appendStr(out, "  </patchCables>\n", maxBytes)) return false;
+    }
+    return true;
+}
+
 bool appendSoundBody(
     std::string& out,
     const ImportedPatchSummary& patch,
     std::string_view indent,
     std::size_t maxBytes) {
+    if (!appendStr(out, indent, maxBytes) || !appendStr(out, "<sound name=\"", maxBytes) ||
+        !appendEscaped(out, patch.name, maxBytes) || !appendStr(out, "\"", maxBytes)) return false;
+    if (!patch.mode.empty() && (!appendStr(out, " mode=\"", maxBytes) || !appendEscaped(out, patch.mode, maxBytes) || !appendStr(out, "\"", maxBytes))) return false;
+    if (!patch.lpfMode.empty() && (!appendStr(out, " lpfMode=\"", maxBytes) || !appendEscaped(out, patch.lpfMode, maxBytes) || !appendStr(out, "\"", maxBytes))) return false;
+    if (!appendStr(out, ">\n", maxBytes)) return false;
+    if (!patch.osc1Type.empty() || !patch.samplePath.empty()) {
+        if (!appendStr(out, indent, maxBytes) || !appendStr(out, "  <osc1", maxBytes)) return false;
+        if (!patch.osc1Type.empty() && (!appendStr(out, " type=\"", maxBytes) || !appendEscaped(out, patch.osc1Type, maxBytes) || !appendStr(out, "\"", maxBytes))) return false;
+        if (!patch.samplePath.empty() && (!appendStr(out, " fileName=\"", maxBytes) || !appendEscaped(out, patch.samplePath, maxBytes) || !appendStr(out, "\"", maxBytes))) return false;
+        if (patch.sampleReversed && !appendStr(out, " reversed=\"1\"", maxBytes)) return false;
+        if (!appendStr(out, " />\n", maxBytes)) return false;
+    }
+    if (!appendSoundExtensions(out, patch, indent, maxBytes)) return false;
     if (!appendStr(out, indent, maxBytes) ||
-        !appendStr(out, "<sound name=\"", maxBytes) ||
-        !appendEscaped(out, patch.name, maxBytes) ||
-        !appendStr(out, "\">\n", maxBytes)) {
-        return false;
-    }
-    if (!patch.osc1Type.empty()) {
-        if (!appendStr(out, indent, maxBytes) ||
-            !appendStr(out, "  <osc1 type=\"", maxBytes) ||
-            !appendEscaped(out, patch.osc1Type, maxBytes) ||
-            !appendStr(out, "\" />\n", maxBytes)) {
-            return false;
-        }
-    }
-    if (!appendStr(out, indent, maxBytes) ||
-        !appendStr(out, "  <defaultParams env1Attack=\"", maxBytes) ||
-        !appendStr(out, std::to_string(patch.attack), maxBytes) ||
-        !appendStr(out, "\" env1Decay=\"", maxBytes) ||
-        !appendStr(out, std::to_string(patch.decay), maxBytes) ||
-        !appendStr(out, "\" env1Sustain=\"", maxBytes) ||
-        !appendStr(out, std::to_string(patch.sustain), maxBytes) ||
-        !appendStr(out, "\" env1Release=\"", maxBytes) ||
-        !appendStr(out, std::to_string(patch.release), maxBytes) ||
-        !appendStr(out, "\" />\n", maxBytes)) {
-        return false;
-    }
-    if (!appendStr(out, indent, maxBytes) || !appendStr(out, "</sound>\n", maxBytes)) {
-        return false;
-    }
-    return true;
+        !appendStr(out, "  <defaultParams env1Attack=\"", maxBytes) || !appendStr(out, std::to_string(patch.attack), maxBytes) ||
+        !appendStr(out, "\" env1Decay=\"", maxBytes) || !appendStr(out, std::to_string(patch.decay), maxBytes) ||
+        !appendStr(out, "\" env1Sustain=\"", maxBytes) || !appendStr(out, std::to_string(patch.sustain), maxBytes) ||
+        !appendStr(out, "\" env1Release=\"", maxBytes) || !appendStr(out, std::to_string(patch.release), maxBytes) ||
+        !appendStr(out, "\"", maxBytes) ||
+        !appendOptAttr(out, "lpfFrequency", patch.lpfFrequency, maxBytes) ||
+        !appendOptAttr(out, "lpfResonance", patch.lpfResonance, maxBytes) ||
+        !appendOptAttr(out, "hpfFrequency", patch.hpfFrequency, maxBytes) ||
+        !appendOptAttr(out, "portamento", patch.portamento, maxBytes) ||
+        !appendOptAttr(out, "sidechainSend", patch.sidechainSend, maxBytes) ||
+        !appendOptAttr(out, "volume", patch.volume, maxBytes) ||
+        !appendOptAttr(out, "pan", patch.pan, maxBytes) ||
+        !appendStr(out, " />\n", maxBytes)) return false;
+    return appendStr(out, indent, maxBytes) && appendStr(out, "</sound>\n", maxBytes);
 }
 
 } // namespace
@@ -174,6 +212,18 @@ bool appendInstrumentsXml(
         const auto& patch = trackPatches[i];
         if (tr.kind() == core::TrackKind::Synth) {
             if (!appendSoundBody(out, patch, "    ", maxBytes)) return false;
+        } else if (tr.kind() == core::TrackKind::Midi) {
+            if (!appendStr(out, "    <midiChannel name=\"", maxBytes) || !appendEscaped(out, patch.name, maxBytes) ||
+                !appendStr(out, "\" channel=\"", maxBytes) || !appendStr(out, std::to_string(patch.midiChannel.value_or(1u)), maxBytes) ||
+                !appendStr(out, "\" />\n", maxBytes)) return false;
+        } else if (tr.kind() == core::TrackKind::Cv) {
+            if (!appendStr(out, "    <cvChannel name=\"", maxBytes) || !appendEscaped(out, patch.name, maxBytes) ||
+                !appendStr(out, "\" channel=\"", maxBytes) || !appendStr(out, std::to_string(patch.cvChannel.value_or(1u)), maxBytes) ||
+                !appendStr(out, "\" />\n", maxBytes)) return false;
+        } else if (tr.kind() == core::TrackKind::Audio) {
+            if (!appendStr(out, "    <audioTrack name=\"", maxBytes) || !appendEscaped(out, patch.name, maxBytes) ||
+                !appendStr(out, "\" fileName=\"", maxBytes) || !appendEscaped(out, patch.samplePath, maxBytes) ||
+                !appendStr(out, "\" />\n", maxBytes)) return false;
         } else {
             if (!appendStr(out, "    <kit name=\"", maxBytes) ||
                 !appendEscaped(out, patch.name, maxBytes) ||
