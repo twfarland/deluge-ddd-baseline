@@ -174,12 +174,9 @@ float OriginalFmVoiceEngine::stepVoiceSample(VoiceSlot& v, double sr) noexcept {
     v.carrierPrev = cOut;
 
     const double invSr = 1.0 / sr;
-    v.carrierPhase += static_cast<double>(baseHz) * invSr;
-    v.carrierPhase -= std::floor(v.carrierPhase);
-    v.mod1Phase += static_cast<double>(baseHz * spec.mod1.ratio) * invSr;
-    v.mod1Phase -= std::floor(v.mod1Phase);
-    v.mod2Phase += static_cast<double>(baseHz * spec.mod2.ratio) * invSr;
-    v.mod2Phase -= std::floor(v.mod2Phase);
+    v.carrierPhase = wrapPhase01d(v.carrierPhase + static_cast<double>(baseHz) * invSr);
+    v.mod1Phase = wrapPhase01d(v.mod1Phase + static_cast<double>(baseHz * spec.mod1.ratio) * invSr);
+    v.mod2Phase = wrapPhase01d(v.mod2Phase + static_cast<double>(baseHz * spec.mod2.ratio) * invSr);
 
     if (v.ampEnv.stage == EnvStage::Idle) v.active = false;
     return cOut * amp * v.velocityNorm;
@@ -212,8 +209,8 @@ std::expected<RenderBlockResult, EngineError> OriginalFmVoiceEngine::renderStere
 
     const auto& spec = patch_.spec();
     const double sr = static_cast<double>(sampleRate_.value());
-    const float gainL = std::sqrt(0.5f * (1.0f - spec.pan));
-    const float gainR = std::sqrt(0.5f * (1.0f + spec.pan));
+    const float gainL = equalPowerPanL(spec.pan);
+    const float gainR = equalPowerPanR(spec.pan);
     std::size_t evIdx = 0;
 
     for (std::size_t s = 0; s < frameCount; ++s) {
@@ -252,11 +249,11 @@ std::expected<WavetableAsset, FmWavetableError> WavetableAsset::create(
 }
 
 float WavetableAsset::sampleBilinear(double phase01, float morph01) const noexcept {
-    const double wrapped = phase01 - std::floor(phase01);
+    const double wrapped = wrapPhase01d(phase01);
     const double pos = wrapped * static_cast<double>(tableSize_);
-    const std::size_t i0 = static_cast<std::size_t>(pos) % tableSize_;
-    const std::size_t i1 = (i0 + 1u) % tableSize_;
-    const float fracS = static_cast<float>(pos - std::floor(pos));
+    const std::size_t i0 = std::min<std::size_t>(static_cast<std::size_t>(pos), tableSize_ - 1u);
+    const std::size_t i1 = (i0 + 1u >= tableSize_) ? 0u : (i0 + 1u);
+    const float fracS = static_cast<float>(pos - static_cast<double>(i0));
 
     const float clampedMorph = std::clamp(morph01, 0.0f, 1.0f);
     const float fPos = clampedMorph * static_cast<float>(frameCount_ - 1u);
@@ -432,8 +429,8 @@ std::expected<RenderBlockResult, EngineError> WavetableVoiceEngine::renderStereo
 
     const auto& spec = patch_.spec();
     const double sr = static_cast<double>(sampleRate_.value());
-    const float gainL = std::sqrt(0.5f * (1.0f - spec.pan));
-    const float gainR = std::sqrt(0.5f * (1.0f + spec.pan));
+    const float gainL = equalPowerPanL(spec.pan);
+    const float gainR = equalPowerPanR(spec.pan);
     std::size_t evIdx = 0;
 
     for (std::size_t s = 0; s < frameCount; ++s) {
@@ -453,8 +450,7 @@ std::expected<RenderBlockResult, EngineError> WavetableVoiceEngine::renderStereo
             const double hz = static_cast<double>(midiSemitoneToHz(
                 static_cast<float>(v.pitch.value()), static_cast<float>(sr * 0.45)));
             mix += asset_.sampleBilinear(v.phase, morph) * amp * v.velocityNorm;
-            v.phase += hz / sr;
-            v.phase -= std::floor(v.phase);
+            v.phase = wrapPhase01d(v.phase + hz / sr);
             if (v.ampEnv.stage == EnvStage::Idle) v.active = false;
         }
         const float scaled = mix * spec.masterGain;

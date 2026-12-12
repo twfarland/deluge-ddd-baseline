@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "arpeggiator.hpp"
+#include "button_led_matrix.hpp"
 #include "deluge_ui_controller.hpp"
 #include "fast_dsp_math.hpp"
 #include "fx_mixer.hpp"
 #include "global_settings.hpp"
+#include "live_automation_arranger.hpp"
 #include "midi_cc_clock_sync.hpp"
 #include "musical_feel.hpp"
 #include "official_xml_exporter.hpp"
@@ -434,4 +436,110 @@ TEST(Official41Parity, LiveEditingSoloInputMonitorResamplingSettingsBrowserAndMi
     auto decodedUsb = deluge::adapters::io::decodeUsbMidiPacket(*usbPkt);
     CHECK(decodedUsb.has_value() && decodedUsb->kind == noteOn.kind &&
           decodedUsb->channel == 3u && decodedUsb->data1 == 60u && decodedUsb->data2 == 100u);
+}
+
+TEST(Official41Parity, CompleteXmlSchemaAutomationStepEditArrangerOverdubAndButtonLedMatrix) {
+    // 1. 100% Official 4.1.4 XML schema: song.scale, <modKnobs>/<modKnob>, <params>/<param>/<automation>,
+    //    <audioClip>, <selectedDrumIndex>, <sample>, <midi>, <gate>, clip & noteRow attributes.
+    const std::string fullXml =
+        "<song firmwareVersion=\"4.1.4\" timePerTimerTick=\"919\" scale=\"dorian\" rootNote=\"2\">\n"
+        "  <instruments>\n"
+        "    <sound name=\"Pad\" mode=\"subtractive\">\n"
+        "      <osc1 type=\"saw\" />\n"
+        "      <modKnobs><modKnob controlsParam=\"lpfFrequency\" patchAmountFromSource=\"env2\" /></modKnobs>\n"
+        "    </sound>\n"
+        "    <kit name=\"Drums\">\n"
+        "      <selectedDrumIndex value=\"1\" />\n"
+        "      <soundSources>\n"
+        "        <drum name=\"Kick\"><sample fileName=\"SAMPLES/KICK.WAV\" /></drum>\n"
+        "        <midi channel=\"10\" note=\"38\" />\n"
+        "        <gate channel=\"2\" />\n"
+        "      </soundSources>\n"
+        "    </kit>\n"
+        "    <audioTrack name=\"Vox\" fileName=\"SAMPLES/VOX.WAV\" />\n"
+        "  </instruments>\n"
+        "  <sections><section id=\"0\" numRepeats=\"-1\" /><section id=\"1\" numRepeats=\"-1\" /></sections>\n"
+        "  <sessionClips>\n"
+        "    <instrumentClip instrumentPresetName=\"Pad\" length=\"16\" section=\"0\" inKeyMode=\"1\" yScroll=\"48\" isPlaying=\"1\" isSoloing=\"0\" colourOffset=\"12\" affectEntire=\"1\">\n"
+        "      <params><param name=\"lpfFrequency\" value=\"0x20000000\"><automation /></param></params>\n"
+        "      <noteRows><noteRow y=\"60\" colourOffset=\"4\" muted=\"0\" noteDataWithLift=\"0x0000000000000004644014\" /></noteRows>\n"
+        "    </instrumentClip>\n"
+        "    <instrumentClip instrumentPresetName=\"Drums\" length=\"16\" section=\"1\">\n"
+        "      <noteRows><noteRow drumIndex=\"0\" muted=\"1\" colourOffset=\"-6\" noteDataWithLift=\"0x0000000000000004644014\" /></noteRows>\n"
+        "    </instrumentClip>\n"
+        "    <audioClip trackName=\"Vox\" length=\"32\" section=\"0\" filePath=\"SAMPLES/VOX2.WAV\" />\n"
+        "  </sessionClips>\n"
+        "</song>\n";
+    auto imp = importOfficialSongXml(fullXml);
+    CHECK(imp.has_value());
+    CHECK(imp->meta.scaleName == "dorian");
+    CHECK_EQUAL(0x06ADu, imp->meta.scaleMask);
+    CHECK_EQUAL(3u, imp->project.tracks().size());
+    CHECK(imp->trackPatches[0].hasAutomation);
+    CHECK_EQUAL(1u, imp->trackPatches[0].modKnobs.size());
+    CHECK_EQUAL(1u, imp->trackPatches[0].clipParamOverrides.size());
+    CHECK_EQUAL(12, imp->trackPatches[0].clipColourOffset);
+    CHECK(imp->trackPatches[0].clipAffectEntire);
+    CHECK_EQUAL(1u, imp->trackPatches[1].selectedDrumIndex);
+    CHECK_EQUAL(1u, imp->trackPatches[1].drumMidiChannels.size());
+    CHECK_EQUAL(10u, imp->trackPatches[1].drumMidiChannels[0]);
+    CHECK_EQUAL(1u, imp->trackPatches[1].drumGateChannels.size());
+    CHECK_EQUAL(2u, imp->trackPatches[1].drumGateChannels[0]);
+    CHECK(imp->trackPatches[1].noteRowMuted.size() == 1u && imp->trackPatches[1].noteRowMuted[0]);
+
+    // 2. Live Gold-Knob Automation Recording + RT Playback + Kit Affect-Entire + Per-Step Parameter Editing
+    auto shell = *DelugeApplicationShell::create(
+        imp->project, imp->trackPatches, *SampleRate::create(44100), *BPM::create(120), *TicksPerQuarter::create(24));
+    CHECK(shell.isTrackAffectEntire(0u));
+    CHECK(shell.enqueueIsrCommand(SetKitAffectEntireCmd{1u, false}).has_value());
+    CHECK(shell.enqueueIsrCommand(RecordAutomationCmd{1u, 0u, AutomationParam::LpfCutoff, 0.25f}).has_value());
+    CHECK(shell.enqueueIsrCommand(StartTransportCmd{0u}).has_value());
+    std::array<float, 128> outL{}, outR{};
+    CHECK(shell.processAudioIsrBlock({outL, outR}).has_value());
+    CHECK(!shell.isTrackAffectEntire(0u));
+    CHECK_EQUAL(1u, shell.trackAutomationCount(0u));
+    DOUBLES_EQUAL(0.25, static_cast<double>(shell.trackCutoffNormalized(0u)), 0.01);
+
+    StepParamEdit edit{};
+    edit.velocity = 122u;
+    edit.durationTicks = 8u;
+    edit.condition = FreshPercent{*Percent::create(75u)};
+    CHECK(shell.editStepNoteParamsLive(0u, 0u, 60, edit).has_value());
+    const auto& editedClip = std::get<SynthClip>(shell.project().tracks()[0].clips()[0]).clip;
+    CHECK_EQUAL(122u, editedClip.notes()[0].velocity().value());
+    CHECK(std::holds_alternative<FreshPercent>(editedClip.notes()[0].condition()));
+    CHECK(shell.undoLiveEdit().has_value());
+    const auto& undoneClip = std::get<SynthClip>(shell.project().tracks()[0].clips()[0]).clip;
+    CHECK_EQUAL(100u, undoneClip.notes()[0].velocity().value());
+
+    // 3. Live Session -> Arranger Recording (non-overlapping spans across section switches)
+    SessionToArrangerRecorder arrRec;
+    arrRec.start(*AbsoluteTick::create(0), *SectionId::create(0), imp->project);
+    CHECK(arrRec.recordSectionSwitch(*AbsoluteTick::create(16), *SectionId::create(1), imp->project).has_value());
+    auto builtArr = arrRec.stopAndBuild(*AbsoluteTick::create(32));
+    CHECK(builtArr.has_value());
+    CHECK_EQUAL(3u, builtArr->regions().size()); // Pad [0,16), Vox [0,16), Drums [16,32)
+
+    // 4. StereoResampleRecorder Overdubbing (additive clamped stereo mix)
+    auto rec = *StereoResampleRecorder::create(256u, 44100u);
+    std::array<float, 64> layerA{}, layerB{};
+    layerA.fill(0.4f); layerB.fill(0.35f);
+    rec.arm();
+    rec.captureBlock({layerA, layerA});
+    rec.overdubBlock({layerB, layerB}, 0u, 1.0f);
+    CHECK_EQUAL(64u, rec.recordedFrames());
+    DOUBLES_EQUAL(0.75, static_cast<double>(rec.recordedLeft()[0]), 0.001);
+
+    // 5. Full 12-Button LED Feedback Matrix (initial sync + minimal diff)
+    ButtonLedMatrix leds;
+    ButtonLedSnapshot snap{};
+    snap.playing = true; snap.affectEntire = true; snap.viewMode = OfficialViewMode::ClipView;
+    std::array<std::uint8_t, ButtonLedMatrix::kLedCount> buf{};
+    CHECK_EQUAL(ButtonLedMatrix::kLedCount, leds.computePicDiffBytes(snap, buf));
+    CHECK(leds.isLit(DelugeButtonLed::Play));
+    CHECK(leds.isLit(DelugeButtonLed::Clip));
+    CHECK(leds.isLit(DelugeButtonLed::AffectEntire));
+    CHECK_EQUAL(0u, leds.computePicDiffBytes(snap, buf)); // unchanged -> 0 bytes emitted
+    snap.playing = false;
+    CHECK_EQUAL(1u, leds.computePicDiffBytes(snap, buf)); // only Play LED changed -> 1 byte emitted
 }

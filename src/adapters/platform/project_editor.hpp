@@ -20,6 +20,12 @@ enum class LiveEditError {
     DomainRejected
 };
 
+struct StepParamEdit final {
+    std::optional<std::uint8_t> velocity{};
+    std::optional<std::uint32_t> durationTicks{};
+    std::optional<core::Condition> condition{};
+};
+
 // Bounded reversible editor for mutable Official 4.1.4 Project state (non-RT main loop).
 // Uses domain core::editClipInProject / undoProjectChange / redoProjectChange exclusively
 // so every Clip/Track/Section invariant remains unbreakable.
@@ -37,6 +43,10 @@ public:
     // Returns true if a note was added, false if an existing note at that column/pitch was removed.
     std::expected<bool, LiveEditError> toggleClipStep(
         std::size_t trackIndex, std::uint8_t stepCol16, std::int32_t midiPitch, std::uint8_t velocity = 100u);
+
+    // Edits velocity, gate length, and/or Official 4.x probability/iteration condition on an existing step note.
+    std::expected<void, LiveEditError> editStepNoteParams(
+        std::size_t trackIndex, std::uint8_t stepCol16, std::int32_t midiPitch, const StepParamEdit& edit);
 
     // Clones the first clip of `trackIndex` into a new ClipId on the same track (Official Ch 7).
     std::expected<core::ClipId, LiveEditError> cloneFirstClip(std::size_t trackIndex);

@@ -29,5 +29,11 @@ std::optional<core::Condition> decodeOfficialConditionByte(
 void checkFirmwareVersion(std::string_view fw, std::vector<ImportDiagnostic>& diagnostics);
 void scanCommunityAttributesAndChildren(const XmlNode& node, std::vector<ImportDiagnostic>& diagnostics);
 ImportedPatchSummary parseSoundPatchSummary(const XmlNode& soundNode);
+ImportedPatchSummary parseKitPatchSummary(const XmlNode& kitNode);
+void parseClipExtensions(
+    const XmlNode& clipNode,
+    ImportedPatchSummary& patch,
+    std::vector<ImportDiagnostic>& diagnostics);
+std::uint16_t scaleMaskForName(std::string_view name) noexcept;
 
 } // namespace deluge::adapters::persistence::detail

@@ -28,8 +28,8 @@ void accumulateBus(
     float* delayL, float* delayR,
     float* reverbL, float* reverbR) noexcept {
     const std::size_t n = masterOut.left.size();
-    const float gainL = std::sqrt(0.5f * (1.0f - b.pan)) * b.gain;
-    const float gainR = std::sqrt(0.5f * (1.0f + b.pan)) * b.gain;
+    const float gainL = equalPowerPanL(b.pan) * b.gain;
+    const float gainR = equalPowerPanR(b.pan) * b.gain;
     const float dGainL = gainL * b.delaySend;
     const float dGainR = gainR * b.delaySend;
     const float rGainL = gainL * b.reverbSend;

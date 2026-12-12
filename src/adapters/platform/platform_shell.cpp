@@ -355,6 +355,8 @@ void DelugeApplicationShell::applyIsrCommand(const IsrCommand& cmd) noexcept {
         [&](const SetInputMonitorCmd& c) noexcept { inputMonitorGain_ = std::clamp(c.gain, 0.0f, 1.0f); },
         [&](const SetResampleArmCmd& c) noexcept { if (c.armed) resampler_.arm(); else resampler_.disarm(); },
         [&](const SetFxRackCmd& c) noexcept { applyFxRackCmd(c); },
+        [&](const SetKitAffectEntireCmd& c) noexcept { applyKitAffectEntireCmd(c); },
+        [&](const RecordAutomationCmd& c) noexcept { applyRecordAutomationCmd(c); },
         [&](const AdjustTrackFxCmd& c) noexcept {
             if (auto* s = findTrackSlot(c.trackId)) { s->delaySend = std::clamp(c.delaySend, 0.0f, 0.80f); s->reverbSend = std::clamp(c.reverbSend, 0.0f, 0.80f); }
         },
@@ -374,6 +376,7 @@ void DelugeApplicationShell::drainIsrCommands() noexcept {
 
 bool DelugeApplicationShell::advanceSchedulerBlock(
     core::AbsoluteTick blockStartTick, core::AbsoluteTick endTick) noexcept {
+    if (scheduler_.playing()) applyAutomationPlayback(blockStartTick);
     if (scheduler_.playing() && endTick.value() > tickCursor_.value()) {
         std::array<int, 32> tickets{};
         for (int& t : tickets) {

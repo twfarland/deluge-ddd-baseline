@@ -73,12 +73,26 @@ struct ImportedArpSummary final {
     bool operator==(const ImportedArpSummary&) const = default;
 };
 
+struct ImportedModKnob final {
+    std::string controlsParam;
+    std::string patchAmountFromSource;
+    bool operator==(const ImportedModKnob&) const = default;
+};
+
+struct ImportedParamOverride final {
+    std::string name;
+    std::int32_t value{0};
+    bool hasAutomation{false};
+    bool operator==(const ImportedParamOverride&) const = default;
+};
+
 struct ImportedSongMeta final {
     std::int8_t swingAmount{0};
     std::uint32_t swingInterval{6};
     std::uint8_t rootNote{0};
     bool inKeyMode{true};
     std::uint16_t scaleMask{0x0AB5u};
+    std::string scaleName;
     std::int32_t xScroll{0};
     std::uint32_t xZoom{1};
     bool operator==(const ImportedSongMeta&) const = default;
@@ -163,6 +177,20 @@ struct ImportedPatchSummary final {
     ImportedArpSummary arpeggiator{};
     std::optional<std::uint8_t> midiChannel;
     std::optional<std::uint8_t> cvChannel;
+    std::vector<ImportedModKnob> modKnobs;
+    std::vector<ImportedParamOverride> clipParamOverrides;
+    bool hasAutomation{false};
+    bool clipInKeyMode{true};
+    std::int32_t clipYScroll{0};
+    bool clipIsPlaying{true};
+    bool clipIsSoloing{false};
+    std::int8_t clipColourOffset{0};
+    bool clipAffectEntire{false};
+    std::uint16_t selectedDrumIndex{0};
+    std::vector<std::uint8_t> drumMidiChannels;
+    std::vector<std::uint8_t> drumGateChannels;
+    std::vector<bool> noteRowMuted;
+    std::vector<std::int8_t> noteRowColourOffsets;
     bool operator==(const ImportedPatchSummary&) const = default;
 };
 

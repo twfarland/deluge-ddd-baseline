@@ -1,12 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "sample_looper_engine.hpp"
+#include "fast_dsp_math.hpp"
 #include <algorithm>
 #include <cmath>
 
 namespace deluge::audio {
 namespace {
-
-constexpr double kTwoPi = 6.283185307179586476925286766559;
 
 bool validZone(const MultisampleZone& z) noexcept {
     if (z.minPitch > z.maxPitch || z.asset.channels != 1u || z.asset.totalFrames.value() == 0u) {
@@ -28,8 +27,7 @@ SampleVoiceEngine::SampleVoiceEngine(
     : sampleRate_(sr), zones_(std::move(zones)), cursor_(origin),
       voices_(maxVoices), backupVoices_(maxVoices) {
     for (std::size_t i = 0; i < kOlaGrainSize; ++i) {
-        hannWindow_[i] = static_cast<float>(
-            0.5 * (1.0 - std::cos(kTwoPi * static_cast<double>(i) / static_cast<double>(kOlaGrainSize))));
+        hannWindow_[i] = 0.5f * (1.0f - fastCos2Pif(static_cast<float>(i) / static_cast<float>(kOlaGrainSize)));
     }
 }
 
@@ -114,7 +112,7 @@ std::expected<void, EngineError> SampleVoiceEngine::applyEvent(const core::Sampl
         v.velocityNorm = static_cast<float>(ev.velocity.value()) / 127.0f;
         const double rateScale = static_cast<double>(zone.asset.sampleRate.value()) / sr;
         const double semiDiff = static_cast<double>(ev.pitch.value() - zone.rootPitch + zone.transposeSemi);
-        v.pitchStep = rateScale * std::exp2(semiDiff / 12.0);
+        v.pitchStep = rateScale * static_cast<double>(fastExp2f(static_cast<float>(semiDiff) * (1.0f / 12.0f)));
         const std::uint64_t total = zone.asset.totalFrames.value();
         const std::uint64_t sStart = std::min(zone.sampleStart, total > 0u ? total - 1u : 0u);
         const std::uint64_t sEnd = (zone.sampleEnd == 0u || zone.sampleEnd > total) ? total : zone.sampleEnd;
@@ -177,7 +175,7 @@ void SampleVoiceEngine::stepVoiceSample(
             if (v.readPos >= static_cast<double>(loopEnd)) {
                 const double loopSpan = static_cast<double>(loopEnd - loopStart);
                 v.readPos = static_cast<double>(loopStart) +
-                            std::fmod(v.readPos - static_cast<double>(loopStart), loopSpan);
+                            wrapRange0d(v.readPos - static_cast<double>(loopStart), loopSpan);
             }
         } else if (v.readPos >= static_cast<double>(sEnd)) {
             v.active = false;
@@ -190,8 +188,8 @@ void SampleVoiceEngine::stepVoiceSample(
     }
 
     const float out = sample * v.velocityNorm * zone.gain * v.releaseGain;
-    mixL += out * std::sqrt(0.5f * (1.0f - zone.pan));
-    mixR += out * std::sqrt(0.5f * (1.0f + zone.pan));
+    mixL += out * equalPowerPanL(zone.pan);
+    mixR += out * equalPowerPanR(zone.pan);
 }
 
 std::expected<RenderBlockResult, EngineError> SampleVoiceEngine::renderStereoBlock(
@@ -289,8 +287,8 @@ std::expected<std::size_t, core::media::MediaError> AudioClipLooper::renderStere
     const double trimLen = static_cast<double>(region_.trimLength().value());
     const std::uint64_t trimStart = region_.trimStart().value();
     const double step = region_.timeStretch() ? static_cast<double>(stretchRatio_) : 1.0;
-    const float gainL = std::sqrt(0.5f * (1.0f - pan_)) * gain_;
-    const float gainR = std::sqrt(0.5f * (1.0f + pan_)) * gain_;
+    const float gainL = equalPowerPanL(pan_) * gain_;
+    const float gainR = equalPowerPanR(pan_) * gain_;
 
     for (std::size_t i = 0; i < frameCount; ++i) {
         if (finished_) {
@@ -315,7 +313,7 @@ std::expected<std::size_t, core::media::MediaError> AudioClipLooper::renderStere
         playPos_ += step;
         if (playPos_ >= trimLen) {
             if (region_.looping()) {
-                playPos_ = std::fmod(playPos_, trimLen);
+                playPos_ = wrapRange0d(playPos_, trimLen);
             } else {
                 finished_ = true;
             }

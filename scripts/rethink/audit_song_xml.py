@@ -62,6 +62,16 @@ SUPPORTED_ELEMENTS: frozenset[str] = frozenset({
     "modFX",
     "equalizer",
     "drum",
+    "modKnobs",
+    "modKnob",
+    "params",
+    "param",
+    "automation",
+    "audioClip",
+    "selectedDrumIndex",
+    "sample",
+    "midi",
+    "gate",
 })
 
 SUPPORTED_ATTRIBUTES: frozenset[str] = frozenset({
@@ -73,6 +83,7 @@ SUPPORTED_ATTRIBUTES: frozenset[str] = frozenset({
     "song.swingInterval",
     "song.rootNote",
     "song.key",
+    "song.scale",
     "song.inKeyMode",
     "song.xScroll",
     "song.xZoom",
@@ -177,7 +188,29 @@ SUPPORTED_ATTRIBUTES: frozenset[str] = frozenset({
     "instrumentClip.length",
     "instrumentClip.section",
     "instrumentClip.instrumentPresetName",
+    "instrumentClip.inKeyMode",
+    "instrumentClip.yScroll",
+    "instrumentClip.isPlaying",
+    "instrumentClip.isSoloing",
+    "instrumentClip.colourOffset",
+    "instrumentClip.affectEntire",
+    "audioClip.trackName",
+    "audioClip.length",
+    "audioClip.section",
+    "audioClip.filePath",
+    "modKnob.controlsParam",
+    "modKnob.patchAmountFromSource",
+    "param.name",
+    "param.value",
+    "selectedDrumIndex.value",
+    "sample.fileName",
+    "midi.channel",
+    "midi.note",
+    "gate.channel",
     "noteRow.y",
+    "noteRow.drumIndex",
+    "noteRow.muted",
+    "noteRow.colourOffset",
     "noteRow.length",
     "noteRow.noteDataWithLift",
     "region.id",
@@ -187,33 +220,12 @@ SUPPORTED_ATTRIBUTES: frozenset[str] = frozenset({
     "region.length",
 })
 
-# Remaining Official 4.x XML elements/attributes not yet imported
+# Remaining Official 4.x legacy elements diagnosed rather than hydrated
 OFFICIAL_4X_GAP_ELEMENTS: frozenset[str] = frozenset({
-    "modKnobs",
-    "modKnob",
-    "params",
-    "param",
-    "automation",
-    "audioClip",
     "arrangementOnlyTracks",
-    "selectedDrumIndex",
-    "sample",
-    "midi",
-    "gate",
 })
 
-OFFICIAL_4X_GAP_ATTRIBUTES: frozenset[str] = frozenset({
-    "song.scale",
-    "instrumentClip.inKeyMode",
-    "instrumentClip.yScroll",
-    "instrumentClip.isPlaying",
-    "instrumentClip.isSoloing",
-    "instrumentClip.colourOffset",
-    "instrumentClip.affectEntire",
-    "noteRow.drumIndex",
-    "noteRow.muted",
-    "noteRow.colourOffset",
-})
+OFFICIAL_4X_GAP_ATTRIBUTES: frozenset[str] = frozenset()
 
 # Community-firmware-only tags/attributes deliberately excluded per docs/rethink/scope.md
 COMMUNITY_EXCLUDED_NAMES: frozenset[str] = frozenset({

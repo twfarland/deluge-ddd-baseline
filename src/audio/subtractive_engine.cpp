@@ -7,7 +7,6 @@
 namespace deluge::audio {
 namespace {
 
-constexpr double kTwoPi = 6.283185307179586476925286766559;
 constexpr double kPi = 3.141592653589793238462643383279;
 
 bool isValidWave(Waveform w) noexcept {
@@ -354,8 +353,7 @@ float SubtractiveVoiceEngine::renderOsc1Unison(
         const float w = sampleWave(spec.osc1.waveform, v.unisonPhases[u], spec.osc1.pulseWidth);
         acc += w * invCount;
         outPanBias += w * (norm * invCount) * spec.unisonStereoSpread;
-        v.unisonPhases[u] += static_cast<double>(uHz * invSr);
-        v.unisonPhases[u] -= std::floor(v.unisonPhases[u]);
+        v.unisonPhases[u] = wrapPhase01d(v.unisonPhases[u] + static_cast<double>(uHz * invSr));
     }
     return acc;
 }
@@ -366,8 +364,7 @@ void SubtractiveVoiceEngine::renderVoiceSample(
     const float env1 = stepEnv(v.ampEnv, spec.ampEnv);
     const float env2 = stepEnv(v.modEnv, spec.modEnv);
     const float lfo2Val = sampleWave(spec.lfo2.waveform, v.lfo2Phase, 0.5f);
-    v.lfo2Phase += lfo2Inc;
-    v.lfo2Phase -= std::floor(v.lfo2Phase);
+    v.lfo2Phase = wrapPhase01d(v.lfo2Phase + lfo2Inc);
 
     const ModOffsets mod = evaluateModMatrix(spec, v, env2, lfo1Val, lfo2Val);
 
@@ -396,12 +393,11 @@ void SubtractiveVoiceEngine::renderVoiceSample(
 
     v.osc1Phase += hz1 / sr;
     const bool osc1Wrapped = (v.osc1Phase >= 1.0);
-    v.osc1Phase -= std::floor(v.osc1Phase);
+    v.osc1Phase = wrapPhase01d(v.osc1Phase);
     if (spec.osc2Sync && osc1Wrapped) {
         v.osc2Phase = 0.0;
     } else {
-        v.osc2Phase += hz2 / sr;
-        v.osc2Phase -= std::floor(v.osc2Phase);
+        v.osc2Phase = wrapPhase01d(v.osc2Phase + hz2 / sr);
     }
 
     const float lvl1 = std::clamp(spec.osc1.level - mod.oscMix * 0.5f, 0.0f, 1.0f);
@@ -414,8 +410,8 @@ void SubtractiveVoiceEngine::renderVoiceSample(
 
     const float outSample = filtered * std::clamp(env1 * v.velocityNorm * (1.0f + mod.volume), 0.0f, 2.0f);
     const float pan = std::clamp(spec.pan + mod.pan, -1.0f, 1.0f);
-    mixL += (outSample - unisonPanBias * 0.15f * env1) * std::sqrt(0.5f * (1.0f - pan));
-    mixR += (outSample + unisonPanBias * 0.15f * env1) * std::sqrt(0.5f * (1.0f + pan));
+    mixL += (outSample - unisonPanBias * 0.15f * env1) * equalPowerPanL(pan);
+    mixR += (outSample + unisonPanBias * 0.15f * env1) * equalPowerPanR(pan);
 
     if (v.ampEnv.stage == EnvStage::Idle) v.active = false;
 }
@@ -468,8 +464,7 @@ std::expected<RenderBlockResult, EngineError> SubtractiveVoiceEngine::renderSter
         }
 
         const float lfo1Val = sampleWave(spec.lfo1.waveform, lfo1Phase_, 0.5f);
-        lfo1Phase_ += lfo1Inc;
-        lfo1Phase_ -= std::floor(lfo1Phase_);
+        lfo1Phase_ = wrapPhase01d(lfo1Phase_ + lfo1Inc);
 
         float mixL = 0.0f;
         float mixR = 0.0f;

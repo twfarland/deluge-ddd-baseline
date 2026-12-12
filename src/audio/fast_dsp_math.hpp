@@ -17,11 +17,44 @@ namespace deluge::audio {
 // designed for bare-metal Cortex-A9 VFPv3/NEON real-time audio loops.
 // Eliminates slow libm double pow/exp2/exp/sin/cos/tan/tanh in per-sample paths.
 
+// Branchless floor-to-int for float values within int32 range (no libm floorf call on Cortex-A9 VFPv3).
+inline std::int32_t fastFloorToIntf(float x) noexcept {
+    const auto xi = static_cast<std::int32_t>(x);
+    return xi - static_cast<std::int32_t>(x < static_cast<float>(xi));
+}
+
+inline float fastRoundf(float x) noexcept {
+    return static_cast<float>(fastFloorToIntf(x + 0.5f));
+}
+
+// Wraps an oscillator/LFO phase into [0.0, 1.0) without invoking libm floor() or 64-bit soft float helpers.
+inline double wrapPhase01d(double p) noexcept {
+    if (p >= 0.0 && p < 1.0) return p;
+    if (p >= 1.0 && p < 2.0) return p - 1.0;
+    if (p >= -1.0 && p < 0.0) return p + 1.0;
+    const auto k = static_cast<std::int32_t>(p);
+    double r = p - static_cast<double>(k);
+    if (r < 0.0) r += 1.0;
+    if (r >= 1.0) r -= 1.0;
+    return r;
+}
+
+// Wraps a non-negative offset into [0.0, span) without invoking libm fmod().
+inline double wrapRange0d(double x, double span) noexcept {
+    if (span <= 0.0) return 0.0;
+    if (x >= 0.0 && x < span) return x;
+    if (x >= span && x < 2.0 * span) return x - span;
+    const auto k = static_cast<std::int32_t>(x / span);
+    double r = x - static_cast<double>(k) * span;
+    if (r < 0.0) r += span;
+    if (r >= span) r -= span;
+    return r;
+}
+
 inline float fastExp2f(float x) noexcept {
     const float xc = std::clamp(x, -126.0f, 126.0f);
-    const float fi = std::floor(xc);
-    const auto xi = static_cast<std::int32_t>(fi);
-    const float xf = xc - fi; // [0, 1)
+    const std::int32_t xi = fastFloorToIntf(xc);
+    const float xf = xc - static_cast<float>(xi); // [0, 1)
     const float pow2i = std::bit_cast<float>(static_cast<std::uint32_t>(xi + 127) << 23u);
     const float poly =
         1.0f + xf * (0.69314718f + xf * (0.24022651f + xf * (0.05550411f + xf * 0.01112220f)));
@@ -30,7 +63,7 @@ inline float fastExp2f(float x) noexcept {
 
 // Accurate to < 3.5e-6 (-109 dB THD) for any phase01 (cycles, wraps cleanly).
 inline float fastSin2Pif(float phase01) noexcept {
-    float p = phase01 - std::floor(phase01 + 0.5f); // [-0.5, 0.5)
+    float p = phase01 - static_cast<float>(fastFloorToIntf(phase01 + 0.5f)); // [-0.5, 0.5)
     if (p > 0.25f) p = 0.5f - p;
     else if (p < -0.25f) p = -0.5f - p;
     const float r = p * 6.283185307179586f; // [-pi/2, pi/2]
@@ -60,6 +93,16 @@ inline float fastTanhf(float x) noexcept {
     const float xc = std::clamp(x, -3.0f, 3.0f);
     const float x2 = xc * xc;
     return xc * (27.0f + x2) / (27.0f + 9.0f * x2);
+}
+
+// Constant-power stereo pan law without libm sqrtf errno branches:
+// pan=-1 -> (1, 0), pan=0 -> (0.7071, 0.7071), pan=+1 -> (0, 1), L^2 + R^2 == 1.
+inline float equalPowerPanL(float pan) noexcept {
+    return fastCos2Pif(std::clamp(pan, -1.0f, 1.0f) * 0.125f + 0.125f);
+}
+
+inline float equalPowerPanR(float pan) noexcept {
+    return fastSin2Pif(std::clamp(pan, -1.0f, 1.0f) * 0.125f + 0.125f);
 }
 
 inline float midiSemitoneToHz(float semi, float maxHz) noexcept {

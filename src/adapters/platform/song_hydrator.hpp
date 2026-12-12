@@ -4,6 +4,7 @@
 #include "arpeggiator.hpp"
 #include "cluster_sample_cache.hpp"
 #include "fm_wavetable_engine.hpp"
+#include "live_automation_arranger.hpp"
 #include "musical_feel.hpp"
 #include "official_xml_importer.hpp"
 #include "project.hpp"
@@ -72,6 +73,10 @@ struct HydratedTrackSlot final {
     std::uint8_t midiChannel{0}; // 1..16 for TrackKind::Midi
     std::uint8_t cvChannel{0};   // 1..2 for TrackKind::Cv
     bool soloed{false};
+    bool affectEntire{false};
+    std::int8_t colourOffset{0};
+    std::uint32_t loopLengthTicks{96};
+    RtAutomationLane automation{};
 };
 
 struct HydratedTracksResult final {

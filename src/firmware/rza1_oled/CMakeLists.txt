@@ -121,6 +121,8 @@ add_executable(deluge-ddd-oled.elf
     rza1_oled_dma.cpp
     rza1_board_init.cpp
     rza1_hardware_io.cpp
+    rza1_hw_telemetry.cpp
+    rza1_usb_midi.cpp
     rza1_oled_main.cpp
 )
 

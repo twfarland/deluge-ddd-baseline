@@ -13,9 +13,12 @@ namespace {
 using detail::XmlNode;
 using detail::checkFirmwareVersion;
 using detail::decodeOfficialConditionByte;
+using detail::parseClipExtensions;
 using detail::parseHexU32;
 using detail::parseInt;
+using detail::parseKitPatchSummary;
 using detail::parseSoundPatchSummary;
+using detail::scaleMaskForName;
 using detail::scanCommunityAttributesAndChildren;
 constexpr std::size_t kMaxInputBytes = 1024u * 1024u;
 
@@ -94,16 +97,7 @@ std::expected<std::vector<TrackBuilder>, ImportError> parseInstrumentsSection(
         } else if (inst.name == "kit") {
             auto tid = core::TrackId::create(nextTrackId++);
             if (!tid) return std::unexpected(ImportError::DomainValidationFailed);
-            ImportedPatchSummary patch;
-            if (auto name = inst.attr("name")) patch.name = std::string(*name);
-            if (const auto* sources = inst.firstChild("soundSources")) {
-                for (const auto& snd : sources->children) {
-                    if (snd.name != "sound" && snd.name != "drum") continue;
-                    auto sp = parseSoundPatchSummary(snd);
-                    patch.drumSamplePaths.push_back(std::move(sp.samplePath));
-                    patch.drumChokeGroups.push_back(sp.chokeGroup);
-                }
-            }
+            auto patch = parseKitPatchSummary(inst);
             builders.push_back({*tid, core::TrackKind::Kit, patch.name, std::move(patch), {}});
         } else if (inst.name == "midiChannel") {
             auto tid = core::TrackId::create(nextTrackId++);
@@ -192,6 +186,7 @@ std::expected<core::KitClip, ImportError> parseKitClipNode(
     core::ClipId cid,
     core::TickDuration loopLen,
     std::uint32_t& nextNoteId,
+    ImportedPatchSummary& patch,
     std::vector<ImportDiagnostic>& diagnostics) {
     std::vector<core::KitRow> kitRows;
     std::uint32_t nextRowId = 1;
@@ -208,11 +203,17 @@ std::expected<core::KitClip, ImportError> parseKitClipNode(
             if (!rowLoop || !rid) return std::unexpected(ImportError::DomainValidationFailed);
 
             std::int32_t yVal = static_cast<std::int32_t>(35u + rid->value());
+            if (auto dAttr = rowNode.attr("drumIndex")) {
+                if (auto di = parseInt<std::int32_t>(*dAttr)) yVal = std::clamp<std::int32_t>(36 + *di, 0, 127);
+            }
             if (auto yAttr = rowNode.attr("y")) {
                 auto parsedY = parseInt<std::int32_t>(*yAttr);
                 if (!parsedY) return std::unexpected(ImportError::InvalidAttributeValue);
                 yVal = *parsedY;
             }
+            patch.noteRowMuted.push_back(rowNode.attr("muted").value_or("0") == "1");
+            patch.noteRowColourOffsets.push_back(static_cast<std::int8_t>(
+                std::clamp(parseInt<int>(rowNode.attr("colourOffset").value_or("0")).value_or(0), -120, 120)));
             auto pitch = core::Pitch::create(yVal);
             if (!pitch) return std::unexpected(ImportError::DomainValidationFailed);
 
@@ -255,7 +256,7 @@ std::expected<void, ImportError> parseSessionClips(
     if (!clipsNode) return {};
 
     for (const auto& clipNode : clipsNode->children) {
-        if (clipNode.name != "instrumentClip") continue;
+        if (clipNode.name != "instrumentClip" && clipNode.name != "audioClip") continue;
         scanCommunityAttributesAndChildren(clipNode, diagnostics);
 
         const auto lenInt = parseInt<std::uint32_t>(clipNode.attr("length").value_or(""));
@@ -266,22 +267,29 @@ std::expected<void, ImportError> parseSessionClips(
         auto cid = core::ClipId::create(nextClipId++);
         if (!loopLen || !sid || !cid) return std::unexpected(ImportError::DomainValidationFailed);
 
-        const auto presetName = clipNode.attr("instrumentPresetName").value_or("");
+        const auto presetName = clipNode.name == "audioClip"
+                                    ? clipNode.attr("trackName").value_or(clipNode.attr("instrumentPresetName").value_or(""))
+                                    : clipNode.attr("instrumentPresetName").value_or("");
         auto it = std::find_if(trackBuilders.begin(), trackBuilders.end(),
                                [&](const TrackBuilder& tb) { return tb.name == presetName; });
         if (it == trackBuilders.end()) return std::unexpected(ImportError::DomainValidationFailed);
 
-        if (clipNode.firstChild("params") || clipNode.firstChild("modKnobs")) {
-            it->patch.hasClipOverride = true;
-            diagnostics.push_back({
-                DiagnosticSeverity::Info,
-                DiagnosticCode::ClipPatchOverridePresent,
-                "instrumentClip.params",
-                "Clip-level parameter override detected; preserved as clip-level override without mutating Track base patch"});
+        if (clipNode.name == "audioClip") {
+            if (auto fp = clipNode.attr("filePath"); fp && it->patch.samplePath.empty()) {
+                it->patch.samplePath = std::string(*fp);
+            }
+            parseClipExtensions(clipNode, it->patch, diagnostics);
+            auto emptyClip = core::Clip::create(*cid, *loopLen, {});
+            if (!emptyClip) return std::unexpected(ImportError::DomainValidationFailed);
+            it->clips.push_back(core::SynthClip{std::move(*emptyClip)});
+            findOrAddSection(*sid).clipIds.push_back(*cid);
+            continue;
         }
 
+        parseClipExtensions(clipNode, it->patch, diagnostics);
+
         if (it->kind == core::TrackKind::Kit) {
-            auto kc = parseKitClipNode(clipNode, *cid, *loopLen, nextNoteId, diagnostics);
+            auto kc = parseKitClipNode(clipNode, *cid, *loopLen, nextNoteId, it->patch, diagnostics);
             if (!kc) return std::unexpected(kc.error());
             it->clips.push_back(std::move(*kc));
         } else {
@@ -386,6 +394,10 @@ ImportedSongMeta parseSongMeta(const XmlNode& root) noexcept {
         meta.rootNote = static_cast<std::uint8_t>(std::clamp(parseInt<int>(*key).value_or(0), 0, 11));
     }
     if (auto ik = root.attr("inKeyMode")) meta.inKeyMode = (*ik == "1" || *ik == "true");
+    if (auto sc = root.attr("scale")) {
+        meta.scaleName = std::string(*sc);
+        meta.scaleMask = scaleMaskForName(*sc);
+    }
     if (auto xs = root.attr("xScroll")) meta.xScroll = parseInt<std::int32_t>(*xs).value_or(0);
     if (auto xz = root.attr("xZoom")) meta.xZoom = static_cast<std::uint32_t>(std::max(1, parseInt<int>(*xz).value_or(1)));
     if (const auto* modeNotes = root.firstChild("modeNotes")) {

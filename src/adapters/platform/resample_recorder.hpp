@@ -28,10 +28,13 @@ public:
     void arm() noexcept;
     void disarm() noexcept;
     void captureBlock(audio::StereoBufferView src) noexcept;
+    void overdubBlock(audio::StereoBufferView src, std::size_t startFrame, float overdubMix = 1.0f) noexcept;
 
     [[nodiscard]] bool armed() const noexcept { return armed_; }
     [[nodiscard]] std::size_t recordedFrames() const noexcept { return written_; }
     [[nodiscard]] std::size_t capacityFrames() const noexcept { return bufL_.size(); }
+    [[nodiscard]] std::span<const float> recordedLeft() const noexcept { return {bufL_.data(), written_}; }
+    [[nodiscard]] std::span<const float> recordedRight() const noexcept { return {bufR_.data(), written_}; }
 
     // Non-RT main-loop flush to sandboxed stereo 16-bit WAV file.
     std::expected<std::string, ResampleError> flushToSandboxedWav(

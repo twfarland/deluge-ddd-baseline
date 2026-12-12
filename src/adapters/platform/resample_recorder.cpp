@@ -39,6 +39,21 @@ void StereoResampleRecorder::captureBlock(audio::StereoBufferView src) noexcept 
     if (written_ >= bufL_.size()) armed_ = false;
 }
 
+void StereoResampleRecorder::overdubBlock(
+    audio::StereoBufferView src, std::size_t startFrame, float overdubMix) noexcept {
+    if (startFrame >= bufL_.size()) return;
+    const float mix = std::isfinite(overdubMix) ? std::clamp(overdubMix, 0.0f, 1.0f) : 1.0f;
+    const std::size_t avail = bufL_.size() - startFrame;
+    const std::size_t count = std::min({avail, src.left.size(), src.right.size()});
+    for (std::size_t i = 0; i < count; ++i) {
+        const float inL = std::isfinite(src.left[i]) ? src.left[i] : 0.0f;
+        const float inR = std::isfinite(src.right[i]) ? src.right[i] : 0.0f;
+        bufL_[startFrame + i] = std::clamp(bufL_[startFrame + i] + inL * mix, -1.0f, 1.0f);
+        bufR_[startFrame + i] = std::clamp(bufR_[startFrame + i] + inR * mix, -1.0f, 1.0f);
+    }
+    written_ = std::max(written_, startFrame + count);
+}
+
 std::expected<std::string, ResampleError> StereoResampleRecorder::flushToSandboxedWav(
     std::string_view fileName, const SdPathPolicy& policy, PlatformStorageBackend& storage) const {
     if (written_ == 0u || fileName.empty()) return std::unexpected(ResampleError::NothingRecorded);

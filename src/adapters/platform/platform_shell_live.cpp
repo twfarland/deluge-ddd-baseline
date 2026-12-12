@@ -9,6 +9,70 @@ bool DelugeApplicationShell::isTrackSoloed(std::size_t trackIndex) const noexcep
     return tracks_[trackIndex].soloed;
 }
 
+bool DelugeApplicationShell::isTrackAffectEntire(std::size_t trackIndex) const noexcept {
+    if (trackIndex >= tracks_.size()) return false;
+    return tracks_[trackIndex].affectEntire;
+}
+
+std::size_t DelugeApplicationShell::trackAutomationCount(std::size_t trackIndex) const noexcept {
+    if (trackIndex >= tracks_.size()) return 0u;
+    return tracks_[trackIndex].automation.count();
+}
+
+void DelugeApplicationShell::applyKitAffectEntireCmd(const SetKitAffectEntireCmd& c) noexcept {
+    if (auto* target = findTrackSlot(c.trackId)) {
+        target->affectEntire = c.affectEntire;
+    }
+}
+
+void DelugeApplicationShell::applyRecordAutomationCmd(const RecordAutomationCmd& c) noexcept {
+    if (auto* target = findTrackSlot(c.trackId)) {
+        const std::uint32_t loopLen = std::max<std::uint32_t>(1u, target->loopLengthTicks);
+        target->automation.recordPoint(c.tickModLoop % loopLen, c.param, c.value01);
+    }
+}
+
+void DelugeApplicationShell::applyAutomationPlayback(core::AbsoluteTick tick) noexcept {
+    for (auto& s : tracks_) {
+        if (s.automation.count() == 0u) continue;
+        const std::uint32_t loopLen = std::max<std::uint32_t>(1u, s.loopLengthTicks);
+        const auto pos = static_cast<std::uint32_t>(tick.value() % loopLen);
+        bool filterDirty = false;
+        if (auto v = s.automation.sampleAtTick(pos, AutomationParam::LpfCutoff)) {
+            s.liveCutoff = std::clamp(*v, 0.02f, 0.99f);
+            filterDirty = true;
+        }
+        if (auto v = s.automation.sampleAtTick(pos, AutomationParam::LpfResonance)) {
+            s.liveResonance = std::clamp(*v, 0.0f, 0.92f);
+            filterDirty = true;
+        }
+        if (auto v = s.automation.sampleAtTick(pos, AutomationParam::HpfCutoff)) {
+            s.liveHpfCutoff = std::clamp(*v, 0.0f, 0.98f);
+            filterDirty = true;
+        }
+        if (filterDirty) {
+            if (auto* sub = std::get_if<audio::SubtractiveVoiceEngine>(&s.engine)) {
+                sub->setLiveDualFilter(s.liveCutoff, s.liveResonance, s.liveHpfCutoff, s.liveHpfResonance);
+            }
+        }
+        if (auto v = s.automation.sampleAtTick(pos, AutomationParam::DelaySend)) {
+            s.delaySend = std::clamp(*v, 0.0f, 0.80f);
+        }
+        if (auto v = s.automation.sampleAtTick(pos, AutomationParam::ReverbSend)) {
+            s.reverbSend = std::clamp(*v, 0.0f, 0.80f);
+        }
+        if (auto v = s.automation.sampleAtTick(pos, AutomationParam::SidechainSend)) {
+            s.sidechainSend = std::clamp(*v, 0.0f, 1.0f);
+        }
+        if (auto v = s.automation.sampleAtTick(pos, AutomationParam::Pan)) {
+            s.pan = std::clamp(*v * 2.0f - 1.0f, -1.0f, 1.0f);
+        }
+        if (auto v = s.automation.sampleAtTick(pos, AutomationParam::Gain)) {
+            s.gain = std::clamp(*v, 0.0f, 1.0f);
+        }
+    }
+}
+
 void DelugeApplicationShell::applyTrackSoloCmd(const SetTrackSoloCmd& c) noexcept {
     if (auto* target = findTrackSlot(c.trackId)) {
         target->soloed = c.solo;
@@ -68,6 +132,14 @@ std::expected<bool, LiveEditError> DelugeApplicationShell::toggleClipStepLive(
     if (!res) return std::unexpected(res.error());
     if (!syncProjectToScheduler()) return std::unexpected(LiveEditError::DomainRejected);
     return *res;
+}
+
+std::expected<void, LiveEditError> DelugeApplicationShell::editStepNoteParamsLive(
+    std::size_t trackIndex, std::uint8_t stepCol16, std::int32_t midiPitch, const StepParamEdit& edit) {
+    auto res = editor_.editStepNoteParams(trackIndex, stepCol16, midiPitch, edit);
+    if (!res) return std::unexpected(res.error());
+    if (!syncProjectToScheduler()) return std::unexpected(LiveEditError::DomainRejected);
+    return {};
 }
 
 std::expected<void, LiveEditError> DelugeApplicationShell::undoLiveEdit() {

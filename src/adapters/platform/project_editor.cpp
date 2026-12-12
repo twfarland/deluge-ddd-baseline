@@ -104,6 +104,58 @@ std::expected<bool, LiveEditError> LiveProjectEditor::toggleClipStep(
     return !removed;
 }
 
+std::expected<void, LiveEditError> LiveProjectEditor::editStepNoteParams(
+    std::size_t trackIndex, std::uint8_t stepCol16, std::int32_t midiPitch, const StepParamEdit& edit) {
+    if (trackIndex >= project_->tracks().size() || project_->tracks()[trackIndex].clips().empty()) {
+        return std::unexpected(LiveEditError::InvalidTrack);
+    }
+    if (stepCol16 >= 16u) return std::unexpected(LiveEditError::InvalidStep);
+    auto pitch = core::Pitch::create(std::clamp<std::int32_t>(midiPitch, 0, 127));
+    if (!pitch) return std::unexpected(LiveEditError::InvalidPitch);
+
+    const auto& track = project_->tracks()[trackIndex];
+    const auto* sc = std::get_if<core::SynthClip>(&track.clips()[0]);
+    if (!sc) return std::unexpected(LiveEditError::DomainRejected);
+
+    const std::uint32_t loopLen = std::max<std::uint32_t>(1u, sc->clip.loopLength().value());
+    std::vector<core::Note> updated;
+    updated.reserve(sc->clip.notes().size());
+    bool found = false;
+    for (const auto& n : sc->clip.notes()) {
+        const std::uint8_t col = static_cast<std::uint8_t>((n.onset().value() * 16u) / loopLen) & 15u;
+        if (!found && col == stepCol16 && n.pitch() == *pitch) {
+            found = true;
+            core::Velocity vel = n.velocity();
+            if (edit.velocity) {
+                auto v = core::Velocity::create(std::clamp<std::uint8_t>(*edit.velocity, 1u, 127u));
+                if (!v) return std::unexpected(LiveEditError::DomainRejected);
+                vel = *v;
+            }
+            core::Articulation art = n.articulation();
+            if (edit.durationTicks) {
+                auto dur = core::TickDuration::create(std::max<std::uint32_t>(1u, *edit.durationTicks));
+                if (!dur) return std::unexpected(LiveEditError::DomainRejected);
+                art = core::FiniteGate{*dur};
+            }
+            const core::Condition cond = edit.condition.value_or(n.condition());
+            auto replaced = core::Note::create(n.id(), n.onset(), n.pitch(), vel, art, cond);
+            if (!replaced) return std::unexpected(LiveEditError::DomainRejected);
+            updated.push_back(*replaced);
+        } else {
+            updated.push_back(n);
+        }
+    }
+    if (!found) return std::unexpected(LiveEditError::InvalidStep);
+
+    auto newClip = core::Clip::create(sc->clip.id(), sc->clip.loopLength(), updated);
+    if (!newClip) return std::unexpected(LiveEditError::DomainRejected);
+    auto change = core::replaceProjectClip(*project_, track.id(), core::SynthClip{std::move(*newClip)});
+    if (!change) return std::unexpected(LiveEditError::DomainRejected);
+    project_.emplace(change->after);
+    pushUndo(std::move(*change));
+    return {};
+}
+
 std::expected<core::ClipId, LiveEditError> LiveProjectEditor::cloneFirstClip(std::size_t trackIndex) {
     if (trackIndex >= project_->tracks().size() || project_->tracks()[trackIndex].clips().empty()) {
         return std::unexpected(LiveEditError::InvalidTrack);

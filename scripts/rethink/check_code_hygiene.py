@@ -20,6 +20,15 @@ from pathlib import Path
 
 FORBIDDEN_CORE_RE = re.compile(r"deluge/|ModelStack|currentSong|FatFs|RZA1")
 FORBIDDEN_FIRMWARE_RE = re.compile(r"ModelStack|currentSong")
+FORBIDDEN_GOTO_RE = re.compile(r"\bgoto\b")
+FORBIDDEN_RAW_ALLOC_RE = re.compile(r"\b(?:malloc|calloc|realloc|free)\s*\(|\bnew\s+[A-Za-z_:]")
+
+
+def strip_comments_and_strings(text: str) -> str:
+    text = re.sub(r"/\*.*?\*/", "", text, flags=re.S)
+    text = re.sub(r"//[^\n]*", "", text)
+    text = re.sub(r'"(?:\\.|[^"\\])*"', '""', text)
+    return text
 
 
 def count_signature_params(sig: str) -> int:
@@ -120,6 +129,11 @@ def main(argv: list[str] | None = None) -> int:
                 errors.append(f"FORBIDDEN_SYMBOL in {rel}")
         elif not rel.startswith("src/adapters/dsp/") and FORBIDDEN_CORE_RE.search(text):
             errors.append(f"FORBIDDEN_SYMBOL in {rel}")
+        stripped = strip_comments_and_strings(text)
+        if FORBIDDEN_GOTO_RE.search(stripped):
+            errors.append(f"FORBIDDEN_GOTO in {rel}")
+        if FORBIDDEN_RAW_ALLOC_RE.search(stripped):
+            errors.append(f"FORBIDDEN_RAW_ALLOC in {rel}")
         if line_count > args.max_file_lines:
             errors.append(f"FILE_TOO_LARGE: {rel} ({line_count} > {args.max_file_lines} lines)")
         if f.suffix in (".cpp", ".c"):

@@ -198,6 +198,15 @@ void parseSoundSubNodes(const XmlNode& soundNode, ImportedPatchSummary& patch) {
             if (!pc.source.empty() && !pc.destination.empty()) patch.patchCables.push_back(std::move(pc));
         }
     }
+    if (const auto* knobs = soundNode.firstChild("modKnobs")) {
+        for (const auto& k : knobs->children) {
+            if (k.name != "modKnob") continue;
+            ImportedModKnob mk{};
+            if (auto cp = k.attr("controlsParam")) mk.controlsParam = std::string(*cp);
+            if (auto ps = k.attr("patchAmountFromSource")) mk.patchAmountFromSource = std::string(*ps);
+            if (!mk.controlsParam.empty()) patch.modKnobs.push_back(std::move(mk));
+        }
+    }
 }
 
 void parseSampleRangesNode(const XmlNode& ranges, ImportedPatchSummary& patch) {
@@ -249,6 +258,108 @@ ImportedPatchSummary parseSoundPatchSummary(const XmlNode& soundNode) {
     parseSoundSubNodes(soundNode, patch);
     if (const auto* params = soundNode.firstChild("defaultParams")) parseDefaultParamsNode(*params, patch);
     return patch;
+}
+
+ImportedPatchSummary parseKitPatchSummary(const XmlNode& kitNode) {
+    ImportedPatchSummary patch;
+    if (auto name = kitNode.attr("name")) patch.name = std::string(*name);
+    if (const auto* sel = kitNode.firstChild("selectedDrumIndex")) {
+        if (auto idx = sel->attr("value")) {
+            patch.selectedDrumIndex = static_cast<std::uint16_t>(std::max(0, parseInt<int>(*idx).value_or(0)));
+        }
+    }
+    if (const auto* sources = kitNode.firstChild("soundSources")) {
+        for (const auto& snd : sources->children) {
+            if (snd.name == "sound" || snd.name == "drum") {
+                auto sp = parseSoundPatchSummary(snd);
+                if (const auto* samp = snd.firstChild("sample"); samp && sp.samplePath.empty()) {
+                    if (auto fn = samp->attr("fileName")) sp.samplePath = std::string(*fn);
+                }
+                patch.drumSamplePaths.push_back(std::move(sp.samplePath));
+                patch.drumChokeGroups.push_back(sp.chokeGroup);
+            } else if (snd.name == "sample") {
+                patch.drumSamplePaths.push_back(std::string(snd.attr("fileName").value_or("")));
+                patch.drumChokeGroups.push_back(0u);
+            } else if (snd.name == "midi") {
+                const auto ch = static_cast<std::uint8_t>(
+                    std::clamp(parseInt<int>(snd.attr("channel").value_or("1")).value_or(1), 1, 16));
+                patch.drumMidiChannels.push_back(ch);
+            } else if (snd.name == "gate") {
+                const auto ch = static_cast<std::uint8_t>(
+                    std::clamp(parseInt<int>(snd.attr("channel").value_or("1")).value_or(1), 1, 4));
+                patch.drumGateChannels.push_back(ch);
+            }
+        }
+    }
+    parseSoundSubNodes(kitNode, patch);
+    return patch;
+}
+
+void parseClipExtensions(
+    const XmlNode& clipNode,
+    ImportedPatchSummary& patch,
+    std::vector<ImportDiagnostic>& diagnostics) {
+    if (auto ik = clipNode.attr("inKeyMode")) patch.clipInKeyMode = (*ik == "1" || *ik == "true");
+    if (auto ys = clipNode.attr("yScroll")) patch.clipYScroll = parseInt<std::int32_t>(*ys).value_or(0);
+    if (auto ip = clipNode.attr("isPlaying")) patch.clipIsPlaying = (*ip == "1" || *ip == "true");
+    if (auto is = clipNode.attr("isSoloing")) patch.clipIsSoloing = (*is == "1" || *is == "true");
+    if (auto co = clipNode.attr("colourOffset")) {
+        patch.clipColourOffset = static_cast<std::int8_t>(std::clamp(parseInt<int>(*co).value_or(0), -120, 120));
+    }
+    if (auto ae = clipNode.attr("affectEntire")) patch.clipAffectEntire = (*ae == "1" || *ae == "true");
+    if (const auto* sel = clipNode.firstChild("selectedDrumIndex")) {
+        if (auto v = sel->attr("value")) {
+            patch.selectedDrumIndex = static_cast<std::uint16_t>(std::max(0, parseInt<int>(*v).value_or(0)));
+        }
+    }
+    if (const auto* autoNode = clipNode.firstChild("automation")) {
+        (void)autoNode;
+        patch.hasAutomation = true;
+    }
+    if (const auto* knobs = clipNode.firstChild("modKnobs")) {
+        for (const auto& k : knobs->children) {
+            if (k.name != "modKnob") continue;
+            ImportedModKnob mk{};
+            if (auto cp = k.attr("controlsParam")) mk.controlsParam = std::string(*cp);
+            if (auto ps = k.attr("patchAmountFromSource")) mk.patchAmountFromSource = std::string(*ps);
+            if (!mk.controlsParam.empty()) patch.modKnobs.push_back(std::move(mk));
+        }
+    }
+    if (const auto* params = clipNode.firstChild("params")) {
+        for (const auto& p : params->children) {
+            if (p.name == "param") {
+                ImportedParamOverride po{};
+                if (auto nm = p.attr("name")) po.name = std::string(*nm);
+                if (auto vl = p.attr("value")) po.value = parseOfficialParamInt32(*vl).value_or(0);
+                po.hasAutomation = (p.firstChild("automation") != nullptr);
+                if (po.hasAutomation) patch.hasAutomation = true;
+                patch.clipParamOverrides.push_back(std::move(po));
+            } else if (p.name == "automation") {
+                patch.hasAutomation = true;
+            }
+        }
+    }
+    if (clipNode.firstChild("params") || clipNode.firstChild("modKnobs")) {
+        patch.hasClipOverride = true;
+        diagnostics.push_back({
+            DiagnosticSeverity::Info,
+            DiagnosticCode::ClipPatchOverridePresent,
+            "instrumentClip.params",
+            "Clip-level parameter override detected; preserved as clip-level override without mutating Track base patch"});
+    }
+}
+
+std::uint16_t scaleMaskForName(std::string_view name) noexcept {
+    if (name == "major" || name == "MAJOR") return 0x0AB5u;
+    if (name == "minor" || name == "MINOR") return 0x05ADu;
+    if (name == "dorian" || name == "DORIAN") return 0x06ADu;
+    if (name == "phrygian" || name == "PHRYGIAN") return 0x05ABu;
+    if (name == "lydian" || name == "LYDIAN") return 0x0AD5u;
+    if (name == "mixolydian" || name == "MIXOLYDIAN") return 0x06B5u;
+    if (name == "locrian" || name == "LOCRIAN") return 0x056Bu;
+    if (name == "pentatonicMinor" || name == "PENTATONIC_MINOR") return 0x04A9u;
+    if (name == "chromatic" || name == "CHROMATIC") return 0x0FFFu;
+    return 0x0AB5u;
 }
 
 } // namespace deluge::adapters::persistence::detail

@@ -313,11 +313,32 @@ bool appendSessionClipsXml(
             !appendStr(out, "\" length=\"", maxBytes) ||
             !appendStr(out, std::to_string(loopLen.value()), maxBytes) ||
             !appendStr(out, "\" section=\"", maxBytes) ||
-            !appendStr(out, std::to_string(ref.sectionId), maxBytes) ||
-            !appendStr(out, "\">\n", maxBytes)) {
+            !appendStr(out, std::to_string(ref.sectionId), maxBytes)) {
             return false;
         }
-        if (patch.hasClipOverride && !appendStr(out, "      <params />\n", maxBytes)) return false;
+        if (patch.clipColourOffset != 0 &&
+            (!appendStr(out, "\" colourOffset=\"", maxBytes) ||
+             !appendStr(out, std::to_string(patch.clipColourOffset), maxBytes))) {
+            return false;
+        }
+        if (patch.clipAffectEntire && !appendStr(out, "\" affectEntire=\"1", maxBytes)) {
+            return false;
+        }
+        if (!appendStr(out, "\">\n", maxBytes)) {
+            return false;
+        }
+        if (!patch.modKnobs.empty()) {
+            if (!appendStr(out, "      <modKnobs>\n", maxBytes)) return false;
+            for (const auto& mk : patch.modKnobs) {
+                if (!appendStr(out, "        <modKnob controlsParam=\"", maxBytes) ||
+                    !appendEscaped(out, mk.controlsParam, maxBytes) ||
+                    !appendStr(out, "\" />\n", maxBytes)) return false;
+            }
+            if (!appendStr(out, "      </modKnobs>\n", maxBytes)) return false;
+        }
+        if (patch.hasClipOverride && patch.modKnobs.empty() && !appendStr(out, "      <params />\n", maxBytes)) {
+            return false;
+        }
         if (!appendClipNoteRowsXml(out, *ref.clipDef, maxBytes) ||
             !appendStr(out, "    </instrumentClip>\n", maxBytes)) {
             return false;

@@ -69,12 +69,13 @@ void StereoDelayFx::reset() noexcept {
 std::expected<void, FxError> StereoDelayFx::processInPlace(StereoBufferView io) noexcept {
     if (io.left.size() != io.right.size()) return std::unexpected(FxError::BufferMismatch);
     const std::size_t cap = bufL_.size();
-    const std::size_t delay = params_.delayFrames;
+    const std::size_t delay = (params_.delayFrames >= cap) ? 0u : params_.delayFrames;
     const float fb = params_.feedback;
     const float mix = params_.mix;
+    const float dry = 1.0f - mix;
+    std::size_t readPos = (writePos_ >= delay) ? (writePos_ - delay) : (writePos_ + cap - delay);
 
     for (std::size_t i = 0; i < io.left.size(); ++i) {
-        const std::size_t readPos = (writePos_ + cap - (delay % cap)) % cap;
         const float dl = bufL_[readPos];
         const float dr = bufR_[readPos];
         const float inL = io.left[i];
@@ -97,9 +98,10 @@ std::expected<void, FxError> StereoDelayFx::processInPlace(StereoBufferView io) 
             bufR_[writePos_] = std::clamp(inR + fbR * fb, -2.0f, 2.0f);
         }
 
-        io.left[i] = inL * (1.0f - mix) + dl * mix;
-        io.right[i] = inR * (1.0f - mix) + dr * mix;
-        writePos_ = (writePos_ + 1u) % cap;
+        io.left[i] = inL * dry + dl * mix;
+        io.right[i] = inR * dry + dr * mix;
+        if (++readPos >= cap) readPos = 0u;
+        if (++writePos_ >= cap) writePos_ = 0u;
     }
     return {};
 }
@@ -139,13 +141,15 @@ std::expected<void, FxError> StereoModFx::processInPlace(StereoBufferView io) no
 
     const double sr = static_cast<double>(sampleRate_.value());
     const double lfoInc = static_cast<double>(params_.rateHz) / sr;
-    const std::size_t cap = delayL_.size();
+    constexpr std::size_t kDelayCap = 2048u;
+    constexpr std::size_t kDelayMask = kDelayCap - 1u;
+    const float msToFrames = static_cast<float>(sr) * 0.001f;
+    const float maxDelayF = static_cast<float>(kDelayCap - 2u);
 
     for (std::size_t i = 0; i < io.left.size(); ++i) {
         const float lfoL = 0.5f + 0.5f * fastSin2Pif(static_cast<float>(lfoPhase_));
         const float lfoR = 0.5f + 0.5f * fastCos2Pif(static_cast<float>(lfoPhase_));
-        lfoPhase_ += lfoInc;
-        lfoPhase_ -= std::floor(lfoPhase_);
+        lfoPhase_ = wrapPhase01d(lfoPhase_ + lfoInc);
 
         const float inL = io.left[i];
         const float inR = io.right[i];
@@ -170,16 +174,14 @@ std::expected<void, FxError> StereoModFx::processInPlace(StereoBufferView io) no
         } else {
             const float baseMs = (params_.mode == ModFxMode::Chorus) ? 12.0f : 1.5f;
             const float modMs = (params_.mode == ModFxMode::Chorus) ? 6.0f : 3.5f;
-            const float dL = std::clamp((baseMs + modMs * lfoL * params_.depth) * static_cast<float>(sr) / 1000.0f,
-                                        1.0f, static_cast<float>(cap - 2u));
-            const float dR = std::clamp((baseMs + modMs * lfoR * params_.depth) * static_cast<float>(sr) / 1000.0f,
-                                        1.0f, static_cast<float>(cap - 2u));
+            const float dL = std::clamp((baseMs + modMs * lfoL * params_.depth) * msToFrames, 1.0f, maxDelayF);
+            const float dR = std::clamp((baseMs + modMs * lfoR * params_.depth) * msToFrames, 1.0f, maxDelayF);
 
             const auto readInterp = [&](const std::vector<float>& buf, float d) noexcept {
                 const std::size_t dInt = static_cast<std::size_t>(d);
                 const float frac = d - static_cast<float>(dInt);
-                const std::size_t p0 = (writePos_ + cap - dInt) % cap;
-                const std::size_t p1 = (p0 + cap - 1u) % cap;
+                const std::size_t p0 = (writePos_ - dInt) & kDelayMask;
+                const std::size_t p1 = (p0 - 1u) & kDelayMask;
                 return buf[p0] + (buf[p1] - buf[p0]) * frac;
             };
 
@@ -190,7 +192,7 @@ std::expected<void, FxError> StereoModFx::processInPlace(StereoBufferView io) no
             delayR_[writePos_] = std::clamp(inR + wetR * fb, -2.0f, 2.0f);
             io.left[i] = inL * (1.0f - params_.mix) + wetL * params_.mix;
             io.right[i] = inR * (1.0f - params_.mix) + wetR * params_.mix;
-            writePos_ = (writePos_ + 1u) % cap;
+            writePos_ = (writePos_ + 1u) & kDelayMask;
         }
     }
     return {};
@@ -242,7 +244,7 @@ float StereoReverbFx::processComb(Comb& c, float in, float feedback, float damp)
     const float out = c.buf[c.idx];
     c.filterStore = out * (1.0f - damp) + c.filterStore * damp;
     c.buf[c.idx] = std::clamp(in + c.filterStore * feedback, -2.0f, 2.0f);
-    c.idx = (c.idx + 1u) % c.buf.size();
+    if (++c.idx >= c.buf.size()) c.idx = 0u;
     return out;
 }
 
@@ -250,7 +252,7 @@ float StereoReverbFx::processAllpass(Allpass& a, float in) noexcept {
     const float bufOut = a.buf[a.idx];
     const float out = -in + bufOut;
     a.buf[a.idx] = std::clamp(in + bufOut * 0.5f, -2.0f, 2.0f);
-    a.idx = (a.idx + 1u) % a.buf.size();
+    if (++a.idx >= a.buf.size()) a.idx = 0u;
     return out;
 }
 
@@ -283,8 +285,9 @@ std::expected<void, FxError> StereoReverbFx::processInPlace(StereoBufferView io)
 ToneAndGritFx::ToneAndGritFx(core::SampleRate sr, ToneAndGritParams params) noexcept
     : sampleRate_(sr), params_(params) {
     const float srf = static_cast<float>(sr.value());
-    lowCoeff_ = std::clamp(1.0f - std::exp(-static_cast<float>(kTwoPi) * 200.0f / srf), 0.001f, 0.5f);
-    highCoeff_ = std::clamp(1.0f - std::exp(-static_cast<float>(kTwoPi) * 3000.0f / srf), 0.01f, 0.9f);
+    constexpr float kLog2E = 1.4426950408889634f;
+    lowCoeff_ = std::clamp(1.0f - fastExp2f(-static_cast<float>(kTwoPi) * 200.0f * kLog2E / srf), 0.001f, 0.5f);
+    highCoeff_ = std::clamp(1.0f - fastExp2f(-static_cast<float>(kTwoPi) * 3000.0f * kLog2E / srf), 0.01f, 0.9f);
 }
 
 std::expected<ToneAndGritFx, FxError> ToneAndGritFx::create(
@@ -310,19 +313,20 @@ std::expected<void, FxError> ToneAndGritFx::processInPlace(StereoBufferView io) 
     if (io.left.size() != io.right.size()) return std::unexpected(FxError::BufferMismatch);
     const float drive = 1.0f + params_.saturationDrive * 5.0f;
     const float steps = static_cast<float>(1u << params_.bitDepth);
+    const float invSteps = 1.0f / steps;
 
     for (std::size_t i = 0; i < io.left.size(); ++i) {
         if (holdCounter_ == 0u) {
             heldL_ = io.left[i];
             heldR_ = io.right[i];
         }
-        holdCounter_ = static_cast<std::uint8_t>((holdCounter_ + 1u) % params_.decimateFactor);
+        if (++holdCounter_ >= params_.decimateFactor) holdCounter_ = 0u;
         float xL = heldL_;
         float xR = heldR_;
 
         if (params_.bitDepth < 16u) {
-            xL = std::round(xL * steps) / steps;
-            xR = std::round(xR * steps) / steps;
+            xL = fastRoundf(xL * steps) * invSteps;
+            xR = fastRoundf(xR * steps) * invSteps;
         }
         if (params_.saturationDrive > 0.0f) {
             xL = fastTanhf(xL * drive);
@@ -393,7 +397,7 @@ std::expected<void, FxError> LiveStutterFx::processInPlace(StereoBufferView io) 
         } else {
             io.left[i] = bufL_[pos_];
             io.right[i] = bufR_[pos_];
-            pos_ = (pos_ + 1u) % loopFrames_;
+            if (++pos_ >= loopFrames_) pos_ = 0u;
         }
     }
     return {};
@@ -463,8 +467,7 @@ float MetronomeClickFx::nextSample(double sampleRate) noexcept {
     if (!enabled_ || remainingFrames_ == 0u || sampleRate <= 0.0) return 0.0f;
     const float env = static_cast<float>(remainingFrames_) / 440.0f;
     const float s = fastSin2Pif(static_cast<float>(phase_)) * gain_ * std::min(1.0f, env);
-    phase_ += freqHz_ / sampleRate;
-    phase_ -= std::floor(phase_);
+    phase_ = wrapPhase01d(phase_ + freqHz_ / sampleRate);
     --remainingFrames_;
     return s;
 }

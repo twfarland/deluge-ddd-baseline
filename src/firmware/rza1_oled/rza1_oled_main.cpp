@@ -15,6 +15,7 @@
  * If not, see <https://www.gnu.org/licenses/>.
  */
 
+#include "button_led_matrix.hpp"
 #include "deluge_ui_controller.hpp"
 #include "din_midi_stream.hpp"
 #include "fatfs_sandbox_storage.hpp"
@@ -25,9 +26,12 @@
 #include "platform_shell.hpp"
 #include "preset_browser.hpp"
 #include "rza1_board_init.hpp"
+#include "rza1_demo_song.hpp"
 #include "rza1_hardware_io.hpp"
+#include "rza1_hw_telemetry.hpp"
 #include "rza1_oled_dma.hpp"
 #include "rza1_uart_dma.hpp"
+#include "rza1_usb_midi.hpp"
 
 #include <algorithm>
 #include <array>
@@ -58,8 +62,6 @@ using deluge::firmware::rza1::FatFsSandboxedStorageBackend;
 using deluge::firmware::rza1::HardwareEncoderBank;
 using deluge::firmware::rza1::SsiAudioDmaPump;
 
-constexpr uint8_t kPicSetLedOff = 152;
-constexpr uint8_t kPicSetLedOn = 188;
 constexpr uint8_t kPicRespNextPadOff = 252;
 constexpr uint8_t kPicRespNoPresses = 254;
 constexpr uint8_t kPicPadButtonsEnd = 180;
@@ -80,13 +82,13 @@ constexpr uint8_t kBtnSong = buttonCode(7, 0);
 constexpr uint8_t kBtnKeyboard = buttonCode(5, 2);
 constexpr uint8_t kBtnAffectEntire = buttonCode(5, 1);
 
-constexpr uint8_t kLedPlay = static_cast<uint8_t>(3u * 9u + 8u);
-constexpr uint8_t kLedLoad = static_cast<uint8_t>(1u * 9u + 6u);
-
 struct FirmwareRuntime final {
 	FatFsSandboxedStorageBackend storage{};
 	SsiAudioDmaPump audioPump{};
 	HardwareEncoderBank encoders{};
+	deluge::firmware::rza1::TriggerClockFollower trigClock{};
+	deluge::firmware::rza1::BatteryAdcMonitor battery{};
+	deluge::firmware::rza1::UsbMidiDeviceHal usbMidi{};
 	io::DinMidiByteParser midiInParser{};
 	io::MidiCcLearnTable ccLearn{};
 	io::ExternalMidiClockFollower clockFollower{};
@@ -95,6 +97,7 @@ struct FirmwareRuntime final {
 	std::unique_ptr<platform::DelugeApplicationShell> shell;
 
 	ui::DelugeUiController ui{};
+	ui::ButtonLedMatrix buttonLeds{};
 	ui::OledMenuSnapshot menuParams{};
 	std::vector<std::string> songFiles;
 	std::size_t selectedSongIdx{0};
@@ -129,35 +132,6 @@ void setPopup(std::string_view text) {
 	g_rt.popupActive = true;
 	g_rt.popupExpireTick = static_cast<uint16_t>(*TCNT[TIMER_SYSTEM_SLOW] + msToSlowTimerCount(1800u));
 	g_rt.oledDirty = true;
-}
-
-std::unique_ptr<platform::DelugeApplicationShell> buildBuiltInDemoShell() {
-	using namespace core;
-	const auto n1 = *Note::create(
-		*NoteId::create(1), *TickPosition::create(0), *Pitch::create(60),
-		*Velocity::create(100), FiniteGate{*TickDuration::create(16)}, Always{});
-	const auto n2 = *Note::create(
-		*NoteId::create(2), *TickPosition::create(24), *Pitch::create(64),
-		*Velocity::create(100), FiniteGate{*TickDuration::create(16)}, Always{});
-	const auto n3 = *Note::create(
-		*NoteId::create(3), *TickPosition::create(48), *Pitch::create(67),
-		*Velocity::create(100), FiniteGate{*TickDuration::create(16)}, Always{});
-	const auto n4 = *Note::create(
-		*NoteId::create(4), *TickPosition::create(72), *Pitch::create(72),
-		*Velocity::create(105), FiniteGate{*TickDuration::create(16)}, Always{});
-
-	const auto clip = *Clip::create(*ClipId::create(1), *TickDuration::create(96), std::array{n1, n2, n3, n4});
-	const auto track = *Track::create(*TrackId::create(1), TrackKind::Synth, std::array<ClipDefinition, 1>{SynthClip{clip}});
-	const auto sec = *Section::create(*SectionId::create(0), 0, std::array{*ClipId::create(1)});
-	auto proj = Project::create(std::array{track}, std::array{sec});
-	if (!proj) return nullptr;
-	deluge::adapters::persistence::ImportedPatchSummary patch{};
-	patch.name = "DemoSaw";
-	patch.osc1Type = "saw";
-
-	auto shell = platform::DelugeApplicationShell::create(
-		std::move(*proj), {patch}, *SampleRate::create(44100u), *BPM::create(120u), *TicksPerQuarter::create(24u));
-	return shell ? std::make_unique<platform::DelugeApplicationShell>(std::move(*shell)) : nullptr;
 }
 
 void loadSongByIndex(std::size_t index) {
@@ -278,11 +252,7 @@ void handleButtonPress(uint8_t code) {
 		else { g_rt.ui.menu().pressSelect(); g_rt.oledDirty = true; }
 		return;
 	}
-	if (code == kBtnSong) {
-		g_rt.ui.cycleViewMode();
-		g_rt.oledDirty = true;
-		return;
-	}
+	if (code == kBtnSong) { g_rt.ui.cycleViewMode(); g_rt.oledDirty = true; return; }
 	if (code == kBtnKeyboard) {
 		g_rt.ui.setViewMode(g_rt.ui.viewMode() == ui::OfficialViewMode::KeyboardView
 			? ui::OfficialViewMode::SongView : ui::OfficialViewMode::KeyboardView);
@@ -290,13 +260,16 @@ void handleButtonPress(uint8_t code) {
 		return;
 	}
 	if (code == kBtnAffectEntire) {
-		g_rt.ui.cycleGoldBank();
-		setPopup("KNOB BANK");
+		if (g_rt.shiftHeld) { g_rt.ui.cycleGoldBank(); setPopup("KNOB BANK"); }
+		else if (auto tid = g_rt.shell->trackIdAt(g_rt.selectedTrackIdx)) {
+			const bool next = !g_rt.shell->isTrackAffectEntire(g_rt.selectedTrackIdx);
+			(void)g_rt.shell->enqueueIsrCommand(platform::SetKitAffectEntireCmd{tid->value(), next});
+			setPopup(next ? "AFFECT ENTIRE" : "SINGLE ROW");
+		}
 		return;
 	}
 	if (code == kBtnSave) {
-		auto saved = g_rt.shell->saveSongSandboxed(g_rt.activeSongPath, g_rt.storage);
-		setPopup(saved ? "SAVED SANDBOX" : "SAVE ERR");
+		setPopup(g_rt.shell->saveSongSandboxed(g_rt.activeSongPath, g_rt.storage) ? "SAVED SANDBOX" : "SAVE ERR");
 		return;
 	}
 	if (code == kBtnRecord && !g_rt.shiftHeld) {
@@ -458,11 +431,19 @@ void pollPicAndOledHandshake() {
 }
 
 void pollSlowHousekeeping() noexcept {
+	if (g_rt.shell) {
+		if (auto bpm = g_rt.trigClock.samplePin(
+		        deluge::firmware::rza1::readTriggerClockInPin(), g_rt.shell->sampleCursor().value())) {
+			(void)g_rt.shell->enqueueIsrCommand(platform::SetTempoBpmCmd{*bpm});
+		}
+	}
+	g_rt.usbMidi.servicePipes();
 	const uint16_t now = *TCNT[TIMER_SYSTEM_SLOW];
 	if (static_cast<uint16_t>(now - g_rt.lastSlowTick50ms) < msToSlowTimerCount(50u)) return;
 	g_rt.lastSlowTick50ms = now;
 	disk_timerproc(50u);
 	deluge::firmware::rza1::updateSpeakerJackRouting();
+	(void)g_rt.battery.pollHardware();
 	if (g_rt.popupActive && static_cast<int16_t>(now - g_rt.popupExpireTick) >= 0) {
 		g_rt.popupActive = false;
 		g_rt.oledDirty = true;
@@ -532,11 +513,17 @@ void refreshOledAndPadFrame() {
 	}
 	ui::DelugeUiController::renderPadGridForView(g_rt.padGrid, gridCtx);
 
-	const bool playing = g_rt.shell && g_rt.shell->transportPlaying();
-	deluge::firmware::rza1::uartDma().enqueueTxByte(
-		deluge::firmware::rza1::UartPort::Pic, static_cast<uint8_t>((playing ? kPicSetLedOn : kPicSetLedOff) + kLedPlay));
-	deluge::firmware::rza1::uartDma().enqueueTxByte(
-		deluge::firmware::rza1::UartPort::Pic, static_cast<uint8_t>((g_rt.browserOpen ? kPicSetLedOn : kPicSetLedOff) + kLedLoad));
+	const ui::ButtonLedSnapshot ledSnap{
+		g_rt.shell && g_rt.shell->transportPlaying(),
+		g_rt.shell && g_rt.shell->resampleArmed(),
+		g_rt.shiftHeld, g_rt.browserOpen, false, g_rt.ui.viewMode(),
+		g_rt.shell && g_rt.shell->isTrackAffectEntire(g_rt.selectedTrackIdx),
+		g_rt.stutterActive, g_rt.ui.menu().isOpen()};
+	std::array<uint8_t, ui::ButtonLedMatrix::kLedCount> ledBytes{};
+	const std::size_t nLeds = g_rt.buttonLeds.computePicDiffBytes(ledSnap, ledBytes);
+	for (std::size_t i = 0; i < nLeds; ++i) {
+		deluge::firmware::rza1::uartDma().enqueueTxByte(deluge::firmware::rza1::UartPort::Pic, ledBytes[i]);
+	}
 	deluge::firmware::rza1::uartDma().flushTxIfIdle(deluge::firmware::rza1::UartPort::Pic);
 }
 
@@ -555,7 +542,7 @@ void mountSdAndLoadInitialSong() {
 			if (g_rt.shell) return;
 		}
 	}
-	g_rt.shell = buildBuiltInDemoShell();
+	g_rt.shell = deluge::firmware::rza1::buildBuiltInDemoShell();
 	g_rt.activeSongName = g_rt.storage.isMounted() ? "NO /SONGS XML" : "NO SD - DEMO";
 	g_rt.oledDirty = true;
 }
@@ -578,6 +565,7 @@ extern "C" int main(void) {
 	deluge::firmware::rza1::initBoardOledAndAudioHardware();
 	g_rt.audioPump.reset();
 	g_rt.encoders.init();
+	g_rt.usbMidi.initPeripheral();
 	L2CacheUnlockData();
 
 	mountSdAndLoadInitialSong();

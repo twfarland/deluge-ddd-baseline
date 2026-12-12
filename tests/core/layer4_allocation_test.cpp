@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "allocation_observer.hpp"
+#include "button_led_matrix.hpp"
 #include "deluge_ui_controller.hpp"
+#include "live_automation_arranger.hpp"
 #include "oled_framebuffer.hpp"
 #include "oled_menu_tree.hpp"
 #include "pad_grid_renderer.hpp"
@@ -201,4 +203,35 @@ TEST(Layer4ZeroAllocIsr, MultiTrackFourEngineHydratedShellPerformsZeroHeapAlloca
     }
     CHECK_EQUAL(0u, oledObs);
     CHECK(!oledHit);
+
+    // 4. Zero-allocation proof for RtAutomationLane, StereoResampleRecorder::overdubBlock, ButtonLedMatrix,
+    //    RecordAutomationCmd, and SetKitAffectEntireCmd!
+    RtAutomationLane autoLane;
+    auto rec = *StereoResampleRecorder::create(256u, 44100u);
+    deluge::adapters::ui::ButtonLedMatrix btnLeds;
+    std::array<float, 128> ovL{}, ovR{};
+    ovL.fill(0.2f); ovR.fill(-0.2f);
+    std::array<std::uint8_t, deluge::adapters::ui::ButtonLedMatrix::kLedCount> ledDiff{};
+    std::size_t newRtObs = 0u;
+    bool newRtHit = false;
+    {
+        allocation_observer::Scope guard(1);
+        for (std::uint32_t i = 0; i < 80u; ++i) {
+            autoLane.recordPoint(i % 16u, AutomationParam::LpfCutoff, 0.5f);
+            (void)autoLane.sampleAtTick(i % 16u, AutomationParam::LpfCutoff);
+        }
+        rec.arm();
+        rec.captureBlock({ovL, ovR});
+        rec.overdubBlock({ovL, ovR}, 0u, 0.8f);
+        deluge::adapters::ui::ButtonLedSnapshot lsnap{};
+        lsnap.playing = true; lsnap.affectEntire = true;
+        (void)btnLeds.computePicDiffBytes(lsnap, ledDiff);
+        (void)shell.enqueueIsrCommand(SetKitAffectEntireCmd{1u, true});
+        (void)shell.enqueueIsrCommand(RecordAutomationCmd{1u, 0u, AutomationParam::DelaySend, 0.35f});
+        (void)shell.processAudioIsrBlock({outL, outR});
+        newRtObs = allocation_observer::observed;
+        newRtHit = allocation_observer::hit;
+    }
+    CHECK_EQUAL(0u, newRtObs);
+    CHECK(!newRtHit);
 }

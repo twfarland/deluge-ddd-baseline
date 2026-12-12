@@ -3,6 +3,7 @@
 
 #include "cluster_sample_cache.hpp"
 #include "fx_mixer.hpp"
+#include "live_automation_arranger.hpp"
 #include "midi_input_adapter.hpp"
 #include "official_xml_exporter.hpp"
 #include "project.hpp"
@@ -188,6 +189,16 @@ struct SetFxRackCmd final {
     float modFxRateHz{0.8f};
     float modFxDepth{0.5f};
 };
+struct SetKitAffectEntireCmd final {
+    std::uint32_t trackId{0};
+    bool affectEntire{false};
+};
+struct RecordAutomationCmd final {
+    std::uint32_t trackId{0};
+    std::uint32_t tickModLoop{0};
+    AutomationParam param{AutomationParam::LpfCutoff};
+    float value01{0.5f};
+};
 
 // Audio-ISR -> Main-Loop lock-free external MIDI / CV-Gate output event (0 allocs).
 struct ExternalOutputEvent final {
@@ -216,6 +227,8 @@ using IsrCommand = std::variant<
     SetInputMonitorCmd,
     SetResampleArmCmd,
     SetFxRackCmd,
+    SetKitAffectEntireCmd,
+    RecordAutomationCmd,
     AdjustTrackFxCmd,
     AuditionNoteOnCmd,
     AuditionNoteOffCmd,
@@ -281,6 +294,8 @@ public:
     // Non-RT live clip editing (Official Ch 3 & Ch 7) backed by reversible LiveProjectEditor.
     std::expected<bool, LiveEditError> toggleClipStepLive(
         std::size_t trackIndex, std::uint8_t stepCol16, std::int32_t midiPitch, std::uint8_t velocity = 100u);
+    std::expected<void, LiveEditError> editStepNoteParamsLive(
+        std::size_t trackIndex, std::uint8_t stepCol16, std::int32_t midiPitch, const StepParamEdit& edit);
     std::expected<void, LiveEditError> undoLiveEdit();
     std::expected<void, LiveEditError> redoLiveEdit();
     std::expected<core::ClipId, LiveEditError> cloneTrackClipLive(std::size_t trackIndex);
@@ -312,6 +327,8 @@ public:
     std::optional<core::TrackId> trackIdAt(std::size_t trackIndex) const noexcept;
     bool isTrackMuted(std::size_t trackIndex) const noexcept;
     bool isTrackSoloed(std::size_t trackIndex) const noexcept;
+    bool isTrackAffectEntire(std::size_t trackIndex) const noexcept;
+    std::size_t trackAutomationCount(std::size_t trackIndex) const noexcept;
     float inputMonitorGain() const noexcept { return inputMonitorGain_; }
     bool resampleArmed() const noexcept { return resampler_.armed(); }
     std::size_t resampleRecordedFrames() const noexcept { return resampler_.recordedFrames(); }
@@ -348,6 +365,9 @@ private:
     void applyTrackSynthParams(const SetTrackSynthParamsCmd& c) noexcept;
     void applyTrackSoloCmd(const SetTrackSoloCmd& c) noexcept;
     void applyFxRackCmd(const SetFxRackCmd& c) noexcept;
+    void applyKitAffectEntireCmd(const SetKitAffectEntireCmd& c) noexcept;
+    void applyRecordAutomationCmd(const RecordAutomationCmd& c) noexcept;
+    void applyAutomationPlayback(core::AbsoluteTick tick) noexcept;
     bool syncProjectToScheduler();
     void applyTrackFilterCmd(std::uint32_t trackId, float lpfCut, float lpfRes, float hpfCut, float hpfRes, bool dual) noexcept;
     bool advanceSchedulerBlock(core::AbsoluteTick blockStartTick, core::AbsoluteTick endTick) noexcept;

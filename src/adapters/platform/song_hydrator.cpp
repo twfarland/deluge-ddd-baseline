@@ -391,12 +391,11 @@ std::expected<HydratedTrackSlot, ShellError> hydrateSingleTrack(
         slot.engine.emplace<audio::SubtractiveVoiceEngine>(std::move(*eng));
     }
 
-    if (patch.delayFeedback) {
-        slot.delaySend = std::clamp(mapSignedParam01(patch.delayFeedback, 0.15f) * 0.65f, 0.0f, 0.65f);
-    }
-    if (patch.reverbAmount) {
-        slot.reverbSend = std::clamp(mapSignedParam01(patch.reverbAmount, 0.20f) * 0.70f, 0.0f, 0.70f);
-    }
+    if (patch.delayFeedback) slot.delaySend = std::clamp(mapSignedParam01(patch.delayFeedback, 0.15f) * 0.65f, 0.0f, 0.65f);
+    if (patch.reverbAmount) slot.reverbSend = std::clamp(mapSignedParam01(patch.reverbAmount, 0.20f) * 0.70f, 0.0f, 0.70f);
+    slot.affectEntire = patch.clipAffectEntire;
+    slot.colourOffset = patch.clipColourOffset;
+    if (!tr.clips().empty()) slot.loopLengthTicks = std::max<std::uint32_t>(1u, core::clipLoopLengthOf(tr.clips()[0]).value());
     slot.tickEvents.assign(64, ctx.dummyTick);
     slot.sampleEvents.assign(64, ctx.dummySample);
     return slot;
