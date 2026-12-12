@@ -16,8 +16,8 @@ namespace deluge::adapters::dsp {
 std::expected<audio::PatchDefinition, audio::PatchError> translateImportedPatch(
     const persistence::ImportedPatchSummary& summary);
 
-// Explicit fixed-capacity legacy Q31 fixed-point voice engine adapter.
-// Bridges src/deluge/util/fixedpoint.h Q31 arithmetic, legacy-style 32-bit phase
+// Explicit fixed-capacity legacy-style Q31 fixed-point voice engine adapter.
+// Uses self-contained q31_math.hpp Q31 arithmetic, 32-bit phase
 // accumulator oscillators, Q31 ADSR envelope, and 2x-oversampled Q31 SVF behind
 // deluge::audio::VoiceEngine without exposing legacy globals or hardware headers.
 //

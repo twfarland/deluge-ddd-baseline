@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "legacy_voice_engine.hpp"
 
-// Proven legacy Deluge Q31 fixed-point arithmetic (portable host + ARM smmul/qadd).
-#include "util/fixedpoint.h"
+// Self-contained portable host + ARM Cortex-A9 Q31 fixed-point math (smmul/qadd/qsub).
+#include "q31_math.hpp"
 
 #include <algorithm>
 #include <array>

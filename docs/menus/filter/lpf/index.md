@@ -1,1 +1,0 @@
-Low-pass filter controls

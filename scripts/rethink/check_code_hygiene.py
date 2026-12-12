@@ -127,7 +127,7 @@ def main(argv: list[str] | None = None) -> int:
         if rel.startswith("src/firmware/"):
             if FORBIDDEN_FIRMWARE_RE.search(text):
                 errors.append(f"FORBIDDEN_SYMBOL in {rel}")
-        elif not rel.startswith("src/adapters/dsp/") and FORBIDDEN_CORE_RE.search(text):
+        elif FORBIDDEN_CORE_RE.search(text):
             errors.append(f"FORBIDDEN_SYMBOL in {rel}")
         stripped = strip_comments_and_strings(text)
         if FORBIDDEN_GOTO_RE.search(stripped):

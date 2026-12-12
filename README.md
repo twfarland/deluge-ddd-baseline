@@ -2,7 +2,7 @@
 
 An independent, core-first, Domain-Driven Design (DDD) redesign of the [Synthstrom Audible Deluge](https://synthstrom.com/product/deluge/) firmware.
 
-> **Status:** **Official 4.1.4 OLED Parity Baseline + Low-Level RZ/A1L BSP Tidy-Up (`Phases B1–B4`) + ARM NEON Zero-`libm`/Zero-Soft-Divide DSP Optimization complete & verified across 8/8 PC gates + 7 Quint formal concurrency models (35,000 traces, 0 violations)** — standalone Shift-bootable RZ/A1L OLED `.bin` built & audited on PC ([build-oled/deluge-ddd-oled.bin](build-oled/deluge-ddd-oled.bin), `606.3 KiB`, `0` legacy `ModelStack`/`Song`/`Sound` symbols, `0` legacy OLED/UART/SSI/DMAC/RSPI C drivers, `0 B` `.data`/`.bss` across all 7 DDD libraries, `21,819 LOC` across `126` files vs `238,028 LOC` legacy = `90.8%` reduction; `<=70L/fn`, `<=600L/file`, `<=7p`, `0` hygiene warnings, `0` gotos, `0` raw `new`/`malloc`/`free`; Release `-O3` 10k-block RT soak `avg=32.7 µs`, `p99=77.2 µs` = `88.8×` faster than real-time). **Physical Deluge hardware execution remains `hardware-unverified`** (Layer 5 `T048`–`T050` is pending for on-Deluge Shift-boot QA and legacy deletion). Always run `sd_backup.py backup` + `verify` before staging onto a physical Deluge SD card. For daily-driver firmware today, use [Deluge Community Firmware](https://delugecommunity.com/) or official Synthstrom Audible releases.
+> **Status:** **Official 4.1.4 OLED Parity Baseline + Low-Level RZ/A1L BSP Tidy-Up (`Phases B1–B4`) + ARM NEON Zero-`libm`/Zero-Soft-Divide DSP Optimization + Vestigial Legacy Tree Deletion complete & verified across 8/8 PC gates + 7 Quint formal concurrency models (35,000 traces, 0 violations)** — standalone Shift-bootable RZ/A1L OLED `.bin` built & audited on PC ([build-oled/deluge-ddd-oled.bin](build-oled/deluge-ddd-oled.bin), `606.3 KiB`, `0` legacy `ModelStack`/`Song`/`Sound` symbols, `0 B` `.data`/`.bss` across all 7 DDD libraries; `src/deluge/` (`238,028` LOC) and upstream website/contrib/toolchain clutter deleted and archived losslessly on git tag `archive/legacy-reference`, reducing the repository from `3,418` to `~518` tracked files; `21,899 LOC` across `127` DDD/HAL files = `90.8%` reduction; `<=70L/fn`, `<=583L/file`, `<=7p`, `0` hygiene warnings, `0` gotos, `0` raw `new`/`malloc`/`free`; Release `-O3` 10k-block RT soak `avg=32.7 µs`, `p99=77.2 µs` = `88.8×` faster than real-time). **Physical Deluge hardware execution remains `hardware-unverified`** (Layer 5 `T048`–`T050` is pending for on-Deluge Shift-boot QA). Always run `sd_backup.py backup` + `verify` before staging onto a physical Deluge SD card. For daily-driver firmware today, use [Deluge Community Firmware](https://delugecommunity.com/) or official Synthstrom Audible releases.
 
 ## Goals of This Fork
 
@@ -41,7 +41,9 @@ docs/rethink/             Scope, ADRs, behavioral contracts, roadmaps, ledgers, 
 scripts/rethink/          Plan checker, code hygiene guard (`check_code_hygiene.py`, <=90 lines/fn), SHA-256 SD
                           backup/stage/restore CLI (`sd_backup.py`), interactive PC OLED/pad simulator (`deluge_sim.py`),
                           one-command verifier (`verify_all.ps1`), and RZ/A1L OLED .bin builder (`build_deluge_oled_bin.sh`)
-src/deluge/               Untouched legacy firmware tree (reference until Layer 5 deletion)
+src/RZA1/                 Minimal vendored Renesas RZ/A1L boot ASM, GIC/cache/SDHI BSP & 8-file deluge_bsp compat headers
+src/fatfs/                Vendored Elm Chan FatFs (sandboxed behind FatFsSandboxedStorageBackend)
+(Legacy src/deluge/ deleted; archived losslessly at git tag `archive/legacy-reference`)
 ```
 
 ## Current Progress

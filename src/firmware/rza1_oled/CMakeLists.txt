@@ -69,8 +69,8 @@ set(RZA1_BSP_SOURCES
     "${REPO_ROOT}/src/RZA1/sdhi/src/sd/sdio/sdio_write.c"
     "${REPO_ROOT}/src/RZA1/sdhi/userdef/sd_dev_dmacdrv.c"
     "${REPO_ROOT}/src/RZA1/sdhi/userdef/sd_dev_low.c"
-    "${REPO_ROOT}/src/deluge/drivers/cache/invalidate.S"
-    "${REPO_ROOT}/src/deluge/drivers/sd/sd.c"
+    "${REPO_ROOT}/src/RZA1/deluge_bsp/deluge/drivers/cache/invalidate.S"
+    "${REPO_ROOT}/src/RZA1/deluge_bsp/deluge/drivers/sd/sd.c"
     "${REPO_ROOT}/src/OSLikeStuff/timers_interrupts/timers_interrupts.c"
     "${REPO_ROOT}/src/fatfs/ff.c"
     "${REPO_ROOT}/src/fatfs/ffsystem.c"
@@ -85,7 +85,8 @@ set_source_files_properties(
 add_library(rza1_minimal_bsp STATIC ${RZA1_BSP_SOURCES})
 target_include_directories(rza1_minimal_bsp PUBLIC
     "${REPO_ROOT}/src"
-    "${REPO_ROOT}/src/deluge"
+    "${REPO_ROOT}/src/RZA1/deluge_bsp"
+    "${REPO_ROOT}/src/RZA1/deluge_bsp/deluge"
     "${REPO_ROOT}/src/fatfs"
     "${REPO_ROOT}/src/OSLikeStuff"
     "${REPO_ROOT}/src/RZA1/sdhi/inc"
