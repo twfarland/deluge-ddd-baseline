@@ -91,7 +91,7 @@ private:
                           std::size_t maxVoices, core::SampleFrame origin);
 
     std::expected<void, EngineError> applyEvent(const core::SampleEvent& ev) noexcept;
-    float stepVoiceSample(VoiceSlot& v, double sr) noexcept;
+    float stepVoiceSample(VoiceSlot& v, float maxHz, double invSr) noexcept;
 
     core::SampleRate sampleRate_;
     OriginalFmPatch patch_;

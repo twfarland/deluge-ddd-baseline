@@ -73,10 +73,7 @@ void DelugeApplicationShell::applyAutomationPlayback(core::AbsoluteTick tick) no
     }
 }
 
-void DelugeApplicationShell::applyTrackSoloCmd(const SetTrackSoloCmd& c) noexcept {
-    if (auto* target = findTrackSlot(c.trackId)) {
-        target->soloed = c.solo;
-    }
+void DelugeApplicationShell::syncEffectiveTrackMutes() noexcept {
     bool anySolo = false;
     for (const auto& s : tracks_) {
         if (s.soloed) { anySolo = true; break; }
@@ -88,6 +85,20 @@ void DelugeApplicationShell::applyTrackSoloCmd(const SetTrackSoloCmd& c) noexcep
             for (std::size_t i = 0; i < *rel; ++i) routeEventToTrack(schedBuf_[i]);
         }
     }
+}
+
+void DelugeApplicationShell::applyTrackMuteCmd(const SetTrackMuteCmd& c) noexcept {
+    if (auto* target = findTrackSlot(c.trackId)) {
+        target->muted = c.muted;
+    }
+    syncEffectiveTrackMutes();
+}
+
+void DelugeApplicationShell::applyTrackSoloCmd(const SetTrackSoloCmd& c) noexcept {
+    if (auto* target = findTrackSlot(c.trackId)) {
+        target->soloed = c.solo;
+    }
+    syncEffectiveTrackMutes();
 }
 
 void DelugeApplicationShell::applyFxRackCmd(const SetFxRackCmd& c) noexcept {
@@ -120,6 +131,7 @@ bool DelugeApplicationShell::syncProjectToScheduler() {
         }
     }
     scheduler_ = std::move(*nextSched);
+    syncEffectiveTrackMutes();
     for (std::size_t i = 0; i < tracks_.size(); ++i) {
         tracks_[i].stepMask16 = editor_.stepMask16(i);
     }

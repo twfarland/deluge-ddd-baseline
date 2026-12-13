@@ -198,21 +198,10 @@ std::expected<RenderBlockResult, EngineError> SampleVoiceEngine::renderStereoBlo
     std::span<const core::SampleEvent> events,
     const core::media::SampleFrameReader& reader,
     StereoBufferView stereoOut) {
-    if (end.value() < begin.value()) return std::unexpected(EngineError::InvalidRange);
-    if (begin != cursor_) return std::unexpected(EngineError::NonContiguousBegin);
-    const std::uint64_t frameCount64 = end.value() - begin.value();
-    if (!std::in_range<std::size_t>(frameCount64)) return std::unexpected(EngineError::BufferTooSmall);
-    const std::size_t frameCount = static_cast<std::size_t>(frameCount64);
-    if (stereoOut.left.size() < frameCount || stereoOut.right.size() < frameCount) {
-        return std::unexpected(EngineError::BufferTooSmall);
-    }
-    std::uint64_t prevFrame = begin.value();
-    for (const auto& ev : events) {
-        const auto f = ev.frame.value();
-        if (f < begin.value() || f >= end.value()) return std::unexpected(EngineError::EventOutOfRange);
-        if (f < prevFrame) return std::unexpected(EngineError::UnorderedEvents);
-        prevFrame = f;
-    }
+    auto validated = validateStereoRenderWindow(
+        begin, end, cursor_, events, stereoOut.left.size(), stereoOut.right.size());
+    if (!validated) return std::unexpected(validated.error());
+    const std::size_t frameCount = *validated;
     if (frameCount == 0u) return RenderBlockResult{0u, activeVoiceCount()};
 
     for (std::size_t i = 0; i < voices_.size(); ++i) backupVoices_[i] = voices_[i];

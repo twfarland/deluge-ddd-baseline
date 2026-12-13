@@ -55,12 +55,19 @@ void UsbMidiDeviceHal::servicePipes() noexcept {
     configured_ = (dvsq == 3u);
     if (!configured_) return;
 
-    // Drain up to 4 pending TX 4-byte USB-MIDI packets when USB0 D0FIFO is ready (BVAL/FRDY).
+    // Drain up to 4 pending TX 4-byte USB-MIDI packets when USB0 D0FIFO is ready (FRDY).
     for (std::size_t i = 0; i < 4u && txCount_ > 0u; ++i) {
         if ((USB200.D0FIFOCTR & 0x2000u) == 0u) break;
         USB200.D0FIFO.UINT32 = txRing_[txTail_];
         if (++txTail_ >= kRingCapacity) txTail_ = 0u;
         --txCount_;
+    }
+
+    // Pull up to 4 incoming RX 4-byte USB-MIDI packets when USB0 D1FIFO is ready (FRDY + DTLN >= 4).
+    for (std::size_t i = 0; i < 4u && rxCount_ < kRingCapacity; ++i) {
+        const std::uint16_t ctr = USB200.D1FIFOCTR;
+        if ((ctr & 0x2000u) == 0u || (ctr & 0x01FFu) < 4u) break;
+        (void)pushRxPacketFromUsb(USB200.D1FIFO.UINT32);
     }
 }
 

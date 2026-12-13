@@ -363,7 +363,9 @@ private:
     void routeEventToTrack(const core::TrackTimedEvent& tev) noexcept;
     HydratedTrackSlot* findTrackSlot(std::uint32_t trackId) noexcept;
     void applyTrackSynthParams(const SetTrackSynthParamsCmd& c) noexcept;
+    void applyTrackMuteCmd(const SetTrackMuteCmd& c) noexcept;
     void applyTrackSoloCmd(const SetTrackSoloCmd& c) noexcept;
+    void syncEffectiveTrackMutes() noexcept;
     void applyFxRackCmd(const SetFxRackCmd& c) noexcept;
     void applyKitAffectEntireCmd(const SetKitAffectEntireCmd& c) noexcept;
     void applyRecordAutomationCmd(const RecordAutomationCmd& c) noexcept;

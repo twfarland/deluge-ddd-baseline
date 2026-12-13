@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include "adsr_envelope.hpp"
 #include "arpeggiator.hpp"
 #include "button_led_matrix.hpp"
 #include "deluge_ui_controller.hpp"
@@ -557,4 +558,56 @@ TEST(Official41Parity, CompleteXmlSchemaAutomationStepEditArrangerOverdubAndButt
     CHECK(batLow.lowBattery && batLow.percent <= 5u);
     const auto batFull = deluge::adapters::io::batteryReadingFromRaw12(2610u); // ~4206 mV
     CHECK(!batFull.lowBattery && batFull.percent == 100u);
+
+    // 7. Regression: Solo + Mute interaction & Live Edit preserving Solo/Mute state
+    CHECK(shell.enqueueIsrCommand(SetTrackSoloCmd{1u, true}).has_value());
+    CHECK(shell.enqueueIsrCommand(SetTrackMuteCmd{2u, false}).has_value());
+    CHECK(shell.enqueueIsrCommand(AuditionNoteOnCmd{2u, 60u, 100u}).has_value());
+    CHECK(shell.processAudioIsrBlock({outL, outR}).has_value());
+    CHECK(shell.isTrackSoloed(0u));
+    CHECK(shell.toggleClipStepLive(0u, 8u, 67, 90u).has_value());
+    CHECK(shell.isTrackSoloed(0u)); // Solo state survives live edit + scheduler resync
+    CHECK(shell.enqueueIsrCommand(SetTrackSoloCmd{1u, false}).has_value());
+    CHECK(shell.processAudioIsrBlock({outL, outR}).has_value());
+    CHECK(!shell.isTrackSoloed(0u));
+
+    // 8. Shared ADSR envelope edge cases (zero-attack, zero-decay, mid-attack release, instant release)
+    AdsrState env{};
+    env.stage = AdsrStage::Attack;
+    const EnvelopeSpec zeroAD{0u, 0u, 0.6f, 0u};
+    DOUBLES_EQUAL(0.6, static_cast<double>(stepAdsrEnvelope(env, zeroAD)), 1e-4);
+    CHECK(env.stage == AdsrStage::Sustain);
+    triggerAdsrRelease(env, zeroAD);
+    CHECK(env.stage == AdsrStage::Idle);
+    DOUBLES_EQUAL(0.0, static_cast<double>(stepAdsrEnvelope(env, zeroAD)), 1e-4);
+
+    AdsrState env2{};
+    env2.stage = AdsrStage::Attack;
+    const EnvelopeSpec midRel{4u, 4u, 0.5f, 4u};
+    (void)stepAdsrEnvelope(env2, midRel); // 0.25
+    (void)stepAdsrEnvelope(env2, midRel); // 0.50
+    triggerAdsrRelease(env2, midRel);
+    DOUBLES_EQUAL(0.375, static_cast<double>(stepAdsrEnvelope(env2, midRel)), 1e-3);
+
+    // 9. RtAutomationLane wraparound + clearParam + clearAll & TriggerClock stale pause + clamping
+    RtAutomationLane lane;
+    for (std::uint32_t i = 0; i < 80u; ++i) {
+        lane.recordPoint(i, AutomationParam::LpfCutoff, static_cast<float>(i % 10u) * 0.1f);
+    }
+    CHECK_EQUAL(RtAutomationLane::kMaxPoints, lane.count());
+    lane.recordPoint(5u, AutomationParam::DelaySend, 0.4f);
+    lane.clearParam(AutomationParam::LpfCutoff);
+    CHECK_EQUAL(1u, lane.count());
+    lane.clearAll();
+    CHECK_EQUAL(0u, lane.count());
+
+    deluge::adapters::io::TriggerClockFollower trigEdge;
+    CHECK(!trigEdge.samplePin(true, 0u, 44100u, 4u).has_value());
+    CHECK(!trigEdge.samplePin(false, 500u, 44100u, 4u).has_value());
+    // Stale pause > 4s re-anchors without emitting bogus BPM
+    CHECK(!trigEdge.samplePin(true, 44100u * 6u, 44100u, 4u).has_value());
+    CHECK(!trigEdge.samplePin(false, 44100u * 6u + 500u, 44100u, 4u).has_value());
+    // Very fast pulse clamps cleanly to 300 BPM
+    auto fastBpm = trigEdge.samplePin(true, 44100u * 6u + 600u, 44100u, 4u);
+    CHECK(fastBpm.has_value() && *fastBpm == 300u);
 }

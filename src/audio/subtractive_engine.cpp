@@ -316,7 +316,10 @@ void SubtractiveVoiceEngine::renderVoiceSample(
     const double semi2 = baseSemi + static_cast<double>(spec.osc2.transposeSemi) +
                          static_cast<double>(spec.osc2.detuneCents) / 100.0 +
                          static_cast<double>(mod.osc2Pitch);
-    const float maxHz = static_cast<float>(sr * 0.45);
+    const float srF = static_cast<float>(sr);
+    const float invSrF = 1.0f / srF;
+    const float maxHz = srF * 0.45f;
+    const double invSr = static_cast<double>(invSrF);
     const double hz1 = static_cast<double>(midiSemitoneToHz(static_cast<float>(semi1), maxHz));
     const double hz2 = static_cast<double>(midiSemitoneToHz(static_cast<float>(semi2), maxHz));
 
@@ -325,13 +328,13 @@ void SubtractiveVoiceEngine::renderVoiceSample(
     const float o2 = sampleWave(spec.osc2.waveform, v.osc2Phase, spec.osc2.pulseWidth);
     const float noise = (spec.noiseLevel > 0.0f) ? (nextNoiseFloat(rngState_) * spec.noiseLevel) : 0.0f;
 
-    v.osc1Phase += hz1 / sr;
+    v.osc1Phase += hz1 * invSr;
     const bool osc1Wrapped = (v.osc1Phase >= 1.0);
     v.osc1Phase = wrapPhase01d(v.osc1Phase);
     if (spec.osc2Sync && osc1Wrapped) {
         v.osc2Phase = 0.0;
     } else {
-        v.osc2Phase = wrapPhase01d(v.osc2Phase + hz2 / sr);
+        v.osc2Phase = wrapPhase01d(v.osc2Phase + hz2 * invSr);
     }
 
     const float lvl1 = std::clamp(spec.osc1.level - mod.oscMix * 0.5f, 0.0f, 1.0f);
@@ -355,22 +358,10 @@ std::expected<RenderBlockResult, EngineError> SubtractiveVoiceEngine::renderSter
     core::SampleFrame end,
     std::span<const core::SampleEvent> events,
     StereoBufferView stereoOut) {
-    if (end.value() < begin.value()) return std::unexpected(EngineError::InvalidRange);
-    if (begin != cursor_) return std::unexpected(EngineError::NonContiguousBegin);
-    const std::uint64_t frameCount64 = end.value() - begin.value();
-    if (!std::in_range<std::size_t>(frameCount64)) return std::unexpected(EngineError::BufferTooSmall);
-    const std::size_t frameCount = static_cast<std::size_t>(frameCount64);
-    if (stereoOut.left.size() < frameCount || stereoOut.right.size() < frameCount) {
-        return std::unexpected(EngineError::BufferTooSmall);
-    }
-
-    std::uint64_t prevFrame = begin.value();
-    for (const auto& ev : events) {
-        const auto f = ev.frame.value();
-        if (f < begin.value() || f >= end.value()) return std::unexpected(EngineError::EventOutOfRange);
-        if (f < prevFrame) return std::unexpected(EngineError::UnorderedEvents);
-        prevFrame = f;
-    }
+    auto validated = validateStereoRenderWindow(
+        begin, end, cursor_, events, stereoOut.left.size(), stereoOut.right.size());
+    if (!validated) return std::unexpected(validated.error());
+    const std::size_t frameCount = *validated;
     if (frameCount == 0u) return RenderBlockResult{0u, activeVoiceCount()};
 
     for (std::size_t i = 0; i < voices_.size(); ++i) backupVoices_[i] = voices_[i];

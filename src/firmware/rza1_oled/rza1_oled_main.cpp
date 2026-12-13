@@ -30,6 +30,7 @@
 #include "rza1_hardware_io.hpp"
 #include "rza1_hw_telemetry.hpp"
 #include "rza1_oled_dma.hpp"
+#include "rza1_shell_bridge.hpp"
 #include "rza1_uart_dma.hpp"
 #include "rza1_usb_midi.hpp"
 
@@ -156,37 +157,7 @@ void loadSongByIndex(std::size_t index) {
 
 void applyMenuItemToShell(ui::OledMenuItemId item) {
 	if (!g_rt.shell) return;
-	const auto tid = g_rt.shell->trackIdAt(g_rt.selectedTrackIdx)
-		? g_rt.shell->trackIdAt(g_rt.selectedTrackIdx)->value() : 1u;
-	const auto& p = g_rt.menuParams;
-	if (item == ui::OledMenuItemId::LpfCutoff || item == ui::OledMenuItemId::LpfResonance
-	    || item == ui::OledMenuItemId::HpfCutoff || item == ui::OledMenuItemId::HpfResonance) {
-		(void)g_rt.shell->enqueueIsrCommand(platform::SetTrackDualFilterCmd{
-			tid, static_cast<float>(p.lpfCutoff50) / 50.0f, static_cast<float>(p.lpfRes50) / 55.0f,
-			static_cast<float>(p.hpfCutoff50) / 50.0f, static_cast<float>(p.hpfRes50) / 55.0f});
-	} else if (item == ui::OledMenuItemId::UnisonNum || item == ui::OledMenuItemId::RingModMix
-	           || item == ui::OledMenuItemId::Portamento) {
-		(void)g_rt.shell->enqueueIsrCommand(platform::SetTrackSynthParamsCmd{
-			tid, p.unisonNum, static_cast<float>(p.ringMod50) / 50.0f,
-			static_cast<float>(p.portamento50) / 50.0f * 0.8f});
-	} else if (item == ui::OledMenuItemId::DelaySend || item == ui::OledMenuItemId::ReverbSend) {
-		(void)g_rt.shell->enqueueIsrCommand(platform::AdjustTrackFxCmd{
-			tid, static_cast<float>(p.delaySend50) / 62.5f, static_cast<float>(p.reverbSend50) / 62.5f});
-	} else if (item == ui::OledMenuItemId::SidechainSend) {
-		(void)g_rt.shell->enqueueIsrCommand(platform::SetTrackSidechainCmd{
-			tid, static_cast<float>(p.sidechainSend50) / 50.0f});
-	} else if (item == ui::OledMenuItemId::ArpMode || item == ui::OledMenuItemId::ArpOctaves
-	           || item == ui::OledMenuItemId::ArpRate) {
-		(void)g_rt.shell->enqueueIsrCommand(platform::SetTrackArpCmd{
-			tid, core::ArpConfig{p.arpMode, p.arpOctaves, p.arpRateTicks, 0.5f}});
-	} else if (item == ui::OledMenuItemId::SwingAmount) {
-		(void)g_rt.shell->enqueueIsrCommand(platform::SetSwingCmd{p.swingAmount, 6u});
-	} else if (item == ui::OledMenuItemId::Metronome) {
-		(void)g_rt.shell->enqueueIsrCommand(platform::SetMetronomeCmd{p.metronomeEnabled});
-	} else if (item == ui::OledMenuItemId::ScalePreset || item == ui::OledMenuItemId::RootNote
-	           || item == ui::OledMenuItemId::InKeyMode) {
-		g_rt.ui.setScale(core::ScaleConfig{p.scalePreset, p.rootNote, 0x0AB5u, p.inKeyMode});
-	}
+	deluge::firmware::rza1::applyMenuItemToShell(*g_rt.shell, g_rt.ui, g_rt.selectedTrackIdx, item, g_rt.menuParams);
 }
 
 void handlePadEvent(ui::PicPadCoord pad, bool isPress) {
@@ -322,11 +293,33 @@ void pollHardwareEncoders() {
 		g_rt.oledDirty = true;
 	}
 	if (d.mod0 != 0 || d.mod1 != 0) {
-		if (auto tid = g_rt.shell->trackIdAt(g_rt.selectedTrackIdx)) {
-			const float nextCut = std::clamp(g_rt.shell->trackCutoffNormalized(g_rt.selectedTrackIdx) + static_cast<float>(d.mod0) * 0.015f, 0.04f, 0.98f);
-			const float nextRes = std::clamp(g_rt.shell->trackResonanceNormalized(g_rt.selectedTrackIdx) + static_cast<float>(d.mod1) * 0.015f, 0.0f, 0.90f);
-			if (g_rt.shiftHeld) (void)g_rt.shell->enqueueIsrCommand(platform::AdjustTrackFxCmd{tid->value(), nextCut * 0.8f, nextRes * 0.8f});
-			else (void)g_rt.shell->enqueueIsrCommand(platform::SetTrackFilterCmd{tid->value(), nextCut, nextRes});
+		deluge::firmware::rza1::applyGoldKnobDeltasToShell(
+			*g_rt.shell, g_rt.ui.goldBank(), g_rt.shiftHeld, g_rt.selectedTrackIdx, d.mod0, d.mod1);
+	}
+}
+
+void dispatchIncomingMidiEvent(const io::DinMidiEvent& ev, uint32_t activeTid) noexcept {
+	if (ev.kind == io::DinMidiEventKind::NoteOn) {
+		(void)g_rt.shell->enqueueIsrCommand(platform::AuditionNoteOnCmd{activeTid, ev.data1, ev.data2});
+	} else if (ev.kind == io::DinMidiEventKind::NoteOff) {
+		(void)g_rt.shell->enqueueIsrCommand(platform::AuditionNoteOffCmd{activeTid, ev.data1});
+	} else if (ev.kind == io::DinMidiEventKind::ControlChange) {
+		if (auto act = g_rt.ccLearn.processCc(ev.channel, ev.data1, ev.data2)) {
+			if (auto tid = g_rt.shell->trackIdAt(act->trackIndex)) {
+				(void)g_rt.shell->enqueueIsrCommand(platform::SetTrackFilterCmd{
+					tid->value(), std::clamp(act->normalizedValue, 0.04f, 0.98f), g_rt.shell->trackResonanceNormalized(act->trackIndex)});
+			}
+		}
+	} else if (ev.kind == io::DinMidiEventKind::ClockPulse || ev.kind == io::DinMidiEventKind::Start ||
+	           ev.kind == io::DinMidiEventKind::Continue || ev.kind == io::DinMidiEventKind::Stop) {
+		const auto cf = g_rt.clockFollower.onRealtimeEvent(ev, g_rt.shell->sampleCursor().value(), 44100u);
+		if (cf.updatedBpm) (void)g_rt.shell->enqueueIsrCommand(platform::SetTempoBpmCmd{*cf.updatedBpm});
+		if (cf.startTransport || ev.kind == io::DinMidiEventKind::Start || ev.kind == io::DinMidiEventKind::Continue) {
+			(void)g_rt.shell->enqueueIsrCommand(platform::StartTransportCmd{});
+			g_rt.oledDirty = true;
+		} else if (cf.stopTransport || ev.kind == io::DinMidiEventKind::Stop) {
+			(void)g_rt.shell->enqueueIsrCommand(platform::StopTransportCmd{});
+			g_rt.oledDirty = true;
 		}
 	}
 }
@@ -335,15 +328,16 @@ void drainExternalMidiCvOutputs() noexcept {
 	platform::ExternalOutputEvent extEv{};
 	for (int i = 0; i < 16 && g_rt.shell->popExternalOutput(extEv); ++i) {
 		if (extEv.kind == platform::ExternalOutputEvent::Kind::MidiNoteOn) {
-			deluge::firmware::rza1::sendDinMidiChannelMsg(
-				static_cast<uint8_t>(0x90u | ((extEv.channel - 1u) & 0x0Fu)), extEv.pitch, extEv.velocity);
+			const uint8_t ch = static_cast<uint8_t>((extEv.channel - 1u) & 0x0Fu);
+			deluge::firmware::rza1::sendDinMidiChannelMsg(static_cast<uint8_t>(0x90u | ch), extEv.pitch, extEv.velocity);
+			(void)g_rt.usbMidi.enqueueTxEvent({io::DinMidiEventKind::NoteOn, ch, extEv.pitch, extEv.velocity});
 		} else if (extEv.kind == platform::ExternalOutputEvent::Kind::MidiNoteOff) {
-			deluge::firmware::rza1::sendDinMidiChannelMsg(
-				static_cast<uint8_t>(0x80u | ((extEv.channel - 1u) & 0x0Fu)), extEv.pitch, 0u);
+			const uint8_t ch = static_cast<uint8_t>((extEv.channel - 1u) & 0x0Fu);
+			deluge::firmware::rza1::sendDinMidiChannelMsg(static_cast<uint8_t>(0x80u | ch), extEv.pitch, 0u);
+			(void)g_rt.usbMidi.enqueueTxEvent({io::DinMidiEventKind::NoteOff, ch, extEv.pitch, 0u});
 		} else if (extEv.kind == platform::ExternalOutputEvent::Kind::CvGateOn) {
 			const uint8_t ch = static_cast<uint8_t>((extEv.channel - 1u) & 1u);
-			const uint16_t dacCode = g_rt.cvCal.midiPitchToDacCode(ch, extEv.pitch);
-			deluge::firmware::rza1::sendPhysicalCvVoltageCode(ch, dacCode);
+			deluge::firmware::rza1::sendPhysicalCvVoltageCode(ch, g_rt.cvCal.midiPitchToDacCode(ch, extEv.pitch));
 			deluge::firmware::rza1::setPhysicalGateOutput(ch, true, g_rt.cvCal.isGateSTrig(ch));
 		} else if (extEv.kind == platform::ExternalOutputEvent::Kind::CvGateOff) {
 			const uint8_t ch = static_cast<uint8_t>((extEv.channel - 1u) & 1u);
@@ -355,44 +349,22 @@ void drainExternalMidiCvOutputs() noexcept {
 void pollDinMidiBridge() {
 	if (!g_rt.shell) return;
 	std::array<io::DinMidiEvent, 8> events{};
-	const std::size_t count = deluge::firmware::rza1::pollDinMidiInput(g_rt.midiInParser, events.data(), events.size());
 	const uint32_t activeTid = g_rt.shell->trackIdAt(g_rt.selectedTrackIdx)
 		? g_rt.shell->trackIdAt(g_rt.selectedTrackIdx)->value() : 1u;
-
-	for (std::size_t i = 0; i < count; ++i) {
-		const auto& ev = events[i];
-		if (ev.kind == io::DinMidiEventKind::NoteOn) {
-			(void)g_rt.shell->enqueueIsrCommand(platform::AuditionNoteOnCmd{activeTid, ev.data1, ev.data2});
-		} else if (ev.kind == io::DinMidiEventKind::NoteOff) {
-			(void)g_rt.shell->enqueueIsrCommand(platform::AuditionNoteOffCmd{activeTid, ev.data1});
-		} else if (ev.kind == io::DinMidiEventKind::ControlChange) {
-			if (auto act = g_rt.ccLearn.processCc(ev.channel, ev.data1, ev.data2)) {
-				if (auto tid = g_rt.shell->trackIdAt(act->trackIndex)) {
-					(void)g_rt.shell->enqueueIsrCommand(platform::SetTrackFilterCmd{
-						tid->value(), std::clamp(act->normalizedValue, 0.04f, 0.98f), g_rt.shell->trackResonanceNormalized(act->trackIndex)});
-				}
-			}
-		} else if (ev.kind == io::DinMidiEventKind::ClockPulse || ev.kind == io::DinMidiEventKind::Start ||
-		           ev.kind == io::DinMidiEventKind::Continue || ev.kind == io::DinMidiEventKind::Stop) {
-			const auto cf = g_rt.clockFollower.onRealtimeEvent(ev, g_rt.shell->sampleCursor().value(), 44100u);
-			if (cf.updatedBpm) (void)g_rt.shell->enqueueIsrCommand(platform::SetTempoBpmCmd{*cf.updatedBpm});
-			if (cf.startTransport || ev.kind == io::DinMidiEventKind::Start || ev.kind == io::DinMidiEventKind::Continue) {
-				(void)g_rt.shell->enqueueIsrCommand(platform::StartTransportCmd{});
-				g_rt.oledDirty = true;
-			} else if (cf.stopTransport || ev.kind == io::DinMidiEventKind::Stop) {
-				(void)g_rt.shell->enqueueIsrCommand(platform::StopTransportCmd{});
-				g_rt.oledDirty = true;
-			}
-		}
-	}
+	const std::size_t dinCount = deluge::firmware::rza1::pollDinMidiInput(g_rt.midiInParser, events.data(), events.size());
+	for (std::size_t i = 0; i < dinCount; ++i) dispatchIncomingMidiEvent(events[i], activeTid);
+	const std::size_t usbCount = g_rt.usbMidi.popRxEvents(events.data(), events.size());
+	for (std::size_t i = 0; i < usbCount; ++i) dispatchIncomingMidiEvent(events[i], activeTid);
 
 	const bool playing = g_rt.shell->transportPlaying();
 	if (playing && !g_rt.lastTransportPlaying) {
 		deluge::firmware::rza1::sendDinMidiRealtimeByte(0xFAu);
+		(void)g_rt.usbMidi.enqueueTxEvent({io::DinMidiEventKind::Start, 0u, 0u, 0u});
 		deluge::firmware::rza1::setPhysicalGateOutput(2u, true);
 		g_rt.lastMidiClockTick = g_rt.shell->transportTick().value();
 	} else if (!playing && g_rt.lastTransportPlaying) {
 		deluge::firmware::rza1::sendDinMidiRealtimeByte(0xFCu);
+		(void)g_rt.usbMidi.enqueueTxEvent({io::DinMidiEventKind::Stop, 0u, 0u, 0u});
 		deluge::firmware::rza1::setPhysicalGateOutput(2u, false);
 		deluge::firmware::rza1::setPhysicalGateOutput(3u, false);
 	}
@@ -402,6 +374,7 @@ void pollDinMidiBridge() {
 		for (uint8_t pulses = 0u; g_rt.lastMidiClockTick < nowTick && pulses < 4u; ++pulses) {
 			++g_rt.lastMidiClockTick;
 			deluge::firmware::rza1::sendDinMidiRealtimeByte(0xF8u);
+			(void)g_rt.usbMidi.enqueueTxEvent({io::DinMidiEventKind::ClockPulse, 0u, 0u, 0u});
 			deluge::firmware::rza1::setPhysicalGateOutput(3u, (g_rt.lastMidiClockTick & 1u) == 0u);
 		}
 	}

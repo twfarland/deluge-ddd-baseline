@@ -90,14 +90,13 @@ std::expected<void, EngineError> OriginalFmVoiceEngine::applyEvent(const core::S
     return std::unexpected(EngineError::MissingVoiceIdentity);
 }
 
-float OriginalFmVoiceEngine::stepVoiceSample(VoiceSlot& v, double sr) noexcept {
+float OriginalFmVoiceEngine::stepVoiceSample(VoiceSlot& v, float maxHz, double invSr) noexcept {
     const auto& spec = patch_.spec();
     const float amp = stepAdsrEnvelope(v.ampEnv, spec.ampEnv);
     const float m1Env = stepAdsrEnvelope(v.mod1Env, spec.mod1.env);
     const float m2Env = stepAdsrEnvelope(v.mod2Env, spec.mod2.env);
 
-    const float srF = static_cast<float>(sr);
-    const float baseHz = midiSemitoneToHz(static_cast<float>(v.pitch.value()), srF * 0.45f);
+    const float baseHz = midiSemitoneToHz(static_cast<float>(v.pitch.value()), maxHz);
     const float m2Phase = static_cast<float>(kTwoPi * v.mod2Phase) + spec.mod2.feedback * v.mod2Prev;
     const float m2Out = fastSinRadf(m2Phase) * spec.mod2.index * m2Env;
     v.mod2Prev = m2Out;
@@ -112,7 +111,6 @@ float OriginalFmVoiceEngine::stepVoiceSample(VoiceSlot& v, double sr) noexcept {
     const float cOut = fastSinRadf(cPhase);
     v.carrierPrev = cOut;
 
-    const double invSr = 1.0 / sr;
     v.carrierPhase = wrapPhase01d(v.carrierPhase + static_cast<double>(baseHz) * invSr);
     v.mod1Phase = wrapPhase01d(v.mod1Phase + static_cast<double>(baseHz * spec.mod1.ratio) * invSr);
     v.mod2Phase = wrapPhase01d(v.mod2Phase + static_cast<double>(baseHz * spec.mod2.ratio) * invSr);
@@ -124,21 +122,10 @@ float OriginalFmVoiceEngine::stepVoiceSample(VoiceSlot& v, double sr) noexcept {
 std::expected<RenderBlockResult, EngineError> OriginalFmVoiceEngine::renderStereoBlock(
     core::SampleFrame begin, core::SampleFrame end,
     std::span<const core::SampleEvent> events, StereoBufferView stereoOut) {
-    if (end.value() < begin.value()) return std::unexpected(EngineError::InvalidRange);
-    if (begin != cursor_) return std::unexpected(EngineError::NonContiguousBegin);
-    const std::uint64_t frameCount64 = end.value() - begin.value();
-    if (!std::in_range<std::size_t>(frameCount64)) return std::unexpected(EngineError::BufferTooSmall);
-    const std::size_t frameCount = static_cast<std::size_t>(frameCount64);
-    if (stereoOut.left.size() < frameCount || stereoOut.right.size() < frameCount) {
-        return std::unexpected(EngineError::BufferTooSmall);
-    }
-    std::uint64_t prevFrame = begin.value();
-    for (const auto& ev : events) {
-        const auto f = ev.frame.value();
-        if (f < begin.value() || f >= end.value()) return std::unexpected(EngineError::EventOutOfRange);
-        if (f < prevFrame) return std::unexpected(EngineError::UnorderedEvents);
-        prevFrame = f;
-    }
+    auto validated = validateStereoRenderWindow(
+        begin, end, cursor_, events, stereoOut.left.size(), stereoOut.right.size());
+    if (!validated) return std::unexpected(validated.error());
+    const std::size_t frameCount = *validated;
     if (frameCount == 0u) return RenderBlockResult{0u, activeVoiceCount()};
 
     for (std::size_t i = 0; i < voices_.size(); ++i) backupVoices_[i] = voices_[i];
@@ -148,6 +135,8 @@ std::expected<RenderBlockResult, EngineError> OriginalFmVoiceEngine::renderStere
 
     const auto& spec = patch_.spec();
     const double sr = static_cast<double>(sampleRate_.value());
+    const double invSr = 1.0 / sr;
+    const float maxHz = static_cast<float>(sr * 0.45);
     const float gainL = equalPowerPanL(spec.pan);
     const float gainR = equalPowerPanR(spec.pan);
     std::size_t evIdx = 0;
@@ -162,7 +151,7 @@ std::expected<RenderBlockResult, EngineError> OriginalFmVoiceEngine::renderStere
         }
         float mix = 0.0f;
         for (auto& v : voices_) {
-            if (v.active) mix += stepVoiceSample(v, sr);
+            if (v.active) mix += stepVoiceSample(v, maxHz, invSr);
         }
         const float scaled = mix * spec.masterGain;
         stereoOut.left[s] = std::clamp(scaled * gainL, -1.0f, 1.0f);
@@ -283,21 +272,10 @@ std::expected<void, EngineError> WavetableVoiceEngine::applyEvent(const core::Sa
 std::expected<RenderBlockResult, EngineError> WavetableVoiceEngine::renderStereoBlock(
     core::SampleFrame begin, core::SampleFrame end,
     std::span<const core::SampleEvent> events, StereoBufferView stereoOut) {
-    if (end.value() < begin.value()) return std::unexpected(EngineError::InvalidRange);
-    if (begin != cursor_) return std::unexpected(EngineError::NonContiguousBegin);
-    const std::uint64_t frameCount64 = end.value() - begin.value();
-    if (!std::in_range<std::size_t>(frameCount64)) return std::unexpected(EngineError::BufferTooSmall);
-    const std::size_t frameCount = static_cast<std::size_t>(frameCount64);
-    if (stereoOut.left.size() < frameCount || stereoOut.right.size() < frameCount) {
-        return std::unexpected(EngineError::BufferTooSmall);
-    }
-    std::uint64_t prevFrame = begin.value();
-    for (const auto& ev : events) {
-        const auto f = ev.frame.value();
-        if (f < begin.value() || f >= end.value()) return std::unexpected(EngineError::EventOutOfRange);
-        if (f < prevFrame) return std::unexpected(EngineError::UnorderedEvents);
-        prevFrame = f;
-    }
+    auto validated = validateStereoRenderWindow(
+        begin, end, cursor_, events, stereoOut.left.size(), stereoOut.right.size());
+    if (!validated) return std::unexpected(validated.error());
+    const std::size_t frameCount = *validated;
     if (frameCount == 0u) return RenderBlockResult{0u, activeVoiceCount()};
 
     for (std::size_t i = 0; i < voices_.size(); ++i) backupVoices_[i] = voices_[i];
@@ -307,6 +285,8 @@ std::expected<RenderBlockResult, EngineError> WavetableVoiceEngine::renderStereo
 
     const auto& spec = patch_.spec();
     const double sr = static_cast<double>(sampleRate_.value());
+    const double invSr = 1.0 / sr;
+    const float maxHz = static_cast<float>(sr * 0.45);
     const float gainL = equalPowerPanL(spec.pan);
     const float gainR = equalPowerPanR(spec.pan);
     std::size_t evIdx = 0;
@@ -325,10 +305,9 @@ std::expected<RenderBlockResult, EngineError> WavetableVoiceEngine::renderStereo
             const float amp = stepAdsrEnvelope(v.ampEnv, spec.ampEnv);
             const float mEnv = stepAdsrEnvelope(v.morphEnv, spec.morphEnv);
             const float morph = std::clamp(spec.morphPosition + mEnv * spec.morphEnvDepth, 0.0f, 1.0f);
-            const double hz = static_cast<double>(midiSemitoneToHz(
-                static_cast<float>(v.pitch.value()), static_cast<float>(sr * 0.45)));
+            const double hz = static_cast<double>(midiSemitoneToHz(static_cast<float>(v.pitch.value()), maxHz));
             mix += asset_.sampleBilinear(v.phase, morph) * amp * v.velocityNorm;
-            v.phase = wrapPhase01d(v.phase + hz / sr);
+            v.phase = wrapPhase01d(v.phase + hz * invSr);
             if (v.ampEnv.stage == EnvStage::Idle) v.active = false;
         }
         const float scaled = mix * spec.masterGain;

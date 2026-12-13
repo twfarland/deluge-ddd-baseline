@@ -101,6 +101,24 @@ module clip_edit_publish_rt {
     }
   }
 
+  action setMute(t: int, on: bool): bool = {
+    val nextMute = trackMute.set(t, on)
+    val nextEff = computeEffMute(trackSolo, nextMute)
+    val nextAud = 0.to(NUM_TRACKS - 1).mapBy(i => if (nextEff.get(i)) 0 else auditions.get(i))
+    all {
+      stepMask' = stepMask,
+      undoStack' = undoStack,
+      redoStack' = redoStack,
+      trackSolo' = trackSolo,
+      trackMute' = nextMute,
+      effMuted' = nextEff,
+      auditions' = nextAud,
+      resampleArmed' = resampleArmed,
+      resampleWritten' = resampleWritten,
+      sandboxViolation' = sandboxViolation,
+    }
+  }
+
   action triggerAudition(t: int): bool = all {
     not(effMuted.get(t)),
     auditions.get(t) < 4,
@@ -167,6 +185,9 @@ module clip_edit_publish_rt {
     nondet t = oneOf(Set(0, 1, 2))
     nondet on = oneOf(Set(true, false))
     setSolo(t, on),
+    nondet t = oneOf(Set(0, 1, 2))
+    nondet on = oneOf(Set(true, false))
+    setMute(t, on),
     nondet t = oneOf(Set(0, 1, 2))
     triggerAudition(t),
     armResample,

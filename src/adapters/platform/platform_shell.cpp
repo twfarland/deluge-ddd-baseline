@@ -310,15 +310,7 @@ void DelugeApplicationShell::applyIsrCommand(const IsrCommand& cmd) noexcept {
                 }
             }
         },
-        [&](const SetTrackMuteCmd& c) noexcept {
-            if (auto tid = core::TrackId::create(c.trackId)) {
-                if (auto* s = findTrackSlot(c.trackId)) {
-                    s->muted = c.muted;
-                    if (c.muted) releaseTrackAuditions(*s);
-                }
-                if (auto rel = scheduler_.setTrackMuteInto(*tid, c.muted, tickCursor_, schedBuf_)) routeAll(*rel);
-            }
-        },
+        [&](const SetTrackMuteCmd& c) noexcept { applyTrackMuteCmd(c); },
         [&](const SetStutterCmd& c) noexcept {
             if (c.engage) (void)mixer_.stutterFx().engage(std::clamp<std::size_t>(c.loopFrames, 16u, 512u));
             else mixer_.stutterFx().disengage();
