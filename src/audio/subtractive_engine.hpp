@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include "adsr_envelope.hpp"
 #include "patch.hpp"
 #include "voice_engine.hpp"
 #include <array>
@@ -150,14 +151,8 @@ public:
     std::size_t maxVoices() const noexcept { return voices_.size(); }
 
 private:
-    enum class EnvStage : std::uint8_t { Idle = 0, Attack = 1, Decay = 2, Sustain = 3, Release = 4 };
-
-    struct EnvState final {
-        EnvStage stage{EnvStage::Idle};
-        std::uint32_t stageFrame{0};
-        float level{0.0f};
-        float releaseStart{0.0f};
-    };
+    using EnvStage = AdsrStage;
+    using EnvState = AdsrState;
 
     struct VoiceSlot final {
         bool active{false};
@@ -201,8 +196,6 @@ private:
     static float sampleWave(Waveform w, double phase01, float pulseWidth) noexcept;
     static float renderOsc1Unison(
         VoiceSlot& v, const SubtractivePatchSpec& spec, double semi1, double sr, float& outPanBias) noexcept;
-    static float stepEnv(EnvState& st, const EnvelopeSpec& spec) noexcept;
-    static void triggerRelease(EnvState& st, const EnvelopeSpec& spec) noexcept;
     static ModOffsets evaluateModMatrix(
         const SubtractivePatchSpec& spec, const VoiceSlot& v,
         float env2, float lfo1Val, float lfo2Val) noexcept;

@@ -1,0 +1,76 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+name: Deluge DDD Baseline CI
+
+on:
+  push:
+    branches: [rethink/core-first, main]
+  pull_request:
+    branches: [rethink/core-first, main]
+
+jobs:
+  plan-hygiene-python-quint:
+    name: Plan, Code Hygiene, Python Tests & 7 Quint Formal Models
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Plan integrity & DDD code hygiene
+        run: |
+          python3 scripts/rethink/check_plan.py
+          python3 scripts/rethink/check_code_hygiene.py
+      - name: Python tooling & simulator unit tests
+        run: python3 -m unittest discover -s scripts/rethink -p "test_*.py" -v
+      - name: Typecheck & verify all 7 Quint formal models (35,000 traces)
+        run: |
+          set -euo pipefail
+          for spec in \
+            "tempo_audition_rt.qnt:stepFixed:InvAllFixed" \
+            "oled_dma_handshake.qnt:stepFixed:InvAllFixed" \
+            "ssi_dma_xrun.qnt:stepFixed:InvAllFixed" \
+            "sd_sandbox_isolation.qnt:step:InvAll" \
+            "rza1_uart_ssi_hal.qnt:stepFixed:InvAllFixed" \
+            "clip_edit_publish_rt.qnt:step:InvAll" \
+            "automation_arranger_usb_rt.qnt:step:InvAll"; do
+            IFS=: read -r file step inv <<< "$spec"
+            npx --yes @informalsystems/quint typecheck "docs/rethink/formal/$file"
+            npx --yes @informalsystems/quint run "docs/rethink/formal/$file" \
+              --init=init --step="$step" --invariant="$inv" \
+              --max-samples=5000 --max-steps=100 --verbosity=1
+          done
+
+  host-sanitizers:
+    name: Host 64-bit + 32-bit + ASan/UBSan/LSan
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build & run host + sanitizer gate
+        run: |
+          docker build -t deluge-rethink:ci -f scripts/rethink/Dockerfile scripts/rethink
+          docker run --rm -v "$PWD:/workspace:ro" deluge-rethink:ci bash /workspace/scripts/rethink/check_host.sh /workspace
+
+  armv7a-qemu:
+    name: ARMv7-A Cortex-A9/NEON + qemu-arm
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build & run ARMv7-A gate
+        run: |
+          docker build -t deluge-rethink-arm:ci -f scripts/rethink/Dockerfile.arm scripts/rethink
+          docker run --rm -v "$PWD:/workspace:ro" deluge-rethink-arm:ci bash /workspace/scripts/rethink/check_arm.sh /workspace
+
+  baremetal-rza1-oled:
+    name: Bare-Metal RZ/A1L ELF + Zero-OS QEMU + OLED .bin
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build & verify bare-metal RZ/A1L ELF, zero-OS QEMU, and Shift-boot OLED .bin
+        run: |
+          docker build -t deluge-rethink-baremetal:ci -f scripts/rethink/Dockerfile.baremetal scripts/rethink
+          docker run --rm -v "$PWD:/workspace:ro" deluge-rethink-baremetal:ci bash /workspace/scripts/rethink/check_baremetal.sh /workspace
+          docker run --rm -v "$PWD:/workspace:ro" deluge-rethink-baremetal:ci bash /workspace/scripts/rethink/check_qemu_baremetal.sh /workspace
+          docker run --rm -v "$PWD:/workspace:rw" deluge-rethink-baremetal:ci bash /workspace/scripts/rethink/build_deluge_oled_bin.sh /workspace /workspace/build-oled

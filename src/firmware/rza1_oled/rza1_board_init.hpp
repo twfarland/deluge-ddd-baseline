@@ -43,6 +43,9 @@ public:
 	[[nodiscard]] float lastInputPeak() const noexcept { return lastInputPeak_; }
 
 private:
+	void captureRxRingFrames(std::size_t frameCount) noexcept;
+	void writeTxRingFrames(std::size_t frameCount) noexcept;
+
 	int32_t* writePtr_{nullptr};
 	const int32_t* rxReadPtr_{nullptr};
 	std::array<float, deluge::adapters::platform::DelugeApplicationShell::kHardwareBlockFrames> mixL_{};

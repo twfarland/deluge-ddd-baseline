@@ -180,14 +180,43 @@ void SsiAudioDmaPump::reset() noexcept {
 	lastInputPeak_ = 0.0f;
 }
 
-void SsiAudioDmaPump::pump(deluge::adapters::platform::DelugeApplicationShell* shell) noexcept {
-	if (shell == nullptr || writePtr_ == nullptr) return;
+void SsiAudioDmaPump::captureRxRingFrames(std::size_t frameCount) noexcept {
+	auto& hal = ssiAudioHal();
+	const int32_t* const rxStart = hal.rxStartUncached();
+	const int32_t* const rxEnd = hal.rxEndUncached();
+	const int32_t* rxSrc = (rxReadPtr_ != nullptr) ? rxReadPtr_ : hal.rxCurrentDmaUncached();
+	float peak = 0.0f;
+	for (std::size_t i = 0; i < frameCount; ++i) {
+		const float l = q31ToFloat(*rxSrc++);
+		const float r = q31ToFloat(*rxSrc++);
+		if (rxSrc >= rxEnd) rxSrc = rxStart;
+		inL_[i] = l;
+		inR_[i] = r;
+		peak = std::max(peak, std::max(std::abs(l), std::abs(r)));
+	}
+	rxReadPtr_ = rxSrc;
+	lastInputPeak_ = peak;
+}
+
+void SsiAudioDmaPump::writeTxRingFrames(std::size_t frameCount) noexcept {
 	auto& hal = ssiAudioHal();
 	int32_t* const txStart = hal.txStartUncached();
 	int32_t* const txEnd = hal.txEndUncached();
+	int32_t* dst = writePtr_;
+	for (std::size_t i = 0; i < frameCount; ++i) {
+		*dst++ = floatToQ31(mixL_[i]);
+		*dst++ = floatToQ31(mixR_[i]);
+		if (dst >= txEnd) dst = txStart;
+	}
+	writePtr_ = dst;
+}
+
+void SsiAudioDmaPump::pump(deluge::adapters::platform::DelugeApplicationShell* shell) noexcept {
+	if (shell == nullptr || writePtr_ == nullptr) return;
+	auto& hal = ssiAudioHal();
 	const uint16_t fastNow = *TCNT[TIMER_SYSTEM_FAST];
 	int32_t* const dmaPlace = hal.txCurrentDmaUncached();
-	const std::ptrdiff_t bufWords = txEnd - txStart;
+	const std::ptrdiff_t bufWords = hal.txEndUncached() - hal.txStartUncached();
 	const std::size_t bufFrames = hal.txBufferFrames();
 
 	const uint16_t elapsedFast = static_cast<uint16_t>(fastNow - lastPumpFastTick_);
@@ -204,49 +233,21 @@ void SsiAudioDmaPump::pump(deluge::adapters::platform::DelugeApplicationShell* s
 		leadFrames_ = bufFrames - rawFreeFrames;
 		return;
 	}
-	if (timerUnderrun || rawFreeFrames >= (bufFrames - 8u)) {
-		++xrunCount_;
-	}
+	if (timerUnderrun || rawFreeFrames >= (bufFrames - 8u)) ++xrunCount_;
 	const std::size_t framesToRender = timerUnderrun ? 64u : std::min<std::size_t>(rawFreeFrames, 64u);
 	if (timerUnderrun) writePtr_ = dmaPlace;
 
-	// Capture stereo audio input from SSI0 RX uncached DMA ring.
-	const int32_t* const rxStart = hal.rxStartUncached();
-	const int32_t* const rxEnd = hal.rxEndUncached();
-	const int32_t* rxSrc = (rxReadPtr_ != nullptr) ? rxReadPtr_ : hal.rxCurrentDmaUncached();
-	float peak = 0.0f;
-	for (std::size_t i = 0; i < framesToRender; ++i) {
-		const float l = q31ToFloat(*rxSrc++);
-		const float r = q31ToFloat(*rxSrc++);
-		if (rxSrc >= rxEnd) rxSrc = rxStart;
-		inL_[i] = l;
-		inR_[i] = r;
-		peak = std::max(peak, std::max(std::abs(l), std::abs(r)));
-	}
-	rxReadPtr_ = rxSrc;
-	lastInputPeak_ = peak;
-
+	captureRxRingFrames(framesToRender);
 	const uint16_t t0 = *TCNT[TIMER_SYSTEM_SUPERFAST];
-	deluge::audio::StereoBufferView inView{
-		std::span<float>(inL_.data(), framesToRender),
-		std::span<float>(inR_.data(), framesToRender),
-	};
-	deluge::audio::StereoBufferView view{
-		std::span<float>(mixL_.data(), framesToRender),
-		std::span<float>(mixR_.data(), framesToRender),
-	};
-	(void)shell->processAudioIsrBlockWithInput(inView, view);
-	const uint16_t elapsedTicks = static_cast<uint16_t>(*TCNT[TIMER_SYSTEM_SUPERFAST] - t0);
-	const uint32_t elapsedUs = superfastTimerCountToUS(elapsedTicks);
+	const deluge::audio::StereoBufferView inView{
+		std::span<float>(inL_.data(), framesToRender), std::span<float>(inR_.data(), framesToRender)};
+	const deluge::audio::StereoBufferView outView{
+		std::span<float>(mixL_.data(), framesToRender), std::span<float>(mixR_.data(), framesToRender)};
+	(void)shell->processAudioIsrBlockWithInput(inView, outView);
+	const uint32_t elapsedUs = superfastTimerCountToUS(static_cast<uint16_t>(*TCNT[TIMER_SYSTEM_SUPERFAST] - t0));
 	if (elapsedUs > maxIsrUs_) maxIsrUs_ = elapsedUs;
 
-	int32_t* dst = writePtr_;
-	for (std::size_t i = 0; i < framesToRender; ++i) {
-		*dst++ = floatToQ31(mixL_[i]);
-		*dst++ = floatToQ31(mixR_[i]);
-		if (dst >= txEnd) dst = txStart;
-	}
-	writePtr_ = dst;
+	writeTxRingFrames(framesToRender);
 	lastPumpFastTick_ = fastNow;
 	leadFrames_ = timerUnderrun ? framesToRender : ((bufFrames - rawFreeFrames) + framesToRender);
 }

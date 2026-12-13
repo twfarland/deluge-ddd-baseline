@@ -55,67 +55,6 @@ std::size_t OriginalFmVoiceEngine::activeVoiceCount() const noexcept {
     return count;
 }
 
-float OriginalFmVoiceEngine::stepEnv(EnvState& st, const EnvelopeSpec& spec) noexcept {
-    if (st.stage == EnvStage::Idle) return 0.0f;
-    if (st.stage == EnvStage::Attack) {
-        if (spec.attackFrames == 0u) {
-            st.level = 1.0f;
-            st.stage = (spec.decayFrames > 0u) ? EnvStage::Decay : EnvStage::Sustain;
-            st.stageFrame = 0;
-        } else {
-            st.level = std::clamp(static_cast<float>(st.stageFrame + 1u) / static_cast<float>(spec.attackFrames), 0.0f, 1.0f);
-            if (++st.stageFrame >= spec.attackFrames) {
-                st.stage = (spec.decayFrames > 0u) ? EnvStage::Decay : EnvStage::Sustain;
-                st.stageFrame = 0;
-            }
-            return st.level;
-        }
-    }
-    if (st.stage == EnvStage::Decay) {
-        if (spec.decayFrames == 0u) {
-            st.level = spec.sustainLevel;
-            st.stage = EnvStage::Sustain;
-            st.stageFrame = 0;
-        } else {
-            const float frac = std::clamp(static_cast<float>(st.stageFrame + 1u) / static_cast<float>(spec.decayFrames), 0.0f, 1.0f);
-            st.level = 1.0f - (1.0f - spec.sustainLevel) * frac;
-            if (++st.stageFrame >= spec.decayFrames) {
-                st.stage = EnvStage::Sustain;
-                st.stageFrame = 0;
-            }
-            return st.level;
-        }
-    }
-    if (st.stage == EnvStage::Sustain) {
-        st.level = spec.sustainLevel;
-        return st.level;
-    }
-    if (spec.releaseFrames == 0u) {
-        st.level = 0.0f;
-        st.stage = EnvStage::Idle;
-        return 0.0f;
-    }
-    const float frac = std::clamp(static_cast<float>(st.stageFrame + 1u) / static_cast<float>(spec.releaseFrames), 0.0f, 1.0f);
-    st.level = st.releaseStart * (1.0f - frac);
-    if (++st.stageFrame >= spec.releaseFrames) {
-        st.level = 0.0f;
-        st.stage = EnvStage::Idle;
-    }
-    return st.level;
-}
-
-void OriginalFmVoiceEngine::triggerRelease(EnvState& st, const EnvelopeSpec& spec) noexcept {
-    if (spec.releaseFrames == 0u || st.level <= 0.0f) {
-        st.level = 0.0f;
-        st.stage = EnvStage::Idle;
-        st.stageFrame = 0;
-    } else {
-        st.releaseStart = st.level;
-        st.stage = EnvStage::Release;
-        st.stageFrame = 0;
-    }
-}
-
 std::expected<void, EngineError> OriginalFmVoiceEngine::applyEvent(const core::SampleEvent& ev) noexcept {
     if (ev.kind == core::EventKind::On) {
         std::size_t freeIdx = voices_.size();
@@ -141,9 +80,9 @@ std::expected<void, EngineError> OriginalFmVoiceEngine::applyEvent(const core::S
     for (auto& v : voices_) {
         if (v.active && v.identity == ev.identity) {
             if (v.ampEnv.stage == EnvStage::Release) return std::unexpected(EngineError::DuplicateVoiceOff);
-            triggerRelease(v.ampEnv, spec.ampEnv);
-            triggerRelease(v.mod1Env, spec.mod1.env);
-            triggerRelease(v.mod2Env, spec.mod2.env);
+            triggerAdsrRelease(v.ampEnv, spec.ampEnv);
+            triggerAdsrRelease(v.mod1Env, spec.mod1.env);
+            triggerAdsrRelease(v.mod2Env, spec.mod2.env);
             if (v.ampEnv.stage == EnvStage::Idle) v.active = false;
             return {};
         }
@@ -153,9 +92,9 @@ std::expected<void, EngineError> OriginalFmVoiceEngine::applyEvent(const core::S
 
 float OriginalFmVoiceEngine::stepVoiceSample(VoiceSlot& v, double sr) noexcept {
     const auto& spec = patch_.spec();
-    const float amp = stepEnv(v.ampEnv, spec.ampEnv);
-    const float m1Env = stepEnv(v.mod1Env, spec.mod1.env);
-    const float m2Env = stepEnv(v.mod2Env, spec.mod2.env);
+    const float amp = stepAdsrEnvelope(v.ampEnv, spec.ampEnv);
+    const float m1Env = stepAdsrEnvelope(v.mod1Env, spec.mod1.env);
+    const float m2Env = stepAdsrEnvelope(v.mod2Env, spec.mod2.env);
 
     const float srF = static_cast<float>(sr);
     const float baseHz = midiSemitoneToHz(static_cast<float>(v.pitch.value()), srF * 0.45f);
@@ -308,67 +247,6 @@ std::size_t WavetableVoiceEngine::activeVoiceCount() const noexcept {
     return count;
 }
 
-float WavetableVoiceEngine::stepEnv(EnvState& st, const EnvelopeSpec& spec) noexcept {
-    if (st.stage == EnvStage::Idle) return 0.0f;
-    if (st.stage == EnvStage::Attack) {
-        if (spec.attackFrames == 0u) {
-            st.level = 1.0f;
-            st.stage = (spec.decayFrames > 0u) ? EnvStage::Decay : EnvStage::Sustain;
-            st.stageFrame = 0;
-        } else {
-            st.level = std::clamp(static_cast<float>(st.stageFrame + 1u) / static_cast<float>(spec.attackFrames), 0.0f, 1.0f);
-            if (++st.stageFrame >= spec.attackFrames) {
-                st.stage = (spec.decayFrames > 0u) ? EnvStage::Decay : EnvStage::Sustain;
-                st.stageFrame = 0;
-            }
-            return st.level;
-        }
-    }
-    if (st.stage == EnvStage::Decay) {
-        if (spec.decayFrames == 0u) {
-            st.level = spec.sustainLevel;
-            st.stage = EnvStage::Sustain;
-            st.stageFrame = 0;
-        } else {
-            const float frac = std::clamp(static_cast<float>(st.stageFrame + 1u) / static_cast<float>(spec.decayFrames), 0.0f, 1.0f);
-            st.level = 1.0f - (1.0f - spec.sustainLevel) * frac;
-            if (++st.stageFrame >= spec.decayFrames) {
-                st.stage = EnvStage::Sustain;
-                st.stageFrame = 0;
-            }
-            return st.level;
-        }
-    }
-    if (st.stage == EnvStage::Sustain) {
-        st.level = spec.sustainLevel;
-        return st.level;
-    }
-    if (spec.releaseFrames == 0u) {
-        st.level = 0.0f;
-        st.stage = EnvStage::Idle;
-        return 0.0f;
-    }
-    const float frac = std::clamp(static_cast<float>(st.stageFrame + 1u) / static_cast<float>(spec.releaseFrames), 0.0f, 1.0f);
-    st.level = st.releaseStart * (1.0f - frac);
-    if (++st.stageFrame >= spec.releaseFrames) {
-        st.level = 0.0f;
-        st.stage = EnvStage::Idle;
-    }
-    return st.level;
-}
-
-void WavetableVoiceEngine::triggerRelease(EnvState& st, const EnvelopeSpec& spec) noexcept {
-    if (spec.releaseFrames == 0u || st.level <= 0.0f) {
-        st.level = 0.0f;
-        st.stage = EnvStage::Idle;
-        st.stageFrame = 0;
-    } else {
-        st.releaseStart = st.level;
-        st.stage = EnvStage::Release;
-        st.stageFrame = 0;
-    }
-}
-
 std::expected<void, EngineError> WavetableVoiceEngine::applyEvent(const core::SampleEvent& ev) noexcept {
     if (ev.kind == core::EventKind::On) {
         std::size_t freeIdx = voices_.size();
@@ -393,8 +271,8 @@ std::expected<void, EngineError> WavetableVoiceEngine::applyEvent(const core::Sa
     for (auto& v : voices_) {
         if (v.active && v.identity == ev.identity) {
             if (v.ampEnv.stage == EnvStage::Release) return std::unexpected(EngineError::DuplicateVoiceOff);
-            triggerRelease(v.ampEnv, spec.ampEnv);
-            triggerRelease(v.morphEnv, spec.morphEnv);
+            triggerAdsrRelease(v.ampEnv, spec.ampEnv);
+            triggerAdsrRelease(v.morphEnv, spec.morphEnv);
             if (v.ampEnv.stage == EnvStage::Idle) v.active = false;
             return {};
         }
@@ -444,8 +322,8 @@ std::expected<RenderBlockResult, EngineError> WavetableVoiceEngine::renderStereo
         float mix = 0.0f;
         for (auto& v : voices_) {
             if (!v.active) continue;
-            const float amp = stepEnv(v.ampEnv, spec.ampEnv);
-            const float mEnv = stepEnv(v.morphEnv, spec.morphEnv);
+            const float amp = stepAdsrEnvelope(v.ampEnv, spec.ampEnv);
+            const float mEnv = stepAdsrEnvelope(v.morphEnv, spec.morphEnv);
             const float morph = std::clamp(spec.morphPosition + mEnv * spec.morphEnvDepth, 0.0f, 1.0f);
             const double hz = static_cast<double>(midiSemitoneToHz(
                 static_cast<float>(v.pitch.value()), static_cast<float>(sr * 0.45)));

@@ -150,72 +150,6 @@ float SubtractiveVoiceEngine::sampleWave(Waveform w, double phase01, float pulse
     return 0.0f;
 }
 
-float SubtractiveVoiceEngine::stepEnv(EnvState& st, const EnvelopeSpec& spec) noexcept {
-    if (st.stage == EnvStage::Idle) return 0.0f;
-    if (st.stage == EnvStage::Attack) {
-        if (spec.attackFrames == 0u) {
-            st.level = 1.0f;
-            st.stage = (spec.decayFrames > 0u) ? EnvStage::Decay : EnvStage::Sustain;
-            st.stageFrame = 0;
-        } else {
-            const float next = static_cast<float>(st.stageFrame + 1u) / static_cast<float>(spec.attackFrames);
-            st.level = std::clamp(next, 0.0f, 1.0f);
-            ++st.stageFrame;
-            if (st.stageFrame >= spec.attackFrames) {
-                st.stage = (spec.decayFrames > 0u) ? EnvStage::Decay : EnvStage::Sustain;
-                st.stageFrame = 0;
-            }
-            return st.level;
-        }
-    }
-    if (st.stage == EnvStage::Decay) {
-        if (spec.decayFrames == 0u) {
-            st.level = spec.sustainLevel;
-            st.stage = EnvStage::Sustain;
-            st.stageFrame = 0;
-        } else {
-            const float frac = static_cast<float>(st.stageFrame + 1u) / static_cast<float>(spec.decayFrames);
-            st.level = 1.0f - (1.0f - spec.sustainLevel) * std::clamp(frac, 0.0f, 1.0f);
-            ++st.stageFrame;
-            if (st.stageFrame >= spec.decayFrames) {
-                st.stage = EnvStage::Sustain;
-                st.stageFrame = 0;
-            }
-            return st.level;
-        }
-    }
-    if (st.stage == EnvStage::Sustain) {
-        st.level = spec.sustainLevel;
-        return st.level;
-    }
-    // Release
-    if (spec.releaseFrames == 0u) {
-        st.level = 0.0f;
-        st.stage = EnvStage::Idle;
-        return 0.0f;
-    }
-    const float frac = static_cast<float>(st.stageFrame + 1u) / static_cast<float>(spec.releaseFrames);
-    st.level = st.releaseStart * (1.0f - std::clamp(frac, 0.0f, 1.0f));
-    ++st.stageFrame;
-    if (st.stageFrame >= spec.releaseFrames) {
-        st.level = 0.0f;
-        st.stage = EnvStage::Idle;
-    }
-    return st.level;
-}
-
-void SubtractiveVoiceEngine::triggerRelease(EnvState& st, const EnvelopeSpec& spec) noexcept {
-    if (spec.releaseFrames == 0u || st.level <= 0.0f) {
-        st.level = 0.0f;
-        st.stage = EnvStage::Idle;
-        st.stageFrame = 0;
-    } else {
-        st.releaseStart = st.level;
-        st.stage = EnvStage::Release;
-        st.stageFrame = 0;
-    }
-}
-
 SubtractiveVoiceEngine::ModOffsets SubtractiveVoiceEngine::evaluateModMatrix(
     const SubtractivePatchSpec& spec, const VoiceSlot& v,
     float env2, float lfo1Val, float lfo2Val) noexcept {
@@ -329,8 +263,8 @@ std::expected<void, EngineError> SubtractiveVoiceEngine::applyEvent(const core::
     for (auto& v : voices_) {
         if (v.active && v.identity == ev.identity) {
             if (v.ampEnv.stage == EnvStage::Release) return std::unexpected(EngineError::DuplicateVoiceOff);
-            triggerRelease(v.ampEnv, patch_.spec().ampEnv);
-            triggerRelease(v.modEnv, patch_.spec().modEnv);
+            triggerAdsrRelease(v.ampEnv, patch_.spec().ampEnv);
+            triggerAdsrRelease(v.modEnv, patch_.spec().modEnv);
             if (v.ampEnv.stage == EnvStage::Idle) v.active = false;
             return {};
         }
@@ -361,8 +295,8 @@ float SubtractiveVoiceEngine::renderOsc1Unison(
 void SubtractiveVoiceEngine::renderVoiceSample(
     VoiceSlot& v, const SubtractivePatchSpec& spec,
     float lfo1Val, double lfo2Inc, double sr, float& mixL, float& mixR) noexcept {
-    const float env1 = stepEnv(v.ampEnv, spec.ampEnv);
-    const float env2 = stepEnv(v.modEnv, spec.modEnv);
+    const float env1 = stepAdsrEnvelope(v.ampEnv, spec.ampEnv);
+    const float env2 = stepAdsrEnvelope(v.modEnv, spec.modEnv);
     const float lfo2Val = sampleWave(spec.lfo2.waveform, v.lfo2Phase, 0.5f);
     v.lfo2Phase = wrapPhase01d(v.lfo2Phase + lfo2Inc);
 

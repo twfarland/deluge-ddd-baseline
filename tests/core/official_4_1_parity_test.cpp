@@ -5,6 +5,7 @@
 #include "fast_dsp_math.hpp"
 #include "fx_mixer.hpp"
 #include "global_settings.hpp"
+#include "hw_telemetry.hpp"
 #include "live_automation_arranger.hpp"
 #include "midi_cc_clock_sync.hpp"
 #include "musical_feel.hpp"
@@ -542,4 +543,18 @@ TEST(Official41Parity, CompleteXmlSchemaAutomationStepEditArrangerOverdubAndButt
     CHECK_EQUAL(0u, leds.computePicDiffBytes(snap, buf)); // unchanged -> 0 bytes emitted
     snap.playing = false;
     CHECK_EQUAL(1u, leds.computePicDiffBytes(snap, buf)); // only Play LED changed -> 1 byte emitted
+
+    // 6. Pure Trigger Clock Follower (120 BPM @ 4 PPQN -> 5512.5 samples/pulse) + 12-bit Battery ADC telemetry
+    deluge::adapters::io::TriggerClockFollower trig;
+    CHECK(!trig.samplePin(true, 0u, 44100u, 4u).has_value());
+    CHECK(!trig.samplePin(false, 200u, 44100u, 4u).has_value());
+    CHECK(!trig.samplePin(true, 300u, 44100u, 4u).has_value()); // <10ms debounce glitch rejected without shifting anchor
+    CHECK(!trig.samplePin(false, 1000u, 44100u, 4u).has_value());
+    auto bpm1 = trig.samplePin(true, 5513u, 44100u, 4u); // true delta from t=0 = 5513 -> 120 BPM
+    CHECK(bpm1.has_value() && *bpm1 == 120u);
+
+    const auto batLow = deluge::adapters::io::batteryReadingFromRaw12(2048u); // ~3300 mV
+    CHECK(batLow.lowBattery && batLow.percent <= 5u);
+    const auto batFull = deluge::adapters::io::batteryReadingFromRaw12(2610u); // ~4206 mV
+    CHECK(!batFull.lowBattery && batFull.percent == 100u);
 }

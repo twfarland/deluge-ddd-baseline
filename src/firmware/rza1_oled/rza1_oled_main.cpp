@@ -221,37 +221,7 @@ void handlePadEvent(ui::PicPadCoord pad, bool isPress) {
 	}
 }
 
-void handleButtonPress(uint8_t code) {
-	if (!g_rt.shell) return;
-	if (code == kBtnPlay) {
-		if (g_rt.shell->transportPlaying()) (void)g_rt.shell->enqueueIsrCommand(platform::StopTransportCmd{});
-		else (void)g_rt.shell->enqueueIsrCommand(platform::StartTransportCmd{});
-		g_rt.oledDirty = true;
-		return;
-	}
-	if (code == kBtnLoad) {
-		if (!g_rt.browserOpen) g_rt.browserOpen = true;
-		else if (!g_rt.songFiles.empty()) g_rt.selectedSongIdx = (g_rt.selectedSongIdx + 1u) % g_rt.songFiles.size();
-		g_rt.oledDirty = true;
-		return;
-	}
-	if (code == kBtnBack) {
-		if (g_rt.shiftHeld) {
-			setPopup(g_rt.shell->undoLiveEdit() ? "UNDO OK" : "NO UNDO");
-			return;
-		}
-		if (g_rt.ui.menu().isOpen()) g_rt.ui.menu().pressBack();
-		else if (g_rt.browserOpen && !g_rt.songFiles.empty()) {
-			g_rt.selectedSongIdx = (g_rt.selectedSongIdx + g_rt.songFiles.size() - 1u) % g_rt.songFiles.size();
-		} else g_rt.browserOpen = false;
-		g_rt.oledDirty = true;
-		return;
-	}
-	if (code == kBtnSelectEnc) {
-		if (g_rt.browserOpen) loadSongByIndex(g_rt.selectedSongIdx);
-		else { g_rt.ui.menu().pressSelect(); g_rt.oledDirty = true; }
-		return;
-	}
+void handleModeAndRecordButton(uint8_t code) {
 	if (code == kBtnSong) { g_rt.ui.cycleViewMode(); g_rt.oledDirty = true; return; }
 	if (code == kBtnKeyboard) {
 		g_rt.ui.setViewMode(g_rt.ui.viewMode() == ui::OfficialViewMode::KeyboardView
@@ -288,6 +258,37 @@ void handleButtonPress(uint8_t code) {
 		(void)g_rt.shell->enqueueIsrCommand(platform::SetStutterCmd{g_rt.stutterActive, 64u});
 		g_rt.oledDirty = true;
 	}
+}
+
+void handleButtonPress(uint8_t code) {
+	if (!g_rt.shell) return;
+	if (code == kBtnPlay) {
+		if (g_rt.shell->transportPlaying()) (void)g_rt.shell->enqueueIsrCommand(platform::StopTransportCmd{});
+		else (void)g_rt.shell->enqueueIsrCommand(platform::StartTransportCmd{});
+		g_rt.oledDirty = true;
+		return;
+	}
+	if (code == kBtnLoad) {
+		if (!g_rt.browserOpen) g_rt.browserOpen = true;
+		else if (!g_rt.songFiles.empty()) g_rt.selectedSongIdx = (g_rt.selectedSongIdx + 1u) % g_rt.songFiles.size();
+		g_rt.oledDirty = true;
+		return;
+	}
+	if (code == kBtnBack) {
+		if (g_rt.shiftHeld) { setPopup(g_rt.shell->undoLiveEdit() ? "UNDO OK" : "NO UNDO"); return; }
+		if (g_rt.ui.menu().isOpen()) g_rt.ui.menu().pressBack();
+		else if (g_rt.browserOpen && !g_rt.songFiles.empty()) {
+			g_rt.selectedSongIdx = (g_rt.selectedSongIdx + g_rt.songFiles.size() - 1u) % g_rt.songFiles.size();
+		} else g_rt.browserOpen = false;
+		g_rt.oledDirty = true;
+		return;
+	}
+	if (code == kBtnSelectEnc) {
+		if (g_rt.browserOpen) loadSongByIndex(g_rt.selectedSongIdx);
+		else { g_rt.ui.menu().pressSelect(); g_rt.oledDirty = true; }
+		return;
+	}
+	handleModeAndRecordButton(code);
 }
 
 void pollHardwareEncoders() {

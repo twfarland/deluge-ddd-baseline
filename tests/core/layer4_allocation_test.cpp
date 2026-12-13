@@ -7,6 +7,7 @@
 #include "oled_menu_tree.hpp"
 #include "pad_grid_renderer.hpp"
 #include "din_midi_stream.hpp"
+#include "hw_telemetry.hpp"
 #include "midi_cc_clock_sync.hpp"
 #include "platform_shell.hpp"
 #include "preset_browser.hpp"
@@ -226,6 +227,11 @@ TEST(Layer4ZeroAllocIsr, MultiTrackFourEngineHydratedShellPerformsZeroHeapAlloca
         deluge::adapters::ui::ButtonLedSnapshot lsnap{};
         lsnap.playing = true; lsnap.affectEntire = true;
         (void)btnLeds.computePicDiffBytes(lsnap, ledDiff);
+        deluge::adapters::io::TriggerClockFollower trig;
+        (void)trig.samplePin(true, 0u);
+        (void)trig.samplePin(false, 2000u);
+        (void)trig.samplePin(true, 5513u);
+        (void)deluge::adapters::io::batteryReadingFromRaw12(2400u);
         (void)shell.enqueueIsrCommand(SetKitAffectEntireCmd{1u, true});
         (void)shell.enqueueIsrCommand(RecordAutomationCmd{1u, 0u, AutomationParam::DelaySend, 0.35f});
         (void)shell.processAudioIsrBlock({outL, outR});

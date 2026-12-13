@@ -66,13 +66,8 @@ public:
     std::size_t activeVoiceCount() const noexcept;
 
 private:
-    enum class EnvStage : std::uint8_t { Idle = 0, Attack = 1, Decay = 2, Sustain = 3, Release = 4 };
-    struct EnvState final {
-        EnvStage stage{EnvStage::Idle};
-        std::uint32_t stageFrame{0};
-        float level{0.0f};
-        float releaseStart{0.0f};
-    };
+    using EnvStage = AdsrStage;
+    using EnvState = AdsrState;
     struct VoiceSlot final {
         bool active{false};
         core::EventIdentity identity{
@@ -95,8 +90,6 @@ private:
     OriginalFmVoiceEngine(core::SampleRate sr, OriginalFmPatch patch,
                           std::size_t maxVoices, core::SampleFrame origin);
 
-    static float stepEnv(EnvState& st, const EnvelopeSpec& spec) noexcept;
-    static void triggerRelease(EnvState& st, const EnvelopeSpec& spec) noexcept;
     std::expected<void, EngineError> applyEvent(const core::SampleEvent& ev) noexcept;
     float stepVoiceSample(VoiceSlot& v, double sr) noexcept;
 
@@ -169,13 +162,8 @@ public:
     std::size_t activeVoiceCount() const noexcept;
 
 private:
-    enum class EnvStage : std::uint8_t { Idle = 0, Attack = 1, Decay = 2, Sustain = 3, Release = 4 };
-    struct EnvState final {
-        EnvStage stage{EnvStage::Idle};
-        std::uint32_t stageFrame{0};
-        float level{0.0f};
-        float releaseStart{0.0f};
-    };
+    using EnvStage = AdsrStage;
+    using EnvState = AdsrState;
     struct VoiceSlot final {
         bool active{false};
         core::EventIdentity identity{
@@ -192,8 +180,6 @@ private:
     WavetableVoiceEngine(core::SampleRate sr, WavetableAsset asset, WavetablePatch patch,
                          std::size_t maxVoices, core::SampleFrame origin);
 
-    static float stepEnv(EnvState& st, const EnvelopeSpec& spec) noexcept;
-    static void triggerRelease(EnvState& st, const EnvelopeSpec& spec) noexcept;
     std::expected<void, EngineError> applyEvent(const core::SampleEvent& ev) noexcept;
 
     core::SampleRate sampleRate_;
