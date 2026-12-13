@@ -203,7 +203,7 @@ FatFsSandboxedStorageBackend::listXmlFiles(std::string_view dirPath) const {
 		if (r != FR_OK || info.fname[0] == '\0') {
 			break;
 		}
-		if ((info.fattrib & AM_DIR) == 0u && hasXmlSuffix(info.fname)) {
+		if ((info.fattrib & AM_DIR) == 0u && info.fname[0] != '.' && hasXmlSuffix(info.fname)) {
 			entries.emplace_back(info.fname);
 		}
 	}

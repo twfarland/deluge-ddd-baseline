@@ -68,13 +68,30 @@ public:
     explicit MiniXmlParser(std::string_view input) : in_(input) {}
 
     std::expected<XmlNode, ImportError> parseRoot() {
-        if (auto ok = skipMisc(); !ok) return std::unexpected(ok.error());
-        if (pos_ >= in_.size() || in_[pos_] != '<') return std::unexpected(ImportError::MalformedXml);
-        auto root = parseElement(0);
-        if (!root) return std::unexpected(root.error());
-        if (auto ok = skipMisc(); !ok) return std::unexpected(ok.error());
-        if (pos_ != in_.size()) return std::unexpected(ImportError::MalformedXml);
-        return root;
+        if (in_.size() >= 3u &&
+            static_cast<unsigned char>(in_[0]) == 0xEFu &&
+            static_cast<unsigned char>(in_[1]) == 0xBBu &&
+            static_cast<unsigned char>(in_[2]) == 0xBFu) {
+            pos_ = 3u;
+        }
+        std::string preambleFw;
+        for (int pre = 0; pre < 4; ++pre) {
+            if (auto ok = skipMisc(); !ok) return std::unexpected(ok.error());
+            if (pos_ >= in_.size() || in_[pos_] != '<') return std::unexpected(ImportError::MalformedXml);
+            auto elem = parseElement(0);
+            if (!elem) return std::unexpected(elem.error());
+            if (elem->name == "firmwareVersion" || elem->name == "earliestCompatibleFirmware") {
+                if (elem->name == "firmwareVersion" && !elem->text.empty()) preambleFw = elem->text;
+                continue;
+            }
+            if (!preambleFw.empty() && !elem->attr("firmwareVersion")) {
+                elem->attributes.emplace_back("firmwareVersion", std::move(preambleFw));
+            }
+            if (auto ok = skipMisc(); !ok) return std::unexpected(ok.error());
+            if (pos_ != in_.size()) return std::unexpected(ImportError::MalformedXml);
+            return elem;
+        }
+        return std::unexpected(ImportError::MalformedXml);
     }
 
 private:
@@ -120,7 +137,7 @@ private:
         const auto name = readName();
         if (name.empty()) return std::unexpected(ImportError::MalformedXml);
 
-        XmlNode node{std::string(name), {}, {}};
+        XmlNode node{std::string(name), {}, {}, {}};
         for (;;) {
             skipWs();
             if (pos_ >= in_.size()) return std::unexpected(ImportError::MalformedXml);
@@ -163,7 +180,15 @@ private:
                 if (!child) return std::unexpected(child.error());
                 node.children.push_back(std::move(*child));
             } else {
+                const std::size_t txtStart = pos_;
                 while (pos_ < in_.size() && in_[pos_] != '<') ++pos_;
+                std::string_view rawTxt = in_.substr(txtStart, pos_ - txtStart);
+                while (!rawTxt.empty() && std::isspace(static_cast<unsigned char>(rawTxt.front()))) rawTxt.remove_prefix(1);
+                while (!rawTxt.empty() && std::isspace(static_cast<unsigned char>(rawTxt.back()))) rawTxt.remove_suffix(1);
+                if (!rawTxt.empty()) {
+                    if (auto decoded = decodeAttrEntities(rawTxt)) node.text.append(*decoded);
+                    else node.text.append(rawTxt);
+                }
             }
         }
     }

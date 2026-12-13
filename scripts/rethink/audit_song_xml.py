@@ -72,12 +72,25 @@ SUPPORTED_ELEMENTS: frozenset[str] = frozenset({
     "sample",
     "midi",
     "gate",
+    "soundParams",
+    "kitParams",
+    "songParams",
+    "envelope1",
+    "envelope2",
+    "lpf",
+    "hpf",
+    "modeNote",
+    "tracks",
+    "track",
+    "notes",
+    "note",
 })
 
 SUPPORTED_ATTRIBUTES: frozenset[str] = frozenset({
     "song.firmwareVersion",
     "song.timePerTimerTick",
     "song.timerTickFraction",
+    "song.inputTickMagnitude",
     "song.insideWorldTickMagnitude",
     "song.swingAmount",
     "song.swingInterval",
@@ -89,6 +102,9 @@ SUPPORTED_ATTRIBUTES: frozenset[str] = frozenset({
     "song.xZoom",
     "sound.firmwareVersion",
     "sound.name",
+    "sound.presetName",
+    "sound.presetSlot",
+    "sound.presetSubSlot",
     "sound.mode",
     "sound.polyphonic",
     "sound.lpfMode",
@@ -120,6 +136,9 @@ SUPPORTED_ATTRIBUTES: frozenset[str] = frozenset({
     "clipInstance.clipCode",
     "kit.firmwareVersion",
     "kit.name",
+    "kit.presetName",
+    "kit.presetSlot",
+    "kit.presetSubSlot",
     "midiChannel.name",
     "midiChannel.channel",
     "cvChannel.name",
@@ -185,6 +204,32 @@ SUPPORTED_ATTRIBUTES: frozenset[str] = frozenset({
     "defaultParams.arpeggiatorRate",
     "section.id",
     "section.numRepeats",
+    "equalizer.bass",
+    "equalizer.treble",
+    "equalizer.bassFrequency",
+    "equalizer.trebleFrequency",
+    "compressor.attack",
+    "compressor.release",
+    "compressor.volume",
+    "compressor.shape",
+    "envelope1.attack",
+    "envelope1.decay",
+    "envelope1.sustain",
+    "envelope1.release",
+    "envelope2.attack",
+    "envelope2.decay",
+    "envelope2.sustain",
+    "envelope2.release",
+    "lpf.frequency",
+    "lpf.resonance",
+    "hpf.frequency",
+    "hpf.resonance",
+    "delay.rate",
+    "delay.feedback",
+    "instrumentClip.midiChannel",
+    "instrumentClip.cvChannel",
+    "instrumentClip.instrumentPresetSlot",
+    "instrumentClip.instrumentPresetSubSlot",
     "instrumentClip.length",
     "instrumentClip.section",
     "instrumentClip.instrumentPresetName",
@@ -231,7 +276,6 @@ OFFICIAL_4X_GAP_ATTRIBUTES: frozenset[str] = frozenset()
 COMMUNITY_EXCLUDED_NAMES: frozenset[str] = frozenset({
     "sessionLayout",
     "gridLayout",
-    "stutterRate",
     "chordKeyboard",
     "noteDataWithSplitProb",
     "noteDataWithIteranceAndFill",
@@ -302,8 +346,14 @@ def _strip_ns(tag: str) -> str:
 
 def audit_xml_string(xml_text: str, source_name: str, report: AuditReport) -> None:
     report.files_scanned += 1
+    cleaned = xml_text
+    # Official 1.x/2.x Deluge XML places <firmwareVersion> before <song>/<sound>/<kit>.
+    for root_tag in ("<song", "<sound", "<kit"):
+        if "<firmwareVersion>" in cleaned[:300] and root_tag in cleaned[:500]:
+            cleaned = '<?xml version="1.0" encoding="UTF-8"?>\n' + cleaned[cleaned.index(root_tag):]
+            break
     try:
-        root = ET.fromstring(xml_text)
+        root = ET.fromstring(cleaned)
     except ET.ParseError as exc:
         report.parse_errors.append(f"{source_name}: {exc}")
         return
@@ -342,7 +392,7 @@ def discover_xml_files(paths: Iterable[Path]) -> list[Path]:
             found.append(p)
         elif p.is_dir():
             for f in sorted(p.rglob("*")):
-                if f.is_file() and f.suffix.lower() == ".xml":
+                if f.is_file() and f.suffix.lower() == ".xml" and not f.name.startswith("._"):
                     found.append(f)
     return found
 

@@ -30,10 +30,16 @@ void checkFirmwareVersion(std::string_view fw, std::vector<ImportDiagnostic>& di
 void scanCommunityAttributesAndChildren(const XmlNode& node, std::vector<ImportDiagnostic>& diagnostics);
 ImportedPatchSummary parseSoundPatchSummary(const XmlNode& soundNode);
 ImportedPatchSummary parseKitPatchSummary(const XmlNode& kitNode);
+void parseDefaultParamsNode(const XmlNode& params, ImportedPatchSummary& patch);
 void parseClipExtensions(
     const XmlNode& clipNode,
     ImportedPatchSummary& patch,
     std::vector<ImportDiagnostic>& diagnostics);
+std::vector<core::Note> parseXmlNotesList(
+    const XmlNode& notesNode,
+    core::Pitch pitch,
+    core::TickDuration loopLength,
+    std::uint32_t& nextNoteId);
 std::uint16_t scaleMaskForName(std::string_view name) noexcept;
 
 } // namespace deluge::adapters::persistence::detail

@@ -67,7 +67,7 @@ std::optional<core::Condition> decodeOfficialConditionByte(
 }
 
 bool isKnownCommunityTag(std::string_view name) noexcept {
-    return name == "sessionLayout" || name == "gridLayout" || name == "stutterRate" ||
+    return name == "sessionLayout" || name == "gridLayout" ||
            name == "chordKeyboard" || name == "noteDataWithSplitProb" ||
            name == "noteDataWithIteranceAndFill" || name == "dx7" || name == "communityFeatures";
 }
@@ -115,44 +115,77 @@ void scanCommunityAttributesAndChildren(const XmlNode& node, std::vector<ImportD
     }
 }
 
+void parseNestedParamBlocks(const XmlNode& params, ImportedPatchSummary& patch) {
+    if (const auto* e1 = params.firstChild("envelope1")) {
+        if (auto v = e1->prop("attack")) patch.attack = parseOfficialParamInt32(*v).value_or(patch.attack);
+        if (auto v = e1->prop("decay")) patch.decay = parseOfficialParamInt32(*v).value_or(patch.decay);
+        if (auto v = e1->prop("sustain")) patch.sustain = parseOfficialParamInt32(*v).value_or(patch.sustain);
+        if (auto v = e1->prop("release")) patch.release = parseOfficialParamInt32(*v).value_or(patch.release);
+    }
+    if (const auto* e2 = params.firstChild("envelope2")) {
+        if (auto v = e2->prop("attack")) patch.env2Attack = parseOfficialParamInt32(*v);
+        if (auto v = e2->prop("decay")) patch.env2Decay = parseOfficialParamInt32(*v);
+        if (auto v = e2->prop("sustain")) patch.env2Sustain = parseOfficialParamInt32(*v);
+        if (auto v = e2->prop("release")) patch.env2Release = parseOfficialParamInt32(*v);
+    }
+    if (const auto* lpf = params.firstChild("lpf")) {
+        if (auto v = lpf->prop("frequency")) patch.lpfFrequency = parseOfficialParamInt32(*v);
+        if (auto v = lpf->prop("resonance")) patch.lpfResonance = parseOfficialParamInt32(*v);
+    }
+    if (const auto* hpf = params.firstChild("hpf")) {
+        if (auto v = hpf->prop("frequency")) patch.hpfFrequency = parseOfficialParamInt32(*v);
+        if (auto v = hpf->prop("resonance")) patch.hpfResonance = parseOfficialParamInt32(*v);
+    }
+    if (const auto* dl = params.firstChild("delay")) {
+        if (auto v = dl->prop("rate")) patch.delayRate = parseOfficialParamInt32(*v);
+        if (auto v = dl->prop("feedback")) patch.delayFeedback = parseOfficialParamInt32(*v);
+    }
+    if (const auto* eq = params.firstChild("equalizer")) {
+        if (auto v = eq->prop("bass")) patch.bass = parseOfficialParamInt32(*v);
+        if (auto v = eq->prop("treble")) patch.treble = parseOfficialParamInt32(*v);
+    }
+}
+
 void parseDefaultParamsNode(const XmlNode& params, ImportedPatchSummary& patch) {
-    if (auto a = params.attr("env1Attack")) patch.attack = parseOfficialParamInt32(*a).value_or(0);
-    if (auto d = params.attr("env1Decay")) patch.decay = parseOfficialParamInt32(*d).value_or(0);
-    if (auto s = params.attr("env1Sustain")) patch.sustain = parseOfficialParamInt32(*s).value_or(0);
-    if (auto r = params.attr("env1Release")) patch.release = parseOfficialParamInt32(*r).value_or(0);
-    if (auto f = params.attr("lpfFrequency")) patch.lpfFrequency = parseOfficialParamInt32(*f);
-    if (auto q = params.attr("lpfResonance")) patch.lpfResonance = parseOfficialParamInt32(*q);
-    if (auto f = params.attr("hpfFrequency")) patch.hpfFrequency = parseOfficialParamInt32(*f);
-    if (auto q = params.attr("hpfResonance")) patch.hpfResonance = parseOfficialParamInt32(*q);
-    if (auto v = params.attr("volume")) patch.volume = parseOfficialParamInt32(*v);
-    if (auto p = params.attr("pan")) patch.pan = parseOfficialParamInt32(*p);
-    if (auto rv = params.attr("reverbAmount")) patch.reverbAmount = parseOfficialParamInt32(*rv);
-    if (auto dl = params.attr("delayFeedback")) patch.delayFeedback = parseOfficialParamInt32(*dl);
-    if (auto dr = params.attr("delayRate")) patch.delayRate = parseOfficialParamInt32(*dr);
-    if (auto v = params.attr("env2Attack")) patch.env2Attack = parseOfficialParamInt32(*v);
-    if (auto v = params.attr("env2Decay")) patch.env2Decay = parseOfficialParamInt32(*v);
-    if (auto v = params.attr("env2Sustain")) patch.env2Sustain = parseOfficialParamInt32(*v);
-    if (auto v = params.attr("env2Release")) patch.env2Release = parseOfficialParamInt32(*v);
-    if (auto v = params.attr("lfo1Rate")) patch.lfo1Rate = parseOfficialParamInt32(*v);
-    if (auto v = params.attr("lfo2Rate")) patch.lfo2Rate = parseOfficialParamInt32(*v);
-    if (auto v = params.attr("oscAVolume")) patch.oscAVolume = parseOfficialParamInt32(*v);
-    if (auto v = params.attr("oscBVolume")) patch.oscBVolume = parseOfficialParamInt32(*v);
-    if (auto v = params.attr("noiseVolume")) patch.noiseVolume = parseOfficialParamInt32(*v);
-    if (auto v = params.attr("portamento")) patch.portamento = parseOfficialParamInt32(*v);
-    if (auto v = params.attr("modFXRate")) patch.modFxRate = parseOfficialParamInt32(*v);
-    if (auto v = params.attr("modFXDepth")) patch.modFxDepth = parseOfficialParamInt32(*v);
-    if (auto v = params.attr("bitcrushAmount")) patch.bitcrushAmount = parseOfficialParamInt32(*v);
-    if (auto v = params.attr("sampleRateReduction")) patch.sampleRateReduction = parseOfficialParamInt32(*v);
-    if (auto v = params.attr("bass")) patch.bass = parseOfficialParamInt32(*v);
-    if (auto v = params.attr("treble")) patch.treble = parseOfficialParamInt32(*v);
-    if (auto v = params.attr("compressorShape")) patch.compressorShape = parseOfficialParamInt32(*v);
-    if (auto v = params.attr("sidechainSend")) patch.sidechainSend = parseOfficialParamInt32(*v);
-    if (auto v = params.attr("arpeggiatorGate")) patch.arpeggiator.gate = parseOfficialParamInt32(*v);
-    if (auto v = params.attr("arpeggiatorRate")) patch.arpeggiator.rate = parseOfficialParamInt32(*v);
-    if (auto v = params.attr("modulator1Amount")) patch.modulator1Amount = parseOfficialParamInt32(*v);
-    if (auto v = params.attr("modulator2Amount")) patch.modulator2Amount = parseOfficialParamInt32(*v);
-    if (auto v = params.attr("carrier1Feedback")) patch.carrier1Feedback = parseOfficialParamInt32(*v);
-    if (auto v = params.attr("carrier2Feedback")) patch.carrier2Feedback = parseOfficialParamInt32(*v);
+    parseNestedParamBlocks(params, patch);
+    if (auto a = params.prop("env1Attack")) patch.attack = parseOfficialParamInt32(*a).value_or(0);
+    if (auto d = params.prop("env1Decay")) patch.decay = parseOfficialParamInt32(*d).value_or(0);
+    if (auto s = params.prop("env1Sustain")) patch.sustain = parseOfficialParamInt32(*s).value_or(0);
+    if (auto r = params.prop("env1Release")) patch.release = parseOfficialParamInt32(*r).value_or(0);
+    if (auto f = params.prop("lpfFrequency")) patch.lpfFrequency = parseOfficialParamInt32(*f);
+    if (auto q = params.prop("lpfResonance")) patch.lpfResonance = parseOfficialParamInt32(*q);
+    if (auto f = params.prop("hpfFrequency")) patch.hpfFrequency = parseOfficialParamInt32(*f);
+    if (auto q = params.prop("hpfResonance")) patch.hpfResonance = parseOfficialParamInt32(*q);
+    if (auto v = params.prop("volume")) patch.volume = parseOfficialParamInt32(*v);
+    if (auto p = params.prop("pan")) patch.pan = parseOfficialParamInt32(*p);
+    if (auto rv = params.prop("reverbAmount")) patch.reverbAmount = parseOfficialParamInt32(*rv);
+    if (auto dl = params.prop("delayFeedback")) patch.delayFeedback = parseOfficialParamInt32(*dl);
+    if (auto dr = params.prop("delayRate")) patch.delayRate = parseOfficialParamInt32(*dr);
+    if (auto v = params.prop("env2Attack")) patch.env2Attack = parseOfficialParamInt32(*v);
+    if (auto v = params.prop("env2Decay")) patch.env2Decay = parseOfficialParamInt32(*v);
+    if (auto v = params.prop("env2Sustain")) patch.env2Sustain = parseOfficialParamInt32(*v);
+    if (auto v = params.prop("env2Release")) patch.env2Release = parseOfficialParamInt32(*v);
+    if (auto v = params.prop("lfo1Rate")) patch.lfo1Rate = parseOfficialParamInt32(*v);
+    if (auto v = params.prop("lfo2Rate")) patch.lfo2Rate = parseOfficialParamInt32(*v);
+    if (auto v = params.prop("oscAVolume")) patch.oscAVolume = parseOfficialParamInt32(*v);
+    if (auto v = params.prop("oscBVolume")) patch.oscBVolume = parseOfficialParamInt32(*v);
+    if (auto v = params.prop("noiseVolume")) patch.noiseVolume = parseOfficialParamInt32(*v);
+    if (auto v = params.prop("portamento")) patch.portamento = parseOfficialParamInt32(*v);
+    if (auto v = params.prop("modFXRate")) patch.modFxRate = parseOfficialParamInt32(*v);
+    if (auto v = params.prop("modFXDepth")) patch.modFxDepth = parseOfficialParamInt32(*v);
+    if (auto v = params.prop("bitcrushAmount")) patch.bitcrushAmount = parseOfficialParamInt32(*v);
+    if (auto v = params.prop("bitCrush")) patch.bitcrushAmount = parseOfficialParamInt32(*v);
+    if (auto v = params.prop("sampleRateReduction")) patch.sampleRateReduction = parseOfficialParamInt32(*v);
+    if (auto v = params.prop("bass")) patch.bass = parseOfficialParamInt32(*v);
+    if (auto v = params.prop("treble")) patch.treble = parseOfficialParamInt32(*v);
+    if (auto v = params.prop("compressorShape")) patch.compressorShape = parseOfficialParamInt32(*v);
+    if (auto v = params.prop("sidechainSend")) patch.sidechainSend = parseOfficialParamInt32(*v);
+    if (auto v = params.prop("arpeggiatorGate")) patch.arpeggiator.gate = parseOfficialParamInt32(*v);
+    if (auto v = params.prop("arpeggiatorRate")) patch.arpeggiator.rate = parseOfficialParamInt32(*v);
+    if (auto v = params.prop("modulator1Amount")) patch.modulator1Amount = parseOfficialParamInt32(*v);
+    if (auto v = params.prop("modulator2Amount")) patch.modulator2Amount = parseOfficialParamInt32(*v);
+    if (auto v = params.prop("carrier1Feedback")) patch.carrier1Feedback = parseOfficialParamInt32(*v);
+    if (auto v = params.prop("carrier2Feedback")) patch.carrier2Feedback = parseOfficialParamInt32(*v);
 }
 
 void parseSoundSubNodes(const XmlNode& soundNode, ImportedPatchSummary& patch) {
@@ -228,44 +261,48 @@ void parseSampleRangesNode(const XmlNode& ranges, ImportedPatchSummary& patch) {
 
 ImportedPatchSummary parseSoundPatchSummary(const XmlNode& soundNode) {
     ImportedPatchSummary patch;
-    if (auto name = soundNode.attr("name")) patch.name = std::string(*name);
-    if (auto mode = soundNode.attr("mode")) patch.mode = std::string(*mode);
-    if (auto poly = soundNode.attr("polyphonic")) patch.polyphonic = std::string(*poly);
-    if (auto lpfM = soundNode.attr("lpfMode")) patch.lpfMode = std::string(*lpfM);
-    if (auto hpfM = soundNode.attr("hpfMode")) patch.hpfMode = std::string(*hpfM);
-    if (auto mfx = soundNode.attr("modFXType")) patch.modFxType = std::string(*mfx);
-    if (auto vp = soundNode.attr("voicePriority")) patch.voicePriority = static_cast<std::uint8_t>(std::clamp(parseInt<int>(*vp).value_or(1), 0, 2));
-    if (auto cl = soundNode.attr("clippingAmount")) patch.clippingAmount = static_cast<std::uint8_t>(std::clamp(parseInt<int>(*cl).value_or(0), 0, 15));
-    if (auto cg = soundNode.attr("chokeGroup")) patch.chokeGroup = static_cast<std::uint8_t>(std::clamp(parseInt<int>(*cg).value_or(0), 0, 15));
+    if (auto name = soundNode.prop("presetName")) patch.name = std::string(*name);
+    else if (auto name2 = soundNode.prop("name")) patch.name = std::string(*name2);
+    if (auto mode = soundNode.prop("mode")) patch.mode = std::string(*mode);
+    if (auto poly = soundNode.prop("polyphonic")) patch.polyphonic = std::string(*poly);
+    if (auto lpfM = soundNode.prop("lpfMode")) patch.lpfMode = std::string(*lpfM);
+    if (auto hpfM = soundNode.prop("hpfMode")) patch.hpfMode = std::string(*hpfM);
+    if (auto mfx = soundNode.prop("modFXType")) patch.modFxType = std::string(*mfx);
+    if (auto vp = soundNode.prop("voicePriority")) patch.voicePriority = static_cast<std::uint8_t>(std::clamp(parseInt<int>(*vp).value_or(1), 0, 2));
+    if (auto cl = soundNode.prop("clippingAmount")) patch.clippingAmount = static_cast<std::uint8_t>(std::clamp(parseInt<int>(*cl).value_or(0), 0, 15));
+    if (auto cg = soundNode.prop("chokeGroup")) patch.chokeGroup = static_cast<std::uint8_t>(std::clamp(parseInt<int>(*cg).value_or(0), 0, 15));
 
     if (const auto* osc1 = soundNode.firstChild("osc1")) {
-        if (auto type = osc1->attr("type")) patch.osc1Type = std::string(*type);
-        if (auto fileName = osc1->attr("fileName")) patch.samplePath = std::string(*fileName);
-        if (auto tr = osc1->attr("transpose")) patch.osc1Transpose = static_cast<std::int8_t>(std::clamp(parseInt<int>(*tr).value_or(0), -48, 48));
-        if (auto ct = osc1->attr("cents")) patch.osc1Cents = static_cast<std::int8_t>(std::clamp(parseInt<int>(*ct).value_or(0), -50, 50));
-        if (auto lm = osc1->attr("loopMode")) patch.sampleLoopMode = std::string(*lm);
-        if (auto rv = osc1->attr("reversed")) patch.sampleReversed = (*rv == "1" || *rv == "true");
-        if (auto ts = osc1->attr("timeStretchEnable")) patch.timeStretchEnable = (*ts == "1" || *ts == "true");
-        if (auto ta = osc1->attr("timeStretchAmount")) patch.timeStretchAmount = static_cast<std::int8_t>(std::clamp(parseInt<int>(*ta).value_or(0), -48, 48));
+        if (auto type = osc1->prop("type")) patch.osc1Type = std::string(*type);
+        if (auto fileName = osc1->prop("fileName")) patch.samplePath = std::string(*fileName);
+        if (auto tr = osc1->prop("transpose")) patch.osc1Transpose = static_cast<std::int8_t>(std::clamp(parseInt<int>(*tr).value_or(0), -48, 48));
+        if (auto ct = osc1->prop("cents")) patch.osc1Cents = static_cast<std::int8_t>(std::clamp(parseInt<int>(*ct).value_or(0), -50, 50));
+        if (auto lm = osc1->prop("loopMode")) patch.sampleLoopMode = std::string(*lm);
+        if (auto rv = osc1->prop("reversed")) patch.sampleReversed = (*rv == "1" || *rv == "true");
+        if (auto ts = osc1->prop("timeStretchEnable")) patch.timeStretchEnable = (*ts == "1" || *ts == "true");
+        if (auto ta = osc1->prop("timeStretchAmount")) patch.timeStretchAmount = static_cast<std::int8_t>(std::clamp(parseInt<int>(*ta).value_or(0), -48, 48));
         if (const auto* ranges = osc1->firstChild("sampleRanges")) parseSampleRangesNode(*ranges, patch);
     }
     if (const auto* osc2 = soundNode.firstChild("osc2")) {
-        if (auto type = osc2->attr("type")) patch.osc2Type = std::string(*type);
-        if (auto tr = osc2->attr("transpose")) patch.osc2Transpose = static_cast<std::int8_t>(std::clamp(parseInt<int>(*tr).value_or(0), -48, 48));
-        if (auto ct = osc2->attr("cents")) patch.osc2Cents = static_cast<std::int8_t>(std::clamp(parseInt<int>(*ct).value_or(0), -50, 50));
-        if (auto sy = osc2->attr("oscillatorSync")) patch.osc2Sync = (*sy == "1" || *sy == "true");
+        if (auto type = osc2->prop("type")) patch.osc2Type = std::string(*type);
+        if (auto tr = osc2->prop("transpose")) patch.osc2Transpose = static_cast<std::int8_t>(std::clamp(parseInt<int>(*tr).value_or(0), -48, 48));
+        if (auto ct = osc2->prop("cents")) patch.osc2Cents = static_cast<std::int8_t>(std::clamp(parseInt<int>(*ct).value_or(0), -50, 50));
+        if (auto sy = osc2->prop("oscillatorSync")) patch.osc2Sync = (*sy == "1" || *sy == "true");
     }
     parseSoundSubNodes(soundNode, patch);
     if (const auto* params = soundNode.firstChild("defaultParams")) parseDefaultParamsNode(*params, patch);
+    if (const auto* sparams = soundNode.firstChild("soundParams")) parseDefaultParamsNode(*sparams, patch);
     return patch;
 }
 
 ImportedPatchSummary parseKitPatchSummary(const XmlNode& kitNode) {
     ImportedPatchSummary patch;
-    if (auto name = kitNode.attr("name")) patch.name = std::string(*name);
+    if (auto name = kitNode.prop("presetName")) patch.name = std::string(*name);
+    else if (auto name2 = kitNode.prop("name")) patch.name = std::string(*name2);
     if (const auto* sel = kitNode.firstChild("selectedDrumIndex")) {
-        if (auto idx = sel->attr("value")) {
-            patch.selectedDrumIndex = static_cast<std::uint16_t>(std::max(0, parseInt<int>(*idx).value_or(0)));
+        const auto idxStr = sel->attr("value").value_or(sel->text);
+        if (!idxStr.empty()) {
+            patch.selectedDrumIndex = static_cast<std::uint16_t>(std::max(0, parseInt<int>(idxStr).value_or(0)));
         }
     }
     if (const auto* sources = kitNode.firstChild("soundSources")) {
@@ -339,6 +376,8 @@ void parseClipExtensions(
             }
         }
     }
+    if (const auto* kp = clipNode.firstChild("kitParams")) parseDefaultParamsNode(*kp, patch);
+    if (const auto* sp = clipNode.firstChild("soundParams")) parseDefaultParamsNode(*sp, patch);
     if (clipNode.firstChild("params") || clipNode.firstChild("modKnobs")) {
         patch.hasClipOverride = true;
         diagnostics.push_back({
@@ -347,6 +386,37 @@ void parseClipExtensions(
             "instrumentClip.params",
             "Clip-level parameter override detected; preserved as clip-level override without mutating Track base patch"});
     }
+}
+
+std::vector<core::Note> parseXmlNotesList(
+    const XmlNode& notesNode,
+    core::Pitch pitch,
+    core::TickDuration loopLength,
+    std::uint32_t& nextNoteId) {
+    std::vector<core::Note> notes;
+    for (const auto& nNode : notesNode.children) {
+        if (nNode.name != "note") continue;
+        const auto pos = parseInt<std::uint32_t>(nNode.prop("pos").value_or(""));
+        const auto len = parseInt<std::uint32_t>(nNode.prop("length").value_or("1"));
+        const auto vel = parseInt<std::uint32_t>(nNode.prop("velocity").value_or("64"));
+        if (!pos || *pos >= loopLength.value()) continue;
+        const std::uint32_t clampedVel = std::clamp<std::uint32_t>(vel.value_or(64u), 1u, 127u);
+        const std::uint32_t clampedLen = std::max<std::uint32_t>(1u, len.value_or(1u));
+        auto nid = core::NoteId::create(nextNoteId++);
+        auto onset = core::TickPosition::create(*pos);
+        auto velocity = core::Velocity::create(clampedVel);
+        if (!nid || !onset || !velocity) continue;
+        core::Articulation art = core::SustainedLoop{};
+        if (!(*pos == 0u && clampedLen >= loopLength.value())) {
+            auto dur = core::TickDuration::create(std::min<std::uint32_t>(clampedLen, loopLength.value()));
+            if (!dur) continue;
+            art = core::FiniteGate{*dur};
+        }
+        if (auto note = core::Note::create(*nid, *onset, pitch, *velocity, art, core::Always{})) {
+            notes.push_back(std::move(*note));
+        }
+    }
+    return notes;
 }
 
 std::uint16_t scaleMaskForName(std::string_view name) noexcept {

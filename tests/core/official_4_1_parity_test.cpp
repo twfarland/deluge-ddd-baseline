@@ -611,3 +611,74 @@ TEST(Official41Parity, CompleteXmlSchemaAutomationStepEditArrangerOverdubAndButt
     auto fastBpm = trigEdge.samplePin(true, 44100u * 6u + 600u, 44100u, 4u);
     CHECK(fastBpm.has_value() && *fastBpm == 300u);
 }
+
+TEST(Official41Parity, RealSdOfficial1xThrough4xXmlCompatibilityRegression) {
+    // 1. UTF-8 BOM, colliding presetName across SYNTHS vs KITS presetFolder, inputTickMagnitude BPM,
+    //    <modeNotes><modeNote> text, nested <soundParams>/<envelope1>/<lpf>, and official stutterRate.
+    const std::string bom414 =
+        "\xEF\xBB\xBF"
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+        "<song firmwareVersion=\"4.1.4\" timePerTimerTick=\"459\" inputTickMagnitude=\"1\" stutterRate=\"0\">\n"
+        "  <modeNotes><modeNote>0</modeNote><modeNote>2</modeNote><modeNote>3</modeNote></modeNotes>\n"
+        "  <instruments>\n"
+        "    <sound presetName=\"000B\" presetFolder=\"SYNTHS\" mode=\"subtractive\">\n"
+        "      <osc1 type=\"saw\" />\n"
+        "      <defaultParams><envelope1 attack=\"0x80000000\" release=\"0x00000000\" /><lpf frequency=\"0x30000000\" /></defaultParams>\n"
+        "    </sound>\n"
+        "    <kit presetName=\"000B\" presetFolder=\"KITS\">\n"
+        "      <soundSources><sound name=\"KICK\" mode=\"subtractive\" /></soundSources>\n"
+        "    </kit>\n"
+        "  </instruments>\n"
+        "  <sections><section id=\"0\" numRepeats=\"0\" /></sections>\n"
+        "  <sessionClips>\n"
+        "    <instrumentClip instrumentPresetName=\"000B\" instrumentPresetFolder=\"SYNTHS\" length=\"192\" section=\"0\">\n"
+        "      <noteRows><noteRow y=\"60\" noteDataWithLift=\"0x000000000000000C404014\" /></noteRows>\n"
+        "    </instrumentClip>\n"
+        "    <instrumentClip instrumentPresetName=\"000B\" instrumentPresetFolder=\"KITS\" length=\"192\" section=\"0\">\n"
+        "      <noteRows><noteRow drumIndex=\"0\" noteDataWithLift=\"0x000000000000000C404014\" /></noteRows>\n"
+        "    </instrumentClip>\n"
+        "  </sessionClips>\n"
+        "</song>\n";
+    auto imp414 = importOfficialSongXml(bom414);
+    CHECK(imp414.has_value());
+    CHECK_EQUAL(120u, imp414->bpm);
+    CHECK_EQUAL(static_cast<std::uint16_t>((1u << 0) | (1u << 2) | (1u << 3)), imp414->meta.scaleMask);
+    CHECK_EQUAL(2u, imp414->project.tracks().size());
+    CHECK(imp414->project.tracks()[0].kind() == TrackKind::Synth);
+    CHECK(imp414->project.tracks()[1].kind() == TrackKind::Kit);
+    CHECK(imp414->trackPatches[0].lpfFrequency.has_value());
+    CHECK(imp414->trackPatches[0].attack != 0);
+    for (const auto& d : imp414->diagnostics) {
+        CHECK(d.code != DiagnosticCode::UnsupportedCommunityTag);
+    }
+
+    // 2. Official 1.3.2 preamble <firmwareVersion>, <tracks><track>, inline <sound>,
+    //    <instrument><referToTrackId>, <notes><note> list, and sentinel <y>-32768</y>.
+    const std::string legacy132 =
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+        "<firmwareVersion>1.3.2</firmwareVersion>\n"
+        "<song>\n"
+        "  <timePerTimerTick>919</timePerTimerTick>\n"
+        "  <sections><section><id>0</id><numRepeats>0</numRepeats></section></sections>\n"
+        "  <tracks>\n"
+        "    <track>\n"
+        "      <trackLength>192</trackLength><section>0</section>\n"
+        "      <sound><osc1><type>saw</type></osc1></sound>\n"
+        "      <noteRows>\n"
+        "        <noteRow><y>-32768</y><notes></notes></noteRow>\n"
+        "        <noteRow><y>60</y><notes><note><pos>0</pos><length>24</length><velocity>64</velocity></note></notes></noteRow>\n"
+        "      </noteRows>\n"
+        "    </track>\n"
+        "    <track>\n"
+        "      <trackLength>192</trackLength><section>0</section>\n"
+        "      <instrument><referToTrackId>0</referToTrackId></instrument>\n"
+        "      <noteRows><noteRow><y>64</y><notes><note><pos>24</pos><length>24</length><velocity>80</velocity></note></notes></noteRow></noteRows>\n"
+        "    </track>\n"
+        "  </tracks>\n"
+        "</song>\n";
+    auto imp132 = importOfficialSongXml(legacy132);
+    CHECK(imp132.has_value());
+    CHECK(imp132->firmwareVersion == "1.3.2");
+    CHECK_EQUAL(1u, imp132->project.tracks().size());
+    CHECK_EQUAL(2u, imp132->project.tracks()[0].clips().size());
+}
