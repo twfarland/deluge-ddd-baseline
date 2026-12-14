@@ -16,6 +16,7 @@ using detail::checkFirmwareVersion;
 using detail::decodeOfficialConditionByte;
 using detail::parseArrangementSection;
 using detail::parseClipExtensions;
+using detail::parseDrumSoundParamsNode;
 using detail::parseHexU32;
 using detail::parseInt;
 using detail::parseKitPatchSummary;
@@ -84,6 +85,7 @@ struct TrackBuilder final {
     std::optional<int> rawMidiChannel{};
     int midiSuffix{-1};
     std::optional<int> rawCvChannel{};
+    bool hasPlayingClip{false};
 };
 
 bool clipLooksLikeKit(const XmlNode& clipNode) noexcept {
@@ -252,8 +254,15 @@ std::expected<core::KitClip, ImportError> parseKitClipNode(
             if (!rowLoop || !rid) return std::unexpected(ImportError::DomainValidationFailed);
 
             std::int32_t yVal = static_cast<std::int32_t>(35u + rid->value());
+            std::size_t drumIdx = static_cast<std::size_t>(rid->value() - 1u);
             if (auto dAttr = rowNode.prop("drumIndex")) {
-                if (auto di = parseInt<std::int32_t>(*dAttr)) yVal = std::clamp<std::int32_t>(36 + *di, 0, 127);
+                if (auto di = parseInt<std::int32_t>(*dAttr); di && *di >= 0) {
+                    drumIdx = static_cast<std::size_t>(*di);
+                    yVal = std::clamp<std::int32_t>(36 + *di, 0, 127);
+                }
+            }
+            if (const auto* dsp = rowNode.firstChild("soundParams"); dsp && drumIdx < patch.drumPatches.size()) {
+                parseDrumSoundParamsNode(*dsp, patch.drumPatches[drumIdx]);
             }
             if (auto yAttr = rowNode.prop("y")) {
                 auto parsedY = parseInt<std::int32_t>(*yAttr);
@@ -388,6 +397,7 @@ std::expected<void, ImportError> parseSessionClips(
     std::vector<TrackBuilder>& trackBuilders,
     std::uint32_t& nextTrackId,
     std::vector<SectionSpec>& sectionSpecs,
+    std::vector<core::ClipId>& initialPlayingClips,
     std::vector<ImportDiagnostic>& diagnostics) {
     auto addClipToSection = [&](core::SectionId sid, const TrackBuilder& tb, core::ClipId cid) {
         auto itSec = std::find_if(sectionSpecs.begin(), sectionSpecs.end(), [&](const SectionSpec& s) { return s.id == sid; });
@@ -434,7 +444,16 @@ std::expected<void, ImportError> parseSessionClips(
             addClipToSection(*sid, *tb, *cid);
             continue;
         }
-        parseClipExtensions(clipNode, tb->patch, diagnostics);
+        const bool clipPlaying = clipNode.prop("isPlaying").value_or("1") != "0";
+        if (clipPlaying) {
+            initialPlayingClips.push_back(*cid);
+            tb->hasPlayingClip = true;
+        }
+        const bool firstClipForTrack = tb->clips.empty();
+        if (clipPlaying || (firstClipForTrack && !tb->hasPlayingClip)) {
+            parseClipExtensions(clipNode, tb->patch, diagnostics);
+        }
+        tb->patch.clipIsPlaying = tb->hasPlayingClip;
         if (tb->kind == core::TrackKind::Kit) {
             auto kc = parseKitClipNode(clipNode, *cid, *loopLen, nextNoteId, tb->patch, diagnostics);
             if (!kc) return std::unexpected(kc.error());
@@ -470,7 +489,8 @@ std::expected<ImportedSong, ImportError> importOfficialSongXml(std::string_view 
     if (!trackBuilders) return std::unexpected(trackBuilders.error());
     auto sectionSpecs = parseSectionsList(*root);
     if (!sectionSpecs) return std::unexpected(sectionSpecs.error());
-    if (auto ok = parseSessionClips(*root, *trackBuilders, nextTrackId, *sectionSpecs, diagnostics); !ok) {
+    std::vector<core::ClipId> initialPlayingClips;
+    if (auto ok = parseSessionClips(*root, *trackBuilders, nextTrackId, *sectionSpecs, initialPlayingClips, diagnostics); !ok) {
         return std::unexpected(ok.error());
     }
 
@@ -514,71 +534,8 @@ std::expected<ImportedSong, ImportError> importOfficialSongXml(std::string_view 
         std::move(diagnostics),
         std::move(*arrangement),
         parseSongBpm(*root),
-        parseSongMeta(*root)};
-}
-
-std::expected<ImportedSynthPreset, ImportError> importOfficialSynthPresetXml(std::string_view xmlBytes) {
-    if (xmlBytes.size() > kMaxInputBytes) return std::unexpected(ImportError::InputTooLarge);
-    auto root = detail::parseXmlDocument(xmlBytes);
-    if (!root) return std::unexpected(root.error());
-    if (root->name != "sound") return std::unexpected(ImportError::UnexpectedRootElement);
-
-    std::vector<ImportDiagnostic> diagnostics;
-    std::string firmwareVersion;
-    if (auto fw = root->attr("firmwareVersion")) {
-        firmwareVersion = std::string(*fw);
-        checkFirmwareVersion(firmwareVersion, diagnostics);
-    }
-    scanCommunityAttributesAndChildren(*root, diagnostics);
-    if (root->firstChild("noteRows") || root->firstChild("sessionClips")) {
-        diagnostics.push_back({
-            DiagnosticSeverity::Warning,
-            DiagnosticCode::IgnoredPresetNoteData,
-            "noteRows",
-            "Synth presets exclude note patterns (CORE-002); embedded note data ignored"});
-    }
-
-    return ImportedSynthPreset{
-        std::move(firmwareVersion),
-        parseSoundPatchSummary(*root),
-        std::move(diagnostics)};
-}
-
-std::expected<ImportedKitPreset, ImportError> importOfficialKitPresetXml(std::string_view xmlBytes) {
-    if (xmlBytes.size() > kMaxInputBytes) return std::unexpected(ImportError::InputTooLarge);
-    auto root = detail::parseXmlDocument(xmlBytes);
-    if (!root) return std::unexpected(root.error());
-    if (root->name != "kit") return std::unexpected(ImportError::UnexpectedRootElement);
-
-    std::vector<ImportDiagnostic> diagnostics;
-    std::string firmwareVersion;
-    if (auto fw = root->attr("firmwareVersion")) {
-        firmwareVersion = std::string(*fw);
-        checkFirmwareVersion(firmwareVersion, diagnostics);
-    }
-    scanCommunityAttributesAndChildren(*root, diagnostics);
-    if (root->firstChild("noteRows") || root->firstChild("sessionClips")) {
-        diagnostics.push_back({
-            DiagnosticSeverity::Warning,
-            DiagnosticCode::IgnoredPresetNoteData,
-            "noteRows",
-            "Kit presets exclude note patterns (CORE-002); embedded note data ignored"});
-    }
-
-    std::vector<ImportedPatchSummary> drums;
-    if (const auto* sources = root->firstChild("soundSources")) {
-        for (const auto& child : sources->children) {
-            if (child.name == "sound") {
-                scanCommunityAttributesAndChildren(child, diagnostics);
-                drums.push_back(parseSoundPatchSummary(child));
-            }
-        }
-    }
-
-    return ImportedKitPreset{
-        std::move(firmwareVersion),
-        std::move(drums),
-        std::move(diagnostics)};
+        parseSongMeta(*root),
+        std::move(initialPlayingClips)};
 }
 
 } // namespace deluge::adapters::persistence

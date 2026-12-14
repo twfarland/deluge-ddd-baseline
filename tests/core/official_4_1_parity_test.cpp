@@ -10,6 +10,7 @@
 #include "live_automation_arranger.hpp"
 #include "midi_cc_clock_sync.hpp"
 #include "musical_feel.hpp"
+#include "official_voice_engine.hpp"
 #include "official_xml_exporter.hpp"
 #include "official_xml_importer.hpp"
 #include "oled_menu_tree.hpp"
@@ -681,4 +682,119 @@ TEST(Official41Parity, RealSdOfficial1xThrough4xXmlCompatibilityRegression) {
     CHECK(imp132->firmwareVersion == "1.3.2");
     CHECK_EQUAL(1u, imp132->project.tracks().size());
     CHECK_EQUAL(2u, imp132->project.tracks()[0].clips().size());
+}
+
+TEST(Official41Parity, OfficialQ31DspKernelsPatcherFmMotionAndMultiSectionLaunch) {
+    using namespace deluge::audio::official;
+
+    // 1. Official Patcher: multiplicative Volume/Linear cables (velocity=64 unity) + additive Exp cables
+    OfficialPatchState ps{};
+    ps.presetValues[static_cast<std::size_t>(OfficialParamId::Volume)] = 0x4CCCCCA8;
+    ps.presetValues[static_cast<std::size_t>(OfficialParamId::LpfFreq)] = 0x00000000; // neutral 2,000,000
+    ps.addCable(OfficialPatchSource::Velocity, OfficialParamId::Volume, 0x3FFFFFE8);
+    ps.addCable(OfficialPatchSource::Env2, OfficialParamId::LpfFreq, 0x40000000);
+
+    std::array<q31_t, kOfficialSourceCount> srcs{};
+    srcs[static_cast<std::size_t>(OfficialPatchSource::Velocity)] = 0; // vel=64 => unity
+    srcs[static_cast<std::size_t>(OfficialPatchSource::Env2)] = kOneQ31; // peak env2
+    std::array<q31_t, kOfficialParamCount> fvHigh{};
+    evaluateOfficialPatcher(ps, srcs, fvHigh);
+
+    srcs[static_cast<std::size_t>(OfficialPatchSource::Env2)] = -2147483647 - 1; // resting env2
+    std::array<q31_t, kOfficialParamCount> fvLow{};
+    evaluateOfficialPatcher(ps, srcs, fvLow);
+    CHECK(fvHigh[static_cast<std::size_t>(OfficialParamId::LpfFreq)] >
+          fvLow[static_cast<std::size_t>(OfficialParamId::LpfFreq)] * 4);
+    CHECK(fvHigh[static_cast<std::size_t>(OfficialParamId::Volume)] > 100000000);
+
+    // 2. Official Envelope: curved Attack -> Decay -> Sustain -> Release -> Off + bipolar Patcher output
+    OfficialEnvelope env{};
+    env.noteOn();
+    const q31_t a1 = env.render(64u, 20000u, 20000u, 1073741824, 40000u);
+    CHECK(env.lastValue > 0 && a1 > -2147483647);
+    for (int i = 0; i < 40; ++i) (void)env.render(128u, 20000u, 20000u, 1073741824, 40000u);
+    CHECK(env.stage == OfficialEnvStage::Sustain);
+    env.noteOff();
+    for (int i = 0; i < 20; ++i) (void)env.render(128u, 20000u, 20000u, 1073741824, 40000u);
+    CHECK(env.stage == OfficialEnvStage::Off);
+
+    // 3. Official LpLadder (12dB / 24dB / 24dBDrive) + HpLadder stability & finite output
+    for (auto mode : {OfficialLpfMode::Transistor12dB, OfficialLpfMode::Transistor24dB, OfficialLpfMode::Transistor24dBDrive}) {
+        OfficialLpLadder lpf{};
+        lpf.setConfig(10000000, 350000000, mode);
+        std::uint32_t rng = 0x13579BDFu;
+        q31_t peak = 0;
+        for (int i = 0; i < 256; ++i) {
+            const q31_t in = (i % 32 < 16) ? 268435456 : -268435456;
+            const q31_t y = lpf.processSample(in, rng);
+            peak = std::max(peak, y < 0 ? -y : y);
+        }
+        CHECK(peak > 1000000);
+    }
+    OfficialHpLadder hpf{};
+    hpf.setConfig(8000000, 200000000);
+    q31_t hpPeak = 0;
+    for (int i = 0; i < 256; ++i) {
+        const q31_t in = (i % 16 < 8) ? 268435456 : -268435456;
+        const q31_t y = hpf.processSample(in);
+        hpPeak = std::max(hpPeak, y < 0 ? -y : y);
+    }
+    CHECK(hpPeak > 1000000);
+
+    // 4. OfficialVoiceEngine FM (mod2 -> mod1 -> carrier << 8, unison=3, legato) + setLiveParamRaw
+    OfficialVoiceConfig fmCfg{};
+    fmCfg.synthMode = OfficialSynthMode::Fm;
+    fmCfg.polyMode = OfficialPolyMode::Legato;
+    fmCfg.mod2ToMod1 = true;
+    fmCfg.unisonNum = 3u;
+    fmCfg.unisonDetune = 18;
+    fmCfg.patch.presetValues[static_cast<std::size_t>(OfficialParamId::Mod1Volume)] = 0x20000000;
+    fmCfg.patch.presetValues[static_cast<std::size_t>(OfficialParamId::Mod2Volume)] = 0x10000000;
+    auto fmEng = *OfficialVoiceEngine::create(*SampleRate::create(44100), fmCfg, 8u, *SampleFrame::create(0));
+    std::array<float, 128> outL{}, outR{};
+    const std::array<SampleEvent, 1> fmEv{{
+        {*SampleFrame::create(0), EventKind::On,
+         {*ActivationId::create(1), *NoteId::create(1), *AbsoluteTick::create(0)},
+         *Pitch::create(60), *Velocity::create(100)}}};
+    auto fmRes = fmEng.renderStereoBlock(*SampleFrame::create(0), *SampleFrame::create(128), fmEv, {outL, outR});
+    CHECK(fmRes.has_value());
+    float fmPeak = 0.0f;
+    for (float s : outL) { CHECK(std::isfinite(s)); fmPeak = std::max(fmPeak, std::abs(s)); }
+    CHECK(fmPeak > 0.02f);
+    fmEng.setLiveParamRaw(OfficialParamId::LpfFreq, -1000000000);
+
+    // 5. AutoParam hex motion parsing + raw linear interpolation + multi-section initialPlayingClips launch
+    const std::string motionXml =
+        "<song firmwareVersion=\"4.1.4\" timePerTimerTick=\"459\" inputTickMagnitude=\"1\">\n"
+        "  <instruments>\n"
+        "    <sound presetName=\"A\" presetFolder=\"SYNTHS\" mode=\"subtractive\"><osc1 type=\"saw\" /></sound>\n"
+        "    <sound presetName=\"B\" presetFolder=\"SYNTHS\" mode=\"fm\"><osc1 type=\"sine\" /></sound>\n"
+        "  </instruments>\n"
+        "  <sections><section id=\"0\" numRepeats=\"0\" /><section id=\"1\" numRepeats=\"0\" /></sections>\n"
+        "  <sessionClips>\n"
+        "    <instrumentClip instrumentPresetName=\"A\" instrumentPresetFolder=\"SYNTHS\" length=\"192\" section=\"0\" isPlaying=\"1\">\n"
+        "      <soundParams lpfFrequency=\"0x0000000080000000000000007FFFFFFF80000060\" />\n"
+        "      <noteRows><noteRow y=\"60\" noteDataWithLift=\"0x0000000000000060404014\" /></noteRows>\n"
+        "    </instrumentClip>\n"
+        "    <instrumentClip instrumentPresetName=\"B\" instrumentPresetFolder=\"SYNTHS\" length=\"192\" section=\"1\" isPlaying=\"1\">\n"
+        "      <noteRows><noteRow y=\"67\" noteDataWithLift=\"0x0000000000000060404014\" /></noteRows>\n"
+        "    </instrumentClip>\n"
+        "  </sessionClips>\n"
+        "</song>\n";
+    auto mImp = importOfficialSongXml(motionXml);
+    CHECK(mImp.has_value());
+    CHECK_EQUAL(48u, mImp->meta.ticksPerQuarter);
+    CHECK_EQUAL(2u, mImp->initialPlayingClips.size());
+    CHECK_EQUAL(1u, mImp->trackPatches[0].automationLanes.size());
+    CHECK_EQUAL(2u, mImp->trackPatches[0].automationLanes[0].nodes.size());
+    CHECK(mImp->trackPatches[0].automationLanes[0].nodes[1].interpolated);
+
+    RtAutomationLane rawLane;
+    rawLane.loadImportedNodes({
+        {0u, AutomationParam::LpfCutoff, 0.0f, false, -2147483647 - 1},
+        {96u, AutomationParam::LpfCutoff, 1.0f, true, 2147483647},
+    });
+    auto midRaw = rawLane.sampleRawAtTick(48u, AutomationParam::LpfCutoff, 192u);
+    CHECK(midRaw.has_value());
+    CHECK(std::abs(*midRaw) < 100);
 }

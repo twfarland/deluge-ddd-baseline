@@ -46,12 +46,13 @@ void accumulateBus(
     }
 
     const float s = std::clamp(b.sidechainSend, 0.0f, 1.0f);
+    // Official Deluge volumePostReverbSend: dry & delay duck with sidechain; reverb send is pre-sidechain!
     simdAccumulateDuckScaled(masterOut.left.data(), b.left.data(), scCurve, gainL, s, n);
     simdAccumulateDuckScaled(masterOut.right.data(), b.right.data(), scCurve, gainR, s, n);
     simdAccumulateDuckScaled(delayL, b.left.data(), scCurve, dGainL, s, n);
     simdAccumulateDuckScaled(delayR, b.right.data(), scCurve, dGainR, s, n);
-    simdAccumulateDuckScaled(reverbL, b.left.data(), scCurve, rGainL, s, n);
-    simdAccumulateDuckScaled(reverbR, b.right.data(), scCurve, rGainR, s, n);
+    simdAccumulateScaled(reverbL, b.left.data(), rGainL, n);
+    simdAccumulateScaled(reverbR, b.right.data(), rGainR, n);
 }
 
 } // namespace
@@ -161,6 +162,13 @@ std::expected<void, FxError> StereoMasterMixer::mixAndProcess(
     if (auto ok = mod_.processInPlace(masterOut); !ok) return ok;
     if (auto ok = tone_.processInPlace(masterOut); !ok) return ok;
     if (auto ok = stutter_.processInPlace(masterOut); !ok) return ok;
+
+    if (masterGain_ != 1.0f) {
+        for (std::size_t i = 0; i < n; ++i) {
+            masterOut.left[i] *= masterGain_;
+            masterOut.right[i] *= masterGain_;
+        }
+    }
 
     simdFastTanhClampInPlace(masterOut.left.data(), n);
     simdFastTanhClampInPlace(masterOut.right.data(), n);

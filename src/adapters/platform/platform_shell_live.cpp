@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "platform_shell.hpp"
+#include "official_param_curves.hpp"
 #include <algorithm>
 
 namespace deluge::adapters::platform {
@@ -32,43 +33,147 @@ void DelugeApplicationShell::applyRecordAutomationCmd(const RecordAutomationCmd&
     }
 }
 
+void DelugeApplicationShell::applySongMeta(const persistence::ImportedSongMeta& meta) noexcept {
+    const float sr = static_cast<float>(clock_.rate.value());
+    swing_.amount = meta.swingAmount;
+    swing_.intervalTicks = meta.swingInterval;
+    const float room = meta.reverbRoomSize ? std::clamp(audio::officialLinear01(*meta.reverbRoomSize), 0.05f, 0.96f) : 0.65f;
+    const float damp = meta.reverbDampening ? std::clamp(audio::officialLinear01(*meta.reverbDampening), 0.0f, 1.0f) : 0.45f;
+    const float width = meta.reverbWidth ? std::clamp(audio::officialLinear01(*meta.reverbWidth), 0.0f, 1.0f) : 1.0f;
+    (void)mixer_.reverbFx().setParams({room, damp, 1.0f, width});
+
+    const float mDelFb = meta.masterDelayFeedback ? audio::officialLinear01(*meta.masterDelayFeedback) : 0.0f;
+    const std::size_t dFrames = audio::officialDelayFrames(
+        meta.masterDelayRate, meta.delaySyncLevel, clock_.bpm.value(), sr, mixer_.delayFx().maxDelayFrames());
+    audio::DelayMode dm = audio::DelayMode::Digital;
+    if (meta.delayPingPong && meta.delayAnalog) dm = audio::DelayMode::AnalogPingPong;
+    else if (meta.delayPingPong) dm = audio::DelayMode::PingPong;
+    else if (meta.delayAnalog) dm = audio::DelayMode::Analog;
+    (void)mixer_.delayFx().setParams({dm, dFrames, std::clamp(mDelFb * 0.85f, 0.0f, 0.88f), 1.0f});
+
+    const float mfxDepth = meta.masterModFxDepth ? audio::officialLinear01(*meta.masterModFxDepth) : 0.0f;
+    if (mfxDepth > 0.02f && !meta.modFxType.empty() && meta.modFxType != "none") {
+        const auto mode = (meta.modFxType == "chorus") ? audio::ModFxMode::Chorus
+                        : (meta.modFxType == "phaser") ? audio::ModFxMode::Phaser : audio::ModFxMode::Flanger;
+        const float rateHz = std::clamp(
+            meta.masterModFxRate ? audio::officialLfoHz(*meta.masterModFxRate) : 0.8f, 0.05f, 10.0f);
+        (void)mixer_.modFx().setParams({mode, rateHz, mfxDepth, 0.25f, std::clamp(mfxDepth * 0.5f, 0.0f, 0.5f)});
+    }
+    const float bassG = meta.masterBass ? std::clamp(1.0f + audio::officialHybridSigned(*meta.masterBass) * 0.8f, 0.2f, 1.8f) : 1.0f;
+    const float trebG = meta.masterTreble ? std::clamp(1.0f + audio::officialHybridSigned(*meta.masterTreble) * 0.8f, 0.2f, 1.8f) : 1.0f;
+    const float bc = meta.masterBitcrushAmount ? audio::officialLinear01(*meta.masterBitcrushAmount) : 0.0f;
+    const float srr = meta.masterSampleRateReduction ? audio::officialLinear01(*meta.masterSampleRateReduction) : 0.0f;
+    const auto bitDepth = static_cast<std::uint8_t>(std::clamp<int>(16 - static_cast<int>(bc * 12.0f), 4, 16));
+    const auto dec = static_cast<std::uint8_t>(std::clamp<int>(1 + static_cast<int>(srr * srr * 16.0f), 1, 24));
+    (void)mixer_.toneFx().setParams({bassG, trebG, 0.0f, bitDepth, dec});
+    if (meta.masterVolume) {
+        // Official songParams.volume=0x3504F334 -> officialVolumeGain=0.50 -> *2.0 = 1.0x unity.
+        mixer_.setMasterGain(std::clamp(audio::officialVolumeGain(*meta.masterVolume) * 2.0f, 0.0f, 2.0f));
+    }
+}
+
+void DelugeApplicationShell::applyInitialPlayingClips(std::span<const core::ClipId> playingClips) noexcept {
+    if (playingClips.empty()) return;
+    if (scheduler_.playing()) (void)scheduler_.stopInto(tickCursor_, schedBuf_);
+    (void)scheduler_.startClipsFromStopped(tickCursor_, playingClips);
+    // Update each track's loopLengthTicks to match its active playing clip (for accurate motion loop length).
+    const auto& tracks = editor_.project().tracks();
+    for (std::size_t ti = 0; ti < tracks.size() && ti < tracks_.size(); ++ti) {
+        for (const auto& cd : tracks[ti].clips()) {
+            const auto cid = core::clipIdOf(cd);
+            if (std::find(playingClips.begin(), playingClips.end(), cid) != playingClips.end()) {
+                tracks_[ti].loopLengthTicks = std::max<std::uint32_t>(1u, core::clipLoopLengthOf(cd).value());
+                tracks_[ti].muted = false;
+                break;
+            }
+        }
+    }
+    syncEffectiveTrackMutes();
+}
+
+namespace {
+
+void applyOfficialMotionAutomation(
+    HydratedTrackSlot& s,
+    audio::official::OfficialVoiceEngine& off,
+    std::uint32_t pos,
+    std::uint32_t loopLen) noexcept {
+    using P = audio::official::OfficialParamId;
+    const auto toQ31 = [](float u) noexcept -> audio::official::q31_t {
+        const double d = static_cast<double>(std::clamp(u, 0.0f, 1.0f)) * 4294967295.0 - 2147483648.0;
+        return static_cast<audio::official::q31_t>(std::clamp(d, -2147483648.0, 2147483647.0));
+    };
+    auto applyOne = [&](AutomationParam ap, P op) noexcept {
+        if (auto r = s.automation.sampleRawAtTick(pos, ap, loopLen)) off.setLiveParamRaw(op, *r);
+        else if (auto v = s.automation.sampleAtTick(pos, ap, loopLen)) off.setLiveParamRaw(op, toQ31(*v));
+    };
+    applyOne(AutomationParam::LpfCutoff, P::LpfFreq);
+    applyOne(AutomationParam::LpfResonance, P::LpfResonance);
+    applyOne(AutomationParam::HpfCutoff, P::HpfFreq);
+    applyOne(AutomationParam::HpfResonance, P::HpfResonance);
+    applyOne(AutomationParam::FmMod1Index, P::Mod1Volume);
+    applyOne(AutomationParam::FmMod2Index, P::Mod2Volume);
+    applyOne(AutomationParam::Gain, P::GlobalVolumePostFx);
+    applyOne(AutomationParam::Pan, P::Pan);
+}
+
+} // namespace
+
 void DelugeApplicationShell::applyAutomationPlayback(core::AbsoluteTick tick) noexcept {
     for (auto& s : tracks_) {
         if (s.automation.count() == 0u) continue;
         const std::uint32_t loopLen = std::max<std::uint32_t>(1u, s.loopLengthTicks);
         const auto pos = static_cast<std::uint32_t>(tick.value() % loopLen);
         bool filterDirty = false;
-        if (auto v = s.automation.sampleAtTick(pos, AutomationParam::LpfCutoff)) {
+        if (auto v = s.automation.sampleAtTick(pos, AutomationParam::LpfCutoff, loopLen)) {
             s.liveCutoff = std::clamp(*v, 0.02f, 0.99f);
             filterDirty = true;
         }
-        if (auto v = s.automation.sampleAtTick(pos, AutomationParam::LpfResonance)) {
+        if (auto v = s.automation.sampleAtTick(pos, AutomationParam::LpfResonance, loopLen)) {
             s.liveResonance = std::clamp(*v, 0.0f, 0.92f);
             filterDirty = true;
         }
-        if (auto v = s.automation.sampleAtTick(pos, AutomationParam::HpfCutoff)) {
+        if (auto v = s.automation.sampleAtTick(pos, AutomationParam::HpfCutoff, loopLen)) {
             s.liveHpfCutoff = std::clamp(*v, 0.0f, 0.98f);
             filterDirty = true;
         }
-        if (filterDirty) {
+        if (auto v = s.automation.sampleAtTick(pos, AutomationParam::HpfResonance, loopLen)) {
+            s.liveHpfResonance = std::clamp(*v, 0.0f, 0.92f);
+            filterDirty = true;
+        }
+        if (auto* off = std::get_if<audio::official::OfficialVoiceEngine>(&s.engine)) {
+            applyOfficialMotionAutomation(s, *off, pos, loopLen);
+        } else if (filterDirty) {
             if (auto* sub = std::get_if<audio::SubtractiveVoiceEngine>(&s.engine)) {
                 sub->setLiveDualFilter(s.liveCutoff, s.liveResonance, s.liveHpfCutoff, s.liveHpfResonance);
+            } else if (auto* fm = std::get_if<audio::OriginalFmVoiceEngine>(&s.engine)) {
+                fm->setLiveFilter(s.liveCutoff, s.liveResonance);
             }
         }
-        if (auto v = s.automation.sampleAtTick(pos, AutomationParam::DelaySend)) {
-            s.delaySend = std::clamp(*v, 0.0f, 0.80f);
+        if (auto v = s.automation.sampleAtTick(pos, AutomationParam::DelaySend, loopLen)) {
+            if (s.trackDelay) {
+                auto dp = s.trackDelay->params();
+                const float fb = std::clamp(*v, 0.0f, 0.88f);
+                dp.feedback = std::clamp(fb * 0.85f, 0.0f, 0.88f);
+                dp.mix = fb;
+                (void)s.trackDelay->setParams(dp);
+            } else {
+                s.delaySend = std::clamp(*v, 0.0f, 0.80f);
+            }
         }
-        if (auto v = s.automation.sampleAtTick(pos, AutomationParam::ReverbSend)) {
+        if (auto v = s.automation.sampleAtTick(pos, AutomationParam::ReverbSend, loopLen)) {
             s.reverbSend = std::clamp(*v, 0.0f, 0.80f);
         }
-        if (auto v = s.automation.sampleAtTick(pos, AutomationParam::SidechainSend)) {
+        if (auto v = s.automation.sampleAtTick(pos, AutomationParam::SidechainSend, loopLen)) {
             s.sidechainSend = std::clamp(*v, 0.0f, 1.0f);
         }
-        if (auto v = s.automation.sampleAtTick(pos, AutomationParam::Pan)) {
-            s.pan = std::clamp(*v * 2.0f - 1.0f, -1.0f, 1.0f);
-        }
-        if (auto v = s.automation.sampleAtTick(pos, AutomationParam::Gain)) {
-            s.gain = std::clamp(*v, 0.0f, 1.0f);
+        if (!std::holds_alternative<audio::official::OfficialVoiceEngine>(s.engine)) {
+            if (auto v = s.automation.sampleAtTick(pos, AutomationParam::Pan, loopLen)) {
+                s.pan = std::clamp(*v * 2.0f - 1.0f, -1.0f, 1.0f);
+            }
+            if (auto v = s.automation.sampleAtTick(pos, AutomationParam::Gain, loopLen)) {
+                s.gain = std::clamp(*v, 0.0f, 1.0f);
+            }
         }
     }
 }

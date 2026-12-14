@@ -10,7 +10,8 @@ namespace {
 constexpr double kTwoPi = 6.283185307179586476925286766559;
 
 bool validDelay(const DelayParams& p, std::size_t maxFrames) noexcept {
-    return (p.mode == DelayMode::Digital || p.mode == DelayMode::Analog || p.mode == DelayMode::PingPong) &&
+    return (p.mode == DelayMode::Digital || p.mode == DelayMode::Analog ||
+            p.mode == DelayMode::PingPong || p.mode == DelayMode::AnalogPingPong) &&
            p.delayFrames >= 1u && p.delayFrames <= maxFrames &&
            std::isfinite(p.feedback) && p.feedback >= 0.0f && p.feedback <= 0.95f &&
            std::isfinite(p.mix) && p.mix >= 0.0f && p.mix <= 1.0f;
@@ -25,9 +26,10 @@ bool validModFx(const ModFxParams& p) noexcept {
 }
 
 bool validReverb(const ReverbParams& p) noexcept {
-    return std::isfinite(p.roomSize) && p.roomSize >= 0.0f && p.roomSize <= 0.95f &&
+    return std::isfinite(p.roomSize) && p.roomSize >= 0.0f && p.roomSize <= 0.99f &&
            std::isfinite(p.damping) && p.damping >= 0.0f && p.damping <= 1.0f &&
-           std::isfinite(p.wetMix) && p.wetMix >= 0.0f && p.wetMix <= 1.0f;
+           std::isfinite(p.wetMix) && p.wetMix >= 0.0f && p.wetMix <= 1.0f &&
+           std::isfinite(p.width) && p.width >= 0.0f && p.width <= 1.0f;
 }
 
 bool validTone(const ToneAndGritParams& p) noexcept {
@@ -72,7 +74,7 @@ std::expected<void, FxError> StereoDelayFx::processInPlace(StereoBufferView io) 
     const std::size_t delay = (params_.delayFrames >= cap) ? 0u : params_.delayFrames;
     const float fb = params_.feedback;
     const float mix = params_.mix;
-    const float dry = 1.0f - mix;
+    const float dry = params_.preserveDry ? 1.0f : (1.0f - mix);
     std::size_t readPos = (writePos_ >= delay) ? (writePos_ - delay) : (writePos_ + cap - delay);
 
     for (std::size_t i = 0; i < io.left.size(); ++i) {
@@ -83,16 +85,23 @@ std::expected<void, FxError> StereoDelayFx::processInPlace(StereoBufferView io) 
 
         float fbL = dl;
         float fbR = dr;
-        if (params_.mode == DelayMode::Analog) {
-            lpStateL_ += 0.35f * (dl - lpStateL_);
-            lpStateR_ += 0.35f * (dr - lpStateR_);
-            fbL = lpStateL_;
-            fbR = lpStateR_;
+        if (params_.mode == DelayMode::Analog || params_.mode == DelayMode::AnalogPingPong) {
+            lpStateL_ += 0.32f * (dl - lpStateL_);
+            lpStateR_ += 0.32f * (dr - lpStateR_);
+            fbL = fastTanhf(lpStateL_);
+            fbR = fastTanhf(lpStateR_);
         }
 
-        if (params_.mode == DelayMode::PingPong) {
-            bufL_[writePos_] = std::clamp(inL + fbR * fb, -2.0f, 2.0f);
-            bufR_[writePos_] = std::clamp(inR + fbL * fb, -2.0f, 2.0f);
+        if (params_.mode == DelayMode::PingPong || params_.mode == DelayMode::AnalogPingPong) {
+            if (params_.preserveDry) {
+                // Official Deluge track ping-pong: sum mono input into L first so echo 1 is L, echo 2 is R, etc.
+                const float monoIn = 0.5f * (inL + inR);
+                bufL_[writePos_] = std::clamp(monoIn + fbR * fb, -2.0f, 2.0f);
+                bufR_[writePos_] = std::clamp(fbL * fb, -2.0f, 2.0f);
+            } else {
+                bufL_[writePos_] = std::clamp(inL + fbR * fb, -2.0f, 2.0f);
+                bufR_[writePos_] = std::clamp(inR + fbL * fb, -2.0f, 2.0f);
+            }
         } else {
             bufL_[writePos_] = std::clamp(inL + fbL * fb, -2.0f, 2.0f);
             bufR_[writePos_] = std::clamp(inR + fbR * fb, -2.0f, 2.0f);
@@ -203,16 +212,17 @@ std::expected<void, FxError> StereoModFx::processInPlace(StereoBufferView io) no
 StereoReverbFx::StereoReverbFx(core::SampleRate sr, ReverbParams params)
     : params_(params) {
     const double scale = static_cast<double>(sr.value()) / 44100.0;
-    constexpr std::array<std::size_t, 4> kCombBase{1116, 1188, 1277, 1356};
-    constexpr std::array<std::size_t, 2> kApBase{556, 441};
+    // Official Deluge Freeverb tuning lengths (archive/legacy-reference freeverb/tuning.h)
+    constexpr std::array<std::size_t, 8> kCombBase{1116, 1188, 1277, 1356, 1422, 1491, 1557, 1617};
+    constexpr std::array<std::size_t, 4> kApBase{556, 441, 341, 225};
     constexpr std::size_t kStereoSpread = 23;
-    for (std::size_t i = 0; i < 4; ++i) {
+    for (std::size_t i = 0; i < 8; ++i) {
         const std::size_t lenL = std::max<std::size_t>(16u, static_cast<std::size_t>(static_cast<double>(kCombBase[i]) * scale));
         const std::size_t lenR = std::max<std::size_t>(16u, static_cast<std::size_t>(static_cast<double>(kCombBase[i] + kStereoSpread) * scale));
         combsL_[i].buf.assign(lenL, 0.0f);
         combsR_[i].buf.assign(lenR, 0.0f);
     }
-    for (std::size_t i = 0; i < 2; ++i) {
+    for (std::size_t i = 0; i < 4; ++i) {
         const std::size_t lenL = std::max<std::size_t>(8u, static_cast<std::size_t>(static_cast<double>(kApBase[i]) * scale));
         const std::size_t lenR = std::max<std::size_t>(8u, static_cast<std::size_t>(static_cast<double>(kApBase[i] + kStereoSpread) * scale));
         allpassL_[i].buf.assign(lenL, 0.0f);
@@ -258,24 +268,30 @@ float StereoReverbFx::processAllpass(Allpass& a, float in) noexcept {
 
 std::expected<void, FxError> StereoReverbFx::processInPlace(StereoBufferView io) noexcept {
     if (io.left.size() != io.right.size()) return std::unexpected(FxError::BufferMismatch);
-    const float fb = 0.5f + 0.45f * params_.roomSize;
-    const float damp = params_.damping * 0.6f;
+    // Official Deluge Freeverb calibration: offsetroom=0.70, scaleroom=0.28, scaledamp=0.40, fixedgain=0.015.
+    const float fb = 0.70f + 0.28f * params_.roomSize;
+    const float damp = params_.damping * 0.40f;
     const float wet = params_.wetMix;
+    const float wet1 = wet * (params_.width * 0.5f + 0.5f);
+    const float wet2 = wet * ((1.0f - params_.width) * 0.5f);
 
     for (std::size_t i = 0; i < io.left.size(); ++i) {
-        const float monoIn = 0.25f * (io.left[i] + io.right[i]);
+        // Official Freeverb: fixedgain=0.015, scalewet=3.0.
+        const float monoIn = 0.015f * 3.0f * (io.left[i] + io.right[i]);
         float outL = 0.0f;
         float outR = 0.0f;
-        for (std::size_t c = 0; c < 4; ++c) {
+        for (std::size_t c = 0; c < 8; ++c) {
             outL += processComb(combsL_[c], monoIn, fb, damp);
             outR += processComb(combsR_[c], monoIn, fb, damp);
         }
-        for (std::size_t a = 0; a < 2; ++a) {
+        for (std::size_t a = 0; a < 4; ++a) {
             outL = processAllpass(allpassL_[a], outL);
             outR = processAllpass(allpassR_[a], outR);
         }
-        io.left[i] = io.left[i] * (1.0f - wet) + (outL * 0.35f) * wet;
-        io.right[i] = io.right[i] * (1.0f - wet) + (outR * 0.35f) * wet;
+        const float dryL = io.left[i] * (1.0f - wet);
+        const float dryR = io.right[i] * (1.0f - wet);
+        io.left[i] = dryL + outL * wet1 + outR * wet2;
+        io.right[i] = dryR + outR * wet1 + outL * wet2;
     }
     return {};
 }

@@ -203,6 +203,32 @@ std::expected<void, ProjectError> RtProjectScheduler::startFromStopped(
     return {};
 }
 
+std::expected<void, ProjectError> RtProjectScheduler::startClipsFromStopped(
+    AbsoluteTick at, std::span<const ClipId> playingClips) {
+    if (playing_) return std::unexpected(ProjectError::InvalidLaunchTick);
+    const auto rb = captureRollback();
+    cursor_ = at;
+    sectionOrigin_ = at;
+    pendingSection_.reset();
+    pendingLaunchTick_.reset();
+    playbackMode_ = PlaybackMode::Session;
+    activeSection_.reset();
+    for (auto& lane : lanes_) lane.active = false;
+    for (auto& lane : lanes_) {
+        const bool shouldPlay = std::find(playingClips.begin(), playingClips.end(), lane.clip) != playingClips.end();
+        if (!shouldPlay) continue;
+        lane.active = true;
+        if (lane.muted) continue;
+        auto actId = ActivationId::create(nextActivationId_++);
+        if (!actId || !lane.player.activateInPlace(*actId, at)) {
+            restoreRollback(rb);
+            return std::unexpected(ProjectError::PlaybackFailure);
+        }
+    }
+    playing_ = true;
+    return {};
+}
+
 std::expected<void, ProjectError> RtProjectScheduler::requestSectionLaunch(
     SectionId target, AbsoluteTick launchTick) {
     if (!findSection(target)) return std::unexpected(ProjectError::UnknownSection);

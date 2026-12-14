@@ -283,6 +283,9 @@ public:
         core::TicksPerQuarter tpqn = *core::TicksPerQuarter::create(24),
         SdPathPolicy sdPolicy = *SdPathPolicy::create());
 
+    void applySongMeta(const persistence::ImportedSongMeta& meta) noexcept;
+    void applyInitialPlayingClips(std::span<const core::ClipId> playingClips) noexcept;
+
     // Main-loop -> Audio-ISR lock-free enqueue (0 allocations).
     std::expected<void, ShellError> enqueueIsrCommand(IsrCommand cmd) noexcept;
 

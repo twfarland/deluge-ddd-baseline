@@ -86,6 +86,19 @@ struct ImportedParamOverride final {
     bool operator==(const ImportedParamOverride&) const = default;
 };
 
+struct ImportedAutomationNode final {
+    std::uint32_t tick{0};
+    std::int32_t value{0};
+    bool interpolated{false};
+    bool operator==(const ImportedAutomationNode&) const = default;
+};
+
+struct ImportedAutomationLane final {
+    std::string paramName;
+    std::vector<ImportedAutomationNode> nodes;
+    bool operator==(const ImportedAutomationLane&) const = default;
+};
+
 struct ImportedSongMeta final {
     std::int8_t swingAmount{0};
     std::uint32_t swingInterval{6};
@@ -95,7 +108,58 @@ struct ImportedSongMeta final {
     std::string scaleName;
     std::int32_t xScroll{0};
     std::uint32_t xZoom{1};
+    std::uint16_t ticksPerQuarter{24u};
+    // Song-level Official 4.x FX & master <songParams>
+    std::string modFxType;
+    bool delayPingPong{true};
+    bool delayAnalog{false};
+    std::uint8_t delaySyncLevel{7};
+    std::optional<std::int32_t> reverbRoomSize;
+    std::optional<std::int32_t> reverbDampening;
+    std::optional<std::int32_t> reverbWidth;
+    std::optional<std::int32_t> reverbPan;
+    std::optional<std::int32_t> masterVolume;
+    std::optional<std::int32_t> masterPan;
+    std::optional<std::int32_t> masterReverbAmount;
+    std::optional<std::int32_t> masterDelayRate;
+    std::optional<std::int32_t> masterDelayFeedback;
+    std::optional<std::int32_t> masterLpfFrequency;
+    std::optional<std::int32_t> masterLpfResonance;
+    std::optional<std::int32_t> masterHpfFrequency;
+    std::optional<std::int32_t> masterHpfResonance;
+    std::optional<std::int32_t> masterBass;
+    std::optional<std::int32_t> masterTreble;
+    std::optional<std::int32_t> masterModFxRate;
+    std::optional<std::int32_t> masterModFxDepth;
+    std::optional<std::int32_t> masterBitcrushAmount;
+    std::optional<std::int32_t> masterSampleRateReduction;
     bool operator==(const ImportedSongMeta&) const = default;
+};
+
+struct ImportedDrumPatch final {
+    std::string name;
+    std::string samplePath;
+    std::uint64_t sampleStart{0};
+    std::uint64_t sampleEnd{0};
+    bool reversed{false};
+    std::string loopMode;
+    std::int8_t transpose{0};
+    std::int8_t cents{0};
+    std::uint8_t chokeGroup{0};
+    std::optional<std::int32_t> sidechainSend;
+    std::optional<std::int32_t> volume;
+    std::optional<std::int32_t> pan;
+    std::optional<std::int32_t> lpfFrequency;
+    std::optional<std::int32_t> lpfResonance;
+    std::optional<std::int32_t> hpfFrequency;
+    std::optional<std::int32_t> reverbAmount;
+    std::optional<std::int32_t> delayFeedback;
+    std::optional<std::int32_t> delayRate;
+    std::int32_t attack{0};
+    std::int32_t decay{0};
+    std::int32_t sustain{0};
+    std::int32_t release{0};
+    bool operator==(const ImportedDrumPatch&) const = default;
 };
 
 struct ImportedPatchSummary final {
@@ -138,8 +202,23 @@ struct ImportedPatchSummary final {
     std::uint8_t sidechainSyncLevel{0};
     std::optional<std::int32_t> modulator1Amount;
     std::optional<std::int32_t> modulator2Amount;
+    std::optional<std::int32_t> modulator1Feedback;
+    std::optional<std::int32_t> modulator2Feedback;
     std::optional<std::int32_t> carrier1Feedback;
     std::optional<std::int32_t> carrier2Feedback;
+    std::int8_t soundTranspose{0};
+    std::int8_t mod1Transpose{0};
+    std::int8_t mod1Cents{0};
+    std::int8_t mod2Transpose{0};
+    std::int8_t mod2Cents{0};
+    bool mod2ToMod1{false};
+    std::uint64_t sampleStart{0};
+    std::uint64_t sampleEnd{0};
+    std::optional<std::int32_t> oscAPulseWidth;
+    std::optional<std::int32_t> oscBPulseWidth;
+    std::optional<std::int32_t> modFxOffset;
+    std::optional<std::int32_t> modFxFeedback;
+    std::vector<ImportedDrumPatch> drumPatches;
     std::uint8_t chokeGroup{0};
     std::vector<std::uint8_t> drumChokeGroups;
     std::int8_t osc1Transpose{0};
@@ -179,6 +258,7 @@ struct ImportedPatchSummary final {
     std::optional<std::uint8_t> cvChannel;
     std::vector<ImportedModKnob> modKnobs;
     std::vector<ImportedParamOverride> clipParamOverrides;
+    std::vector<ImportedAutomationLane> automationLanes;
     bool hasAutomation{false};
     bool clipInKeyMode{true};
     std::int32_t clipYScroll{0};
@@ -202,6 +282,7 @@ struct ImportedSong final {
     std::optional<core::Arrangement> arrangement{};
     std::uint16_t bpm{120};
     ImportedSongMeta meta{};
+    std::vector<core::ClipId> initialPlayingClips{};
 };
 
 // CORE-002: Synth and Kit presets intentionally exclude note patterns.

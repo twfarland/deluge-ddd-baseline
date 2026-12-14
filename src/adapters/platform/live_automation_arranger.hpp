@@ -21,7 +21,10 @@ enum class AutomationParam : std::uint8_t {
     ReverbSend = 4,
     SidechainSend = 5,
     Pan = 6,
-    Gain = 7
+    Gain = 7,
+    FmMod1Index = 8,
+    FmMod2Index = 9,
+    HpfResonance = 10
 };
 
 struct AutomationPoint final {
@@ -31,20 +34,32 @@ struct AutomationPoint final {
     bool valid{false};
 };
 
-// Fixed-capacity, zero-allocation RT automation lane for Official 4.1.4 live gold-knob recording/playback.
+struct ImportedMotionNode final {
+    std::uint32_t tick{0};
+    AutomationParam param{AutomationParam::LpfCutoff};
+    float value01{0.5f};
+    bool interpolated{false};
+    std::int32_t rawValue{0};
+};
+
+// Fixed-capacity live gold-knob lane + pre-allocated Official XML motion lane (0 RT allocations).
 class RtAutomationLane final {
 public:
     static constexpr std::size_t kMaxPoints = 64;
 
     void recordPoint(std::uint32_t tickModLoop, AutomationParam param, float value01) noexcept;
+    void loadImportedNodes(std::vector<ImportedMotionNode> nodes);
     [[nodiscard]] std::optional<float> sampleAtTick(
-        std::uint32_t tickModLoop, AutomationParam param) const noexcept;
+        std::uint32_t tickModLoop, AutomationParam param, std::uint32_t loopLength = 0u) const noexcept;
+    [[nodiscard]] std::optional<std::int32_t> sampleRawAtTick(
+        std::uint32_t tickModLoop, AutomationParam param, std::uint32_t loopLength = 0u) const noexcept;
     void clearParam(AutomationParam param) noexcept;
     void clearAll() noexcept;
-    [[nodiscard]] std::size_t count() const noexcept { return count_; }
+    [[nodiscard]] std::size_t count() const noexcept { return count_ + imported_.size(); }
 
 private:
     std::array<AutomationPoint, kMaxPoints> points_{};
+    std::vector<ImportedMotionNode> imported_{};
     std::size_t count_{0};
     std::size_t overwriteCursor_{0};
 };

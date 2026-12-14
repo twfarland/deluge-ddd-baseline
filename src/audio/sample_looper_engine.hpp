@@ -41,6 +41,10 @@ struct MultisampleZone final {
     bool reversed{false};
     std::int8_t transposeSemi{0};
     std::uint8_t chokeGroup{0};   // 0 = none, 1..15 = mutually exclusive choke group (e.g. hi-hats)
+    float centsOffset{0.0f};      // [-50, +50] fine tuning
+    float lpfCutoffNormalized{1.0f}; // [0.0, 1.0] 1.0 = wide open
+    float hpfCutoffNormalized{0.0f}; // [0.0, 1.0] 0.0 = bypassed
+    bool officialVelocityUnity64{false}; // Official Deluge velocity->volume curve (vel=64 => 1.0x unity)
 };
 
 // Pure Official 4.1.4 equal-division Sample Slicer (splits a sample into N pad zones).
@@ -77,6 +81,7 @@ public:
         StereoBufferView stereoOut);
 
     void reset(core::SampleFrame origin) noexcept;
+    void setVoiceAllocationPolicy(VoiceAllocationPolicy p) noexcept { allocPolicy_ = p; }
     core::SampleFrame cursor() const noexcept { return cursor_; }
     std::size_t activeVoiceCount() const noexcept;
 
@@ -97,6 +102,9 @@ private:
         double readPos{0.0};
         double pitchStep{1.0};
         float releaseGain{1.0f};
+        float lpState{0.0f};
+        float hpPrevIn{0.0f};
+        float hpPrevOut{0.0f};
         // OLA time-stretch grain state (2 overlapping Hann-windowed grains)
         double stretchAnchor{0.0};
         double grainPosA{0.0};
@@ -120,6 +128,7 @@ private:
     core::SampleRate sampleRate_;
     std::vector<MultisampleZone> zones_;
     core::SampleFrame cursor_;
+    VoiceAllocationPolicy allocPolicy_{VoiceAllocationPolicy::Strict};
     std::vector<VoiceSlot> voices_;
     std::vector<VoiceSlot> backupVoices_;
     std::array<float, kOlaGrainSize> hannWindow_{};

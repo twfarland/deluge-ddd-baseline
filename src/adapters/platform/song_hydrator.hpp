@@ -4,8 +4,10 @@
 #include "arpeggiator.hpp"
 #include "cluster_sample_cache.hpp"
 #include "fm_wavetable_engine.hpp"
+#include "fx_mixer.hpp"
 #include "live_automation_arranger.hpp"
 #include "musical_feel.hpp"
+#include "official_voice_engine.hpp"
 #include "official_xml_importer.hpp"
 #include "project.hpp"
 #include "sample_clock.hpp"
@@ -36,7 +38,8 @@ using TrackEngineVariant = std::variant<
     audio::SubtractiveVoiceEngine,
     audio::OriginalFmVoiceEngine,
     audio::WavetableVoiceEngine,
-    audio::SampleVoiceEngine>;
+    audio::SampleVoiceEngine,
+    audio::official::OfficialVoiceEngine>;
 
 struct ActiveAudition final {
     bool active{false};
@@ -76,7 +79,12 @@ struct HydratedTrackSlot final {
     bool affectEntire{false};
     std::int8_t colourOffset{0};
     std::uint32_t loopLengthTicks{96};
+    float liveFmMod1Index{0.0f};
+    float liveFmMod2Index{0.0f};
     RtAutomationLane automation{};
+    std::optional<audio::ToneAndGritFx> trackToneGrit{};
+    std::optional<audio::StereoModFx> trackModFx{};
+    std::optional<audio::StereoDelayFx> trackDelay{};
 };
 
 struct HydratedTracksResult final {
@@ -94,6 +102,7 @@ std::expected<HydratedTracksResult, ShellError> hydrateProjectTracks(
     core::SampleRate sampleRate,
     const SdPathPolicy& sdPolicy,
     const PlatformStorageBackend* sampleStorage,
-    media::ClusterSampleCache& sampleCache);
+    media::ClusterSampleCache& sampleCache,
+    std::uint16_t bpm = 120u);
 
 } // namespace deluge::adapters::platform

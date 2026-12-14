@@ -31,6 +31,7 @@ void scanCommunityAttributesAndChildren(const XmlNode& node, std::vector<ImportD
 ImportedPatchSummary parseSoundPatchSummary(const XmlNode& soundNode);
 ImportedPatchSummary parseKitPatchSummary(const XmlNode& kitNode);
 void parseDefaultParamsNode(const XmlNode& params, ImportedPatchSummary& patch);
+void parseDrumSoundParamsNode(const XmlNode& params, ImportedDrumPatch& drum);
 void parseClipExtensions(
     const XmlNode& clipNode,
     ImportedPatchSummary& patch,

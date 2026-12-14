@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "platform_shell.hpp"
+#include "official_param_curves.hpp"
 #include <algorithm>
 #include <cmath>
 
@@ -67,17 +68,20 @@ std::expected<DelugeApplicationShell, ShellError> DelugeApplicationShell::create
     auto cache = media::ClusterSampleCache::create(256, 32);
     if (!cache) return std::unexpected(ShellError::InitFailed);
 
-    auto hydrated = hydrateProjectTracks(project, std::move(trackPatches), sampleRate, sdPolicy, sampleStorage, *cache);
+    auto hydrated = hydrateProjectTracks(
+        project, std::move(trackPatches), sampleRate, sdPolicy, sampleStorage, *cache, bpm.value());
     if (!hydrated) return std::unexpected(hydrated.error());
 
-    auto mixer = audio::StereoMasterMixer::create(sampleRate, kHardwareBlockFrames, 2048, 512);
+    auto mixer = audio::StereoMasterMixer::create(sampleRate, kHardwareBlockFrames, 88200, 512);
     if (!mixer) return std::unexpected(ShellError::InitFailed);
 
     const core::SampleClock clock{sampleRate, bpm, tpqn, originTick, originFrame};
-    return DelugeApplicationShell(
+    DelugeApplicationShell shell(
         std::move(project), std::move(hydrated->resolvedPatches), std::move(sdPolicy),
         clock, std::move(*sched), std::move(*cache), std::move(hydrated->tracks),
         std::move(*mixer), hydrated->wavSamplesLoaded, hydrated->synthFallbackSamples);
+    shell.syncEffectiveTrackMutes();
+    return shell;
 }
 
 std::expected<std::pair<DelugeApplicationShell, SongLoadSummary>, ShellError>
@@ -96,6 +100,8 @@ DelugeApplicationShell::createFromSongFile(
 
     auto bpm = core::BPM::create(imported->bpm);
     if (!bpm) bpm = core::BPM::create(120);
+    auto resolvedTpqn = core::TicksPerQuarter::create(imported->meta.ticksPerQuarter);
+    const auto effectiveTpqn = resolvedTpqn ? *resolvedTpqn : tpqn;
 
     SongLoadSummary summary{};
     summary.firmwareVersion = imported->firmwareVersion;
@@ -104,8 +110,12 @@ DelugeApplicationShell::createFromSongFile(
 
     auto shell = DelugeApplicationShell::create(
         std::move(imported->project), std::move(imported->trackPatches),
-        sampleRate, *bpm, tpqn, std::move(sdPolicy), &storage);
+        sampleRate, *bpm, effectiveTpqn, std::move(sdPolicy), &storage);
     if (!shell) return std::unexpected(shell.error());
+    shell->applySongMeta(imported->meta);
+    if (!imported->initialPlayingClips.empty()) {
+        shell->applyInitialPlayingClips(imported->initialPlayingClips);
+    }
 
     summary.hydratedTracks = shell->hydratedTrackCount();
     summary.wavSamplesLoaded = shell->wavSamplesLoadedCount();
@@ -278,6 +288,8 @@ void DelugeApplicationShell::applyTrackSynthParams(const SetTrackSynthParamsCmd&
         spec.ringModMix = std::clamp(c.ringModMix, 0.0f, 1.0f);
         spec.portamentoSeconds = std::clamp(c.portamentoSeconds, 0.0f, 4.0f);
         sub->setLivePatchSpec(spec);
+    } else if (auto* off = std::get_if<audio::official::OfficialVoiceEngine>(&s->engine)) {
+        off->setLiveSynthParams(c.unisonNum, c.ringModMix, c.portamentoSeconds);
     }
 }
 
@@ -294,6 +306,8 @@ void DelugeApplicationShell::applyTrackFilterCmd(
     if (auto* sub = std::get_if<audio::SubtractiveVoiceEngine>(&s->engine)) {
         if (dual) sub->setLiveDualFilter(s->liveCutoff, s->liveResonance, s->liveHpfCutoff, s->liveHpfResonance);
         else sub->setLiveFilter(s->liveCutoff, s->liveResonance);
+    } else if (auto* off = std::get_if<audio::official::OfficialVoiceEngine>(&s->engine)) {
+        off->setLiveFilter01(s->liveCutoff, s->liveResonance, s->liveHpfCutoff, s->liveHpfResonance);
     }
 }
 
@@ -435,19 +449,23 @@ bool DelugeApplicationShell::renderTrackSlot(
         std::span<float>{slot.busL.data(), frameCount}, std::span<float>{slot.busR.data(), frameCount}};
     const std::span<const core::SampleEvent> evSpan{slot.sampleEvents.data(), sampCount};
 
+    bool rendered = false;
     if (auto* sub = std::get_if<audio::SubtractiveVoiceEngine>(&slot.engine)) {
-        return sub->renderStereoBlock(beginFrame, endFrame, evSpan, busView).has_value();
+        rendered = sub->renderStereoBlock(beginFrame, endFrame, evSpan, busView).has_value();
+    } else if (auto* fm = std::get_if<audio::OriginalFmVoiceEngine>(&slot.engine)) {
+        rendered = fm->renderStereoBlock(beginFrame, endFrame, evSpan, busView).has_value();
+    } else if (auto* wt = std::get_if<audio::WavetableVoiceEngine>(&slot.engine)) {
+        rendered = wt->renderStereoBlock(beginFrame, endFrame, evSpan, busView).has_value();
+    } else if (auto* samp = std::get_if<audio::SampleVoiceEngine>(&slot.engine)) {
+        rendered = samp->renderStereoBlock(beginFrame, endFrame, evSpan, sampleCache_, busView).has_value();
+    } else if (auto* off = std::get_if<audio::official::OfficialVoiceEngine>(&slot.engine)) {
+        rendered = off->renderStereoBlock(beginFrame, endFrame, evSpan, busView).has_value();
     }
-    if (auto* fm = std::get_if<audio::OriginalFmVoiceEngine>(&slot.engine)) {
-        return fm->renderStereoBlock(beginFrame, endFrame, evSpan, busView).has_value();
-    }
-    if (auto* wt = std::get_if<audio::WavetableVoiceEngine>(&slot.engine)) {
-        return wt->renderStereoBlock(beginFrame, endFrame, evSpan, busView).has_value();
-    }
-    if (auto* samp = std::get_if<audio::SampleVoiceEngine>(&slot.engine)) {
-        return samp->renderStereoBlock(beginFrame, endFrame, evSpan, sampleCache_, busView).has_value();
-    }
-    return false;
+    if (!rendered) return false;
+    if (slot.trackToneGrit && !slot.trackToneGrit->processInPlace(busView)) return false;
+    if (slot.trackModFx && !slot.trackModFx->processInPlace(busView)) return false;
+    if (slot.trackDelay && !slot.trackDelay->processInPlace(busView)) return false;
+    return true;
 }
 
 std::expected<void, ShellError> DelugeApplicationShell::processAudioIsrBlock(

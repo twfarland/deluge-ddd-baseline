@@ -20,13 +20,14 @@ enum class FxError {
 
 // --- 1. Stereo Delay (Digital / Analog / Ping-Pong) ---
 
-enum class DelayMode : std::uint8_t { Digital = 0, Analog = 1, PingPong = 2 };
+enum class DelayMode : std::uint8_t { Digital = 0, Analog = 1, PingPong = 2, AnalogPingPong = 3 };
 
 struct DelayParams final {
     DelayMode mode{DelayMode::Digital};
     std::size_t delayFrames{441};
     float feedback{0.35f}; // [0.0, 0.95]
     float mix{0.25f};      // [0.0, 1.0]
+    bool preserveDry{false}; // Official Deluge track delay keeps 100% dry + feedback-scaled echoes
     bool operator==(const DelayParams&) const = default;
 };
 
@@ -36,6 +37,8 @@ public:
     std::expected<void, FxError> setParams(DelayParams params) noexcept;
     std::expected<void, FxError> processInPlace(StereoBufferView io) noexcept;
     void reset() noexcept;
+    std::size_t maxDelayFrames() const noexcept { return bufL_.size(); }
+    const DelayParams& params() const noexcept { return params_; }
 
 private:
     StereoDelayFx(std::size_t maxDelay, DelayParams params);
@@ -85,9 +88,10 @@ private:
 // --- 3. Deterministic Stereo Reverb Tank ---
 
 struct ReverbParams final {
-    float roomSize{0.65f}; // [0.0, 0.95]
+    float roomSize{0.65f}; // [0.0, 0.99]
     float damping{0.4f};   // [0.0, 1.0]
     float wetMix{0.25f};   // [0.0, 1.0]
+    float width{1.0f};     // [0.0, 1.0]
     bool operator==(const ReverbParams&) const = default;
 };
 
@@ -114,10 +118,10 @@ private:
     static float processAllpass(Allpass& a, float in) noexcept;
 
     ReverbParams params_;
-    std::array<Comb, 4> combsL_{};
-    std::array<Comb, 4> combsR_{};
-    std::array<Allpass, 2> allpassL_{};
-    std::array<Allpass, 2> allpassR_{};
+    std::array<Comb, 8> combsL_{};
+    std::array<Comb, 8> combsR_{};
+    std::array<Allpass, 4> allpassL_{};
+    std::array<Allpass, 4> allpassR_{};
 };
 
 // --- 4. 2-Band EQ, Saturation, Bitcrush & Decimation ---
@@ -245,6 +249,8 @@ public:
     const SidechainDuckFx& sidechainFx() const noexcept { return sidechain_; }
     MetronomeClickFx& metronomeFx() noexcept { return metronome_; }
     const MetronomeClickFx& metronomeFx() const noexcept { return metronome_; }
+    void setMasterGain(float gain) noexcept { masterGain_ = std::clamp(gain, 0.0f, 2.5f); }
+    float masterGain() const noexcept { return masterGain_; }
 
     // Steady-state RT mix + sidechain + send FX + master FX + metronome + limiter: 0 heap allocations.
     std::expected<void, FxError> mixAndProcess(
@@ -271,6 +277,7 @@ private:
     LiveStutterFx stutter_;
     SidechainDuckFx sidechain_{};
     MetronomeClickFx metronome_{};
+    float masterGain_{1.0f};
     std::vector<float> delaySendL_;
     std::vector<float> delaySendR_;
     std::vector<float> reverbSendL_;

@@ -23,49 +23,110 @@ void RtAutomationLane::recordPoint(
     if (++overwriteCursor_ >= kMaxPoints) overwriteCursor_ = 0u;
 }
 
+void RtAutomationLane::loadImportedNodes(std::vector<ImportedMotionNode> nodes) {
+    std::sort(nodes.begin(), nodes.end(), [](const ImportedMotionNode& a, const ImportedMotionNode& b) {
+        if (a.param != b.param) return static_cast<std::uint8_t>(a.param) < static_cast<std::uint8_t>(b.param);
+        return a.tick < b.tick;
+    });
+    imported_ = std::move(nodes);
+}
+
 std::optional<float> RtAutomationLane::sampleAtTick(
-    std::uint32_t tickModLoop, AutomationParam param) const noexcept {
+    std::uint32_t tickModLoop, AutomationParam param, std::uint32_t loopLength) const noexcept {
+    // 1. Live recorded gold-knob points take precedence if present for this param.
     bool foundBefore = false;
     std::uint32_t bestBeforeTick = 0u;
     float bestBeforeVal = 0.0f;
-
     bool foundAny = false;
     std::uint32_t maxTick = 0u;
     float maxTickVal = 0.0f;
-
     for (std::size_t i = 0; i < count_; ++i) {
         const auto& pt = points_[i];
         if (!pt.valid || pt.param != param) continue;
-        if (!foundAny || pt.tickModLoop >= maxTick) {
-            foundAny = true;
-            maxTick = pt.tickModLoop;
-            maxTickVal = pt.value01;
-        }
+        if (!foundAny || pt.tickModLoop >= maxTick) { foundAny = true; maxTick = pt.tickModLoop; maxTickVal = pt.value01; }
         if (pt.tickModLoop <= tickModLoop && (!foundBefore || pt.tickModLoop >= bestBeforeTick)) {
-            foundBefore = true;
-            bestBeforeTick = pt.tickModLoop;
-            bestBeforeVal = pt.value01;
+            foundBefore = true; bestBeforeTick = pt.tickModLoop; bestBeforeVal = pt.value01;
         }
     }
     if (foundBefore) return bestBeforeVal;
-    if (foundAny) return maxTickVal; // Hold last value across loop wrap.
-    return std::nullopt;
+    if (foundAny) return maxTickVal;
+
+    // 2. Imported Official XML motion automation with linear interpolation (AutoParam).
+    std::size_t first = imported_.size();
+    std::size_t last = imported_.size();
+    for (std::size_t i = 0; i < imported_.size(); ++i) {
+        if (imported_[i].param == param) {
+            if (first == imported_.size()) first = i;
+            last = i;
+        }
+    }
+    if (first == imported_.size()) return std::nullopt;
+    std::size_t prevIdx = last;
+    std::size_t nextIdx = first;
+    for (std::size_t i = first; i <= last; ++i) {
+        if (imported_[i].tick <= tickModLoop) prevIdx = i;
+        else { nextIdx = i; break; }
+    }
+    const auto& a = imported_[prevIdx];
+    const auto& b = imported_[nextIdx];
+    // Official auto_param.cpp:747: nextNodeInOurDirection->interpolated controls interpolation toward b.
+    if (!b.interpolated || prevIdx == nextIdx || loopLength == 0u) return a.value01;
+    const std::uint32_t span = (b.tick > a.tick)
+        ? (b.tick - a.tick)
+        : (loopLength > a.tick ? (loopLength - a.tick) + b.tick : 1u);
+    const std::uint32_t elapsed = (tickModLoop >= a.tick)
+        ? (tickModLoop - a.tick)
+        : (loopLength > a.tick ? (loopLength - a.tick) + tickModLoop : 0u);
+    const float t = std::clamp(static_cast<float>(elapsed) / static_cast<float>(std::max<std::uint32_t>(1u, span)), 0.0f, 1.0f);
+    return a.value01 + (b.value01 - a.value01) * t;
+}
+
+std::optional<std::int32_t> RtAutomationLane::sampleRawAtTick(
+    std::uint32_t tickModLoop, AutomationParam param, std::uint32_t loopLength) const noexcept {
+    std::size_t first = imported_.size();
+    std::size_t last = imported_.size();
+    for (std::size_t i = 0; i < imported_.size(); ++i) {
+        if (imported_[i].param == param) {
+            if (first == imported_.size()) first = i;
+            last = i;
+        }
+    }
+    if (first == imported_.size()) return std::nullopt;
+    std::size_t prevIdx = last;
+    std::size_t nextIdx = first;
+    for (std::size_t i = first; i <= last; ++i) {
+        if (imported_[i].tick <= tickModLoop) prevIdx = i;
+        else { nextIdx = i; break; }
+    }
+    const auto& a = imported_[prevIdx];
+    const auto& b = imported_[nextIdx];
+    if (!b.interpolated || prevIdx == nextIdx || loopLength == 0u) return a.rawValue;
+    const std::uint32_t span = (b.tick > a.tick)
+        ? (b.tick - a.tick)
+        : (loopLength > a.tick ? (loopLength - a.tick) + b.tick : 1u);
+    const std::uint32_t elapsed = (tickModLoop >= a.tick)
+        ? (tickModLoop - a.tick)
+        : (loopLength > a.tick ? (loopLength - a.tick) + tickModLoop : 0u);
+    const double t = std::clamp(static_cast<double>(elapsed) / static_cast<double>(std::max<std::uint32_t>(1u, span)), 0.0, 1.0);
+    const double val = static_cast<double>(a.rawValue) +
+                       (static_cast<double>(b.rawValue) - static_cast<double>(a.rawValue)) * t;
+    return static_cast<std::int32_t>(std::clamp(val, -2147483648.0, 2147483647.0));
 }
 
 void RtAutomationLane::clearParam(AutomationParam param) noexcept {
     std::size_t dst = 0u;
     for (std::size_t i = 0; i < count_; ++i) {
-        if (points_[i].valid && points_[i].param != param) {
-            points_[dst++] = points_[i];
-        }
+        if (points_[i].valid && points_[i].param != param) points_[dst++] = points_[i];
     }
     for (std::size_t i = dst; i < count_; ++i) points_[i] = AutomationPoint{};
     count_ = dst;
     if (overwriteCursor_ >= kMaxPoints) overwriteCursor_ = 0u;
+    std::erase_if(imported_, [&](const ImportedMotionNode& n) { return n.param == param; });
 }
 
 void RtAutomationLane::clearAll() noexcept {
     for (auto& p : points_) p = AutomationPoint{};
+    imported_.clear();
     count_ = 0u;
     overwriteCursor_ = 0u;
 }

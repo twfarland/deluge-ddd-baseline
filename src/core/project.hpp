@@ -232,6 +232,10 @@ public:
     std::expected<void, ProjectError> startFromStopped(
         AbsoluteTick at, std::optional<SectionId> sessionSection);
 
+    // Official Session multi-section playback: starts the exact set of clips marked isPlaying=1.
+    std::expected<void, ProjectError> startClipsFromStopped(
+        AbsoluteTick at, std::span<const ClipId> playingClips);
+
     // P013: Explicit section launch schedules a transition at `launchTick` and
     // overrides playbackMode to Session at launch regardless of viewMode (0 allocations).
     std::expected<void, ProjectError> requestSectionLaunch(

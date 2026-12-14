@@ -33,6 +33,26 @@ struct OriginalFmPatchSpec final {
     bool mod2ToMod1{false}; // false: Mod1+Mod2->Carrier; true: Mod2->Mod1->Carrier
     float pan{0.0f};        // [-1.0, +1.0]
     float masterGain{0.7f}; // [0.0, 1.0]
+    // Official 4.x dual-carrier + unison + LPF extensions (neutral defaults preserve existing tests)
+    float carrier1Level{1.0f};
+    std::int8_t carrier1Transpose{0};
+    float carrier1DetuneCents{0.0f};
+    float carrier2Level{0.0f};
+    std::int8_t carrier2Transpose{0};
+    float carrier2DetuneCents{0.0f};
+    float carrier2Feedback{0.0f};
+    std::uint8_t unisonNum{1u};
+    float unisonDetuneCents{8.0f};
+    float lpfCutoffNormalized{1.0f};
+    float lpfResonanceNormalized{0.0f};
+    float lfo1RateHz{2.0f};
+    float lfo1ToMod1Index{0.0f};
+    float lfo1ToPitchSemi{0.0f};
+    float env2ToMod1Index{0.0f};
+    float env2ToMod2Index{0.0f};
+    float env2ToMod2Feedback{0.0f};
+    float env1ToCarrier1Feedback{0.0f};
+    bool curvedAttack{false};
 };
 
 class OriginalFmPatch final {
@@ -61,6 +81,9 @@ public:
         StereoBufferView stereoOut);
 
     void reset(core::SampleFrame origin) noexcept;
+    void setVoiceAllocationPolicy(VoiceAllocationPolicy p) noexcept { allocPolicy_ = p; }
+    void setLiveModulatorIndex(float mod1Index, float mod2Index) noexcept;
+    void setLiveFilter(float cutoffNormalized, float resonanceNormalized) noexcept;
     core::SampleRate sampleRate() const noexcept { return sampleRate_; }
     core::SampleFrame cursor() const noexcept { return cursor_; }
     std::size_t activeVoiceCount() const noexcept;
@@ -77,11 +100,16 @@ private:
         core::Pitch pitch{*core::Pitch::create(60)};
         float velocityNorm{0.0f};
         double carrierPhase{0.0};
+        double carrierDetPhase{0.0};
+        double carrier2Phase{0.0};
         double mod1Phase{0.0};
         double mod2Phase{0.0};
         float carrierPrev{0.0f};
+        float carrier2Prev{0.0f};
         float mod1Prev{0.0f};
         float mod2Prev{0.0f};
+        float lpfState1{0.0f};
+        float lpfState2{0.0f};
         EnvState ampEnv{};
         EnvState mod1Env{};
         EnvState mod2Env{};
@@ -91,11 +119,13 @@ private:
                           std::size_t maxVoices, core::SampleFrame origin);
 
     std::expected<void, EngineError> applyEvent(const core::SampleEvent& ev) noexcept;
-    float stepVoiceSample(VoiceSlot& v, float maxHz, double invSr) noexcept;
+    float stepVoiceSample(VoiceSlot& v, float maxHz, double invSr, float lfo1Val) noexcept;
 
     core::SampleRate sampleRate_;
     OriginalFmPatch patch_;
     core::SampleFrame cursor_;
+    VoiceAllocationPolicy allocPolicy_{VoiceAllocationPolicy::Strict};
+    double lfo1Phase_{0.0};
     std::vector<VoiceSlot> voices_;
     std::vector<VoiceSlot> backupVoices_;
 };
@@ -157,6 +187,7 @@ public:
         StereoBufferView stereoOut);
 
     void reset(core::SampleFrame origin) noexcept;
+    void setVoiceAllocationPolicy(VoiceAllocationPolicy p) noexcept { allocPolicy_ = p; }
     core::SampleRate sampleRate() const noexcept { return sampleRate_; }
     core::SampleFrame cursor() const noexcept { return cursor_; }
     std::size_t activeVoiceCount() const noexcept;
@@ -186,6 +217,7 @@ private:
     WavetableAsset asset_;
     WavetablePatch patch_;
     core::SampleFrame cursor_;
+    VoiceAllocationPolicy allocPolicy_{VoiceAllocationPolicy::Strict};
     std::vector<VoiceSlot> voices_;
     std::vector<VoiceSlot> backupVoices_;
 };

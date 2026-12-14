@@ -94,24 +94,27 @@ std::expected<void, EngineError> SampleVoiceEngine::applyEvent(const core::Sampl
                 }
             }
         }
-        std::size_t freeIdx = voices_.size();
-        for (std::size_t i = 0; i < voices_.size(); ++i) {
-            if (voices_[i].active && voices_[i].identity == ev.identity) {
-                return std::unexpected(EngineError::DuplicateVoiceIdentity);
-            }
-            if (!voices_[i].active && freeIdx == voices_.size()) freeIdx = i;
-        }
-        if (freeIdx == voices_.size()) return std::unexpected(EngineError::VoiceCapacityExceeded);
+        auto slotIdx = selectVoiceSlot(
+            std::span<const VoiceSlot>{voices_}, ev.identity, allocPolicy_,
+            [](const VoiceSlot& s) noexcept { return s.releasing; });
+        if (!slotIdx) return std::unexpected(slotIdx.error());
 
-        auto& v = voices_[freeIdx];
+        auto& v = voices_[*slotIdx];
         v = VoiceSlot{};
         v.active = true;
         v.zoneIndex = zoneIdx;
         v.identity = ev.identity;
         v.pitch = ev.pitch;
-        v.velocityNorm = static_cast<float>(ev.velocity.value()) / 127.0f;
+        if (zone.officialVelocityUnity64) {
+            // Exact Official 0x3FFFFFE8 velocity->volume law: vel=64 => 1.0x, vel=127 => ~4.0x (+12 dB), vel=32 => 0.25x (-12 dB).
+            const float lin = std::clamp(1.0f + (static_cast<float>(ev.velocity.value()) - 64.0f) * (1.0f / 64.0f), 0.1f, 2.0f);
+            v.velocityNorm = lin * lin;
+        } else {
+            v.velocityNorm = static_cast<float>(ev.velocity.value()) / 127.0f;
+        }
         const double rateScale = static_cast<double>(zone.asset.sampleRate.value()) / sr;
-        const double semiDiff = static_cast<double>(ev.pitch.value() - zone.rootPitch + zone.transposeSemi);
+        const double semiDiff = static_cast<double>(ev.pitch.value() - zone.rootPitch + zone.transposeSemi) +
+                                static_cast<double>(zone.centsOffset) * 0.01;
         v.pitchStep = rateScale * static_cast<double>(fastExp2f(static_cast<float>(semiDiff) * (1.0f / 12.0f)));
         const std::uint64_t total = zone.asset.totalFrames.value();
         const std::uint64_t sStart = std::min(zone.sampleStart, total > 0u ? total - 1u : 0u);
@@ -185,6 +188,23 @@ void SampleVoiceEngine::stepVoiceSample(
     if (v.releasing) {
         v.releaseGain -= 1.0f / 32.0f;
         if (v.releaseGain <= 0.0f) { v.releaseGain = 0.0f; v.active = false; }
+    }
+
+    if (zone.lpfCutoffNormalized < 0.99f) {
+        const float cutHz = std::clamp(22.0f * fastExp2f(zone.lpfCutoffNormalized * 9.8f), 22.0f,
+                                       static_cast<float>(sampleRate_.value()) * 0.44f);
+        const float a = std::clamp(3.14159265f * cutHz / static_cast<float>(sampleRate_.value()), 0.001f, 0.9f);
+        v.lpState += a * (sample - v.lpState);
+        sample = v.lpState;
+    }
+    if (zone.hpfCutoffNormalized > 0.01f) {
+        const float cutHz = std::clamp(25.0f * fastExp2f(zone.hpfCutoffNormalized * 8.64f), 25.0f,
+                                       static_cast<float>(sampleRate_.value()) * 0.40f);
+        const float r = std::clamp(1.0f - (6.2831853f * cutHz / static_cast<float>(sampleRate_.value())), 0.05f, 0.998f);
+        const float hp = r * (v.hpPrevOut + sample - v.hpPrevIn);
+        v.hpPrevIn = sample;
+        v.hpPrevOut = hp;
+        sample = hp;
     }
 
     const float out = sample * v.velocityNorm * zone.gain * v.releaseGain;

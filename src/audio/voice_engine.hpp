@@ -31,6 +31,39 @@ struct RenderBlockResult final {
     bool operator==(const RenderBlockResult&) const = default;
 };
 
+enum class VoiceAllocationPolicy : std::uint8_t { Strict, StealOldest };
+
+// Shared zero-allocation voice slot allocator (strict error or oldest-releasing-first stealing).
+template <typename Slot, typename IsReleasingFn>
+std::expected<std::size_t, EngineError> selectVoiceSlot(
+    std::span<const Slot> voices,
+    const core::EventIdentity& id,
+    VoiceAllocationPolicy policy,
+    IsReleasingFn&& isReleasing) noexcept {
+    std::size_t freeIdx = voices.size();
+    std::size_t stealRelIdx = voices.size();
+    std::size_t stealAnyIdx = voices.size();
+    for (std::size_t i = 0; i < voices.size(); ++i) {
+        if (voices[i].active) {
+            if (voices[i].identity == id) return std::unexpected(EngineError::DuplicateVoiceIdentity);
+            if (isReleasing(voices[i]) &&
+                (stealRelIdx == voices.size() ||
+                 voices[i].identity.onset.value() < voices[stealRelIdx].identity.onset.value())) {
+                stealRelIdx = i;
+            }
+            if (stealAnyIdx == voices.size() ||
+                voices[i].identity.onset.value() < voices[stealAnyIdx].identity.onset.value()) {
+                stealAnyIdx = i;
+            }
+        } else if (freeIdx == voices.size()) {
+            freeIdx = i;
+        }
+    }
+    if (freeIdx != voices.size()) return freeIdx;
+    if (policy == VoiceAllocationPolicy::Strict) return std::unexpected(EngineError::VoiceCapacityExceeded);
+    return (stealRelIdx != voices.size()) ? stealRelIdx : stealAnyIdx;
+}
+
 // Shared zero-allocation render window & event-order validator for all stereo voice engines.
 inline std::expected<std::size_t, EngineError> validateStereoRenderWindow(
     core::SampleFrame begin,

@@ -22,7 +22,9 @@ enum class MultiModeFilterKind : std::uint8_t {
     Off = 0,
     LowPass = 1,
     HighPass = 2,
-    BandPass = 3
+    BandPass = 3,
+    Ladder24dB = 4,
+    Ladder12dB = 5
 };
 
 struct OscillatorSpec final {
@@ -46,7 +48,9 @@ enum class ModSource : std::uint8_t {
     Lfo2 = 2,
     Velocity = 3,
     Aftertouch = 4,
-    Slide = 5
+    Slide = 5,
+    Note = 6,
+    Env1 = 7
 };
 
 enum class ModDest : std::uint8_t {
@@ -96,6 +100,8 @@ struct SubtractivePatchSpec final {
     float hpfCutoffNormalized{0.0f};    // [0.0, 1.0] 0.0 = bypassed; simultaneous dual HPF
     float hpfResonanceNormalized{0.0f}; // [0.0, 0.92]
     float filterDrive{0.0f};            // [0.0, 1.0] LPF drive saturation
+    bool legatoMode{false};             // Official polyphonic="legato": glide pitch without retriggering ampEnv
+    bool curvedAttack{false};           // Official curved attack & unity-at-64 velocity scaling
 };
 
 enum class SubtractivePatchError {
@@ -145,6 +151,7 @@ public:
     const SubtractivePatchSpec& patchSpec() const noexcept { return patch_.spec(); }
 
     void reset(core::SampleFrame origin) noexcept;
+    void setVoiceAllocationPolicy(VoiceAllocationPolicy p) noexcept { allocPolicy_ = p; }
     core::SampleRate sampleRate() const noexcept { return sampleRate_; }
     core::SampleFrame cursor() const noexcept { return cursor_; }
     std::size_t activeVoiceCount() const noexcept;
@@ -174,6 +181,7 @@ private:
         EnvState modEnv{};
         float svfIc1eq{0.0f};
         float svfIc2eq{0.0f};
+        std::array<float, 4> ladderS{};
         float hpfIc1eq{0.0f};
         float hpfIc2eq{0.0f};
     };
@@ -194,11 +202,12 @@ private:
     };
 
     static float sampleWave(Waveform w, double phase01, float pulseWidth) noexcept;
+    static float sampleWaveBlep(Waveform w, double phase01, double dt, float pulseWidth) noexcept;
     static float renderOsc1Unison(
         VoiceSlot& v, const SubtractivePatchSpec& spec, double semi1, double sr, float& outPanBias) noexcept;
     static ModOffsets evaluateModMatrix(
         const SubtractivePatchSpec& spec, const VoiceSlot& v,
-        float env2, float lfo1Val, float lfo2Val) noexcept;
+        float env1, float env2, float lfo1Val, float lfo2Val) noexcept;
     static float stepFilter(
         const SubtractivePatchSpec& spec, VoiceSlot& v,
         float sig, float modCutoff, float modRes, double sr) noexcept;
@@ -213,6 +222,7 @@ private:
     core::SampleRate sampleRate_;
     SubtractivePatch patch_;
     core::SampleFrame cursor_;
+    VoiceAllocationPolicy allocPolicy_{VoiceAllocationPolicy::Strict};
     double lfo1Phase_{0.0};
     double lastTriggeredSemi_{60.0};
     bool hasLastTriggeredSemi_{false};

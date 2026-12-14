@@ -38,6 +38,49 @@ void collectClipInstanceRegions(
     }
 }
 
+void parseSongFxMeta(const XmlNode& root, ImportedSongMeta& meta) noexcept {
+    if (auto mf = root.prop("modFXType")) meta.modFxType = std::string(*mf);
+    if (const auto* rv = root.firstChild("reverb")) {
+        if (auto v = rv->prop("roomSize")) meta.reverbRoomSize = parseOfficialParamInt32(*v);
+        if (auto v = rv->prop("dampening")) meta.reverbDampening = parseOfficialParamInt32(*v);
+        else if (auto v2 = rv->prop("damp")) meta.reverbDampening = parseOfficialParamInt32(*v2);
+        if (auto v = rv->prop("width")) meta.reverbWidth = parseOfficialParamInt32(*v);
+        if (auto v = rv->prop("pan")) meta.reverbPan = parseOfficialParamInt32(*v);
+    }
+    if (const auto* dl = root.firstChild("delay")) {
+        if (auto v = dl->prop("pingPong")) meta.delayPingPong = (*v == "1" || *v == "true");
+        if (auto v = dl->prop("analog")) meta.delayAnalog = (*v == "1" || *v == "true");
+        if (auto v = dl->prop("syncLevel")) {
+            meta.delaySyncLevel = static_cast<std::uint8_t>(std::clamp(parseInt<int>(*v).value_or(7), 0, 12));
+        }
+    }
+    if (const auto* sp = root.firstChild("songParams")) {
+        if (auto v = sp->prop("volume")) meta.masterVolume = parseOfficialParamInt32(*v);
+        if (auto v = sp->prop("pan")) meta.masterPan = parseOfficialParamInt32(*v);
+        if (auto v = sp->prop("reverbAmount")) meta.masterReverbAmount = parseOfficialParamInt32(*v);
+        if (auto v = sp->prop("modFXRate")) meta.masterModFxRate = parseOfficialParamInt32(*v);
+        if (auto v = sp->prop("modFXDepth")) meta.masterModFxDepth = parseOfficialParamInt32(*v);
+        if (auto v = sp->prop("bitCrush")) meta.masterBitcrushAmount = parseOfficialParamInt32(*v);
+        if (auto v = sp->prop("sampleRateReduction")) meta.masterSampleRateReduction = parseOfficialParamInt32(*v);
+        if (const auto* sd = sp->firstChild("delay")) {
+            if (auto v = sd->prop("rate")) meta.masterDelayRate = parseOfficialParamInt32(*v);
+            if (auto v = sd->prop("feedback")) meta.masterDelayFeedback = parseOfficialParamInt32(*v);
+        }
+        if (const auto* sl = sp->firstChild("lpf")) {
+            if (auto v = sl->prop("frequency")) meta.masterLpfFrequency = parseOfficialParamInt32(*v);
+            if (auto v = sl->prop("resonance")) meta.masterLpfResonance = parseOfficialParamInt32(*v);
+        }
+        if (const auto* sh = sp->firstChild("hpf")) {
+            if (auto v = sh->prop("frequency")) meta.masterHpfFrequency = parseOfficialParamInt32(*v);
+            if (auto v = sh->prop("resonance")) meta.masterHpfResonance = parseOfficialParamInt32(*v);
+        }
+        if (const auto* eq = sp->firstChild("equalizer")) {
+            if (auto v = eq->prop("bass")) meta.masterBass = parseOfficialParamInt32(*v);
+            if (auto v = eq->prop("treble")) meta.masterTreble = parseOfficialParamInt32(*v);
+        }
+    }
+}
+
 } // namespace
 
 std::expected<std::optional<core::Arrangement>, ImportError> parseArrangementSection(
@@ -107,6 +150,14 @@ ImportedSongMeta parseSongMeta(const XmlNode& root) noexcept {
     }
     if (auto xs = root.prop("xScroll")) meta.xScroll = parseInt<std::int32_t>(*xs).value_or(0);
     if (auto xz = root.prop("xZoom")) meta.xZoom = static_cast<std::uint32_t>(std::max(1, parseInt<int>(*xz).value_or(1)));
+    const auto magStr = root.prop("inputTickMagnitude").value_or(root.prop("insideWorldTickMagnitude").value_or(""));
+    if (!magStr.empty()) {
+        if (auto mag = parseInt<int>(magStr)) {
+            const int cm = std::clamp(*mag, -3, 5);
+            const std::uint32_t tpq = (cm >= 0) ? (24u << cm) : (24u >> (-cm));
+            meta.ticksPerQuarter = static_cast<std::uint16_t>(std::clamp<std::uint32_t>(tpq, 1u, 960u));
+        }
+    }
     if (const auto* modeNotes = root.firstChild("modeNotes")) {
         std::uint16_t mask = 0u;
         for (const auto& ch : modeNotes->children) {
@@ -119,6 +170,7 @@ ImportedSongMeta parseSongMeta(const XmlNode& root) noexcept {
         }
         if (mask != 0u) meta.scaleMask = mask;
     }
+    parseSongFxMeta(root, meta);
     return meta;
 }
 
@@ -149,3 +201,65 @@ std::uint16_t parseSongBpm(const XmlNode& root) noexcept {
 }
 
 } // namespace deluge::adapters::persistence::detail
+
+namespace deluge::adapters::persistence {
+namespace {
+constexpr std::size_t kMaxPresetInputBytes = 4u * 1024u * 1024u;
+} // namespace
+
+std::expected<ImportedSynthPreset, ImportError> importOfficialSynthPresetXml(std::string_view xmlBytes) {
+    if (xmlBytes.size() > kMaxPresetInputBytes) return std::unexpected(ImportError::InputTooLarge);
+    auto root = detail::parseXmlDocument(xmlBytes);
+    if (!root) return std::unexpected(root.error());
+    if (root->name != "sound") return std::unexpected(ImportError::UnexpectedRootElement);
+
+    std::vector<ImportDiagnostic> diagnostics;
+    std::string firmwareVersion;
+    if (auto fw = root->attr("firmwareVersion")) {
+        firmwareVersion = std::string(*fw);
+        detail::checkFirmwareVersion(firmwareVersion, diagnostics);
+    }
+    detail::scanCommunityAttributesAndChildren(*root, diagnostics);
+    if (root->firstChild("noteRows") || root->firstChild("sessionClips")) {
+        diagnostics.push_back({
+            DiagnosticSeverity::Warning,
+            DiagnosticCode::IgnoredPresetNoteData,
+            "noteRows",
+            "Synth presets exclude note patterns (CORE-002); embedded note data ignored"});
+    }
+    return ImportedSynthPreset{std::move(firmwareVersion), detail::parseSoundPatchSummary(*root), std::move(diagnostics)};
+}
+
+std::expected<ImportedKitPreset, ImportError> importOfficialKitPresetXml(std::string_view xmlBytes) {
+    if (xmlBytes.size() > kMaxPresetInputBytes) return std::unexpected(ImportError::InputTooLarge);
+    auto root = detail::parseXmlDocument(xmlBytes);
+    if (!root) return std::unexpected(root.error());
+    if (root->name != "kit") return std::unexpected(ImportError::UnexpectedRootElement);
+
+    std::vector<ImportDiagnostic> diagnostics;
+    std::string firmwareVersion;
+    if (auto fw = root->attr("firmwareVersion")) {
+        firmwareVersion = std::string(*fw);
+        detail::checkFirmwareVersion(firmwareVersion, diagnostics);
+    }
+    detail::scanCommunityAttributesAndChildren(*root, diagnostics);
+    if (root->firstChild("noteRows") || root->firstChild("sessionClips")) {
+        diagnostics.push_back({
+            DiagnosticSeverity::Warning,
+            DiagnosticCode::IgnoredPresetNoteData,
+            "noteRows",
+            "Kit presets exclude note patterns (CORE-002); embedded note data ignored"});
+    }
+    std::vector<ImportedPatchSummary> drums;
+    if (const auto* sources = root->firstChild("soundSources")) {
+        for (const auto& child : sources->children) {
+            if (child.name == "sound") {
+                detail::scanCommunityAttributesAndChildren(child, diagnostics);
+                drums.push_back(detail::parseSoundPatchSummary(child));
+            }
+        }
+    }
+    return ImportedKitPreset{std::move(firmwareVersion), std::move(drums), std::move(diagnostics)};
+}
+
+} // namespace deluge::adapters::persistence

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "subtractive_engine.hpp"
 #include "fast_dsp_math.hpp"
+#include "official_param_curves.hpp"
 #include <algorithm>
 #include <cmath>
 
@@ -16,7 +17,8 @@ bool isValidWave(Waveform w) noexcept {
 
 bool isValidFilter(MultiModeFilterKind k) noexcept {
     return k == MultiModeFilterKind::Off || k == MultiModeFilterKind::LowPass ||
-           k == MultiModeFilterKind::HighPass || k == MultiModeFilterKind::BandPass;
+           k == MultiModeFilterKind::HighPass || k == MultiModeFilterKind::BandPass ||
+           k == MultiModeFilterKind::Ladder24dB || k == MultiModeFilterKind::Ladder12dB;
 }
 
 bool isValidEnv(const EnvelopeSpec& e) noexcept {
@@ -79,7 +81,7 @@ std::expected<SubtractivePatch, SubtractivePatchError> SubtractivePatch::create(
         if (!std::isfinite(r.depth) || r.depth < -1.0f || r.depth > 1.0f) {
             return std::unexpected(SubtractivePatchError::InvalidParameter);
         }
-        if (static_cast<std::uint8_t>(r.source) > static_cast<std::uint8_t>(ModSource::Slide) ||
+        if (static_cast<std::uint8_t>(r.source) > static_cast<std::uint8_t>(ModSource::Env1) ||
             static_cast<std::uint8_t>(r.dest) > static_cast<std::uint8_t>(ModDest::HpfResonance)) {
             return std::unexpected(SubtractivePatchError::UnsupportedEnum);
         }
@@ -150,9 +152,26 @@ float SubtractiveVoiceEngine::sampleWave(Waveform w, double phase01, float pulse
     return 0.0f;
 }
 
+float SubtractiveVoiceEngine::sampleWaveBlep(
+    Waveform w, double phase01, double dt, float pulseWidth) noexcept {
+    if (w == Waveform::Saw) {
+        return static_cast<float>(2.0 * phase01 - 1.0) - polyBlep(phase01, dt);
+    }
+    if (w == Waveform::Square) {
+        const double pw = static_cast<double>(std::clamp(pulseWidth, 0.05f, 0.95f));
+        float val = (phase01 < pw) ? 1.0f : -1.0f;
+        val += polyBlep(phase01, dt);
+        double shifted = phase01 - pw;
+        if (shifted < 0.0) shifted += 1.0;
+        val -= polyBlep(shifted, dt);
+        return val;
+    }
+    return sampleWave(w, phase01, pulseWidth);
+}
+
 SubtractiveVoiceEngine::ModOffsets SubtractiveVoiceEngine::evaluateModMatrix(
     const SubtractivePatchSpec& spec, const VoiceSlot& v,
-    float env2, float lfo1Val, float lfo2Val) noexcept {
+    float env1, float env2, float lfo1Val, float lfo2Val) noexcept {
     ModOffsets out{};
     for (std::size_t r = 0; r < spec.modRouteCount; ++r) {
         const auto& route = spec.modRoutes[r];
@@ -164,6 +183,8 @@ SubtractiveVoiceEngine::ModOffsets SubtractiveVoiceEngine::evaluateModMatrix(
             case ModSource::Velocity: src = v.velocityNorm; break;
             case ModSource::Aftertouch: src = v.aftertouch; break;
             case ModSource::Slide: src = v.slide; break;
+            case ModSource::Note: src = static_cast<float>(v.pitch.value() - 60) * (1.0f / 48.0f); break;
+            case ModSource::Env1: src = env1; break;
         }
         const float amt = src * route.depth;
         switch (route.dest) {
@@ -191,9 +212,30 @@ float SubtractiveVoiceEngine::stepFilter(
     const float cutNorm = std::clamp(spec.cutoffNormalized + modCutoff, 0.0f, 1.0f);
     const float resNorm = std::clamp(spec.resonanceNormalized + modRes, 0.0f, 0.95f);
     const float srF = static_cast<float>(sr);
-    // 600^cutNorm == 2^(cutNorm * log2(600))
-    const float cutoffHz = std::clamp(30.0f * fastExp2f(cutNorm * 9.2288187f), 30.0f, srF * 0.42f);
+    // Official Deluge LPF frequency range (~22Hz..20kHz exponential curve)
+    const float cutoffHz = std::clamp(22.0f * fastExp2f(cutNorm * 9.8f), 22.0f, srF * 0.44f);
     const float g = fastTanPosf(static_cast<float>(kPi) * cutoffHz / srF);
+    if (spec.filterKind == MultiModeFilterKind::Ladder24dB ||
+        spec.filterKind == MultiModeFilterKind::Ladder12dB) {
+        // Official Deluge 4-pole / 2-pole zero-delay transistor ladder with soft saturation.
+        const float G = g / (1.0f + g);
+        const float k = (spec.filterKind == MultiModeFilterKind::Ladder24dB) ? (3.75f * resNorm) : (1.95f * resNorm);
+        const float G2 = G * G;
+        const float G4 = G2 * G2;
+        const float S = (spec.filterKind == MultiModeFilterKind::Ladder24dB)
+            ? (G2 * G * v.ladderS[0] + G2 * v.ladderS[1] + G * v.ladderS[2] + v.ladderS[3])
+            : (G * v.ladderS[0] + v.ladderS[1]);
+        const float u = fastTanhf((driven * (1.0f + 0.35f * resNorm) - k * S) /
+                                  (1.0f + k * (spec.filterKind == MultiModeFilterKind::Ladder24dB ? G4 : G2)));
+        float x = u;
+        const std::size_t poles = (spec.filterKind == MultiModeFilterKind::Ladder24dB) ? 4u : 2u;
+        for (std::size_t p = 0; p < poles; ++p) {
+            const float lp = (x - v.ladderS[p]) * G + v.ladderS[p];
+            v.ladderS[p] = lp + (x - v.ladderS[p]) * G;
+            x = lp;
+        }
+        return x;
+    }
     const float k = 2.0f - 1.9f * resNorm;
     const float a1 = 1.0f / (1.0f + g * (g + k));
     const float a2 = g * a1;
@@ -232,15 +274,27 @@ float SubtractiveVoiceEngine::stepHpf(
 
 std::expected<void, EngineError> SubtractiveVoiceEngine::applyEvent(const core::SampleEvent& ev) noexcept {
     if (ev.kind == core::EventKind::On) {
-        std::size_t freeIdx = voices_.size();
-        for (std::size_t i = 0; i < voices_.size(); ++i) {
-            if (voices_[i].active && voices_[i].identity == ev.identity) {
-                return std::unexpected(EngineError::DuplicateVoiceIdentity);
+        if (patch_.spec().legatoMode) {
+            for (auto& v : voices_) {
+                if (v.active && v.identity != ev.identity) {
+                    v.identity = ev.identity;
+                    v.pitch = ev.pitch;
+                    v.velocity = ev.velocity;
+                    v.velocityNorm = static_cast<float>(ev.velocity.value()) / 127.0f;
+                    lastTriggeredSemi_ = static_cast<double>(ev.pitch.value());
+                    hasLastTriggeredSemi_ = true;
+                    if (v.ampEnv.stage == EnvStage::Release || v.ampEnv.stage == EnvStage::Idle) {
+                        v.ampEnv.stage = EnvStage::Attack;
+                    }
+                    return {};
+                }
             }
-            if (!voices_[i].active && freeIdx == voices_.size()) freeIdx = i;
         }
-        if (freeIdx == voices_.size()) return std::unexpected(EngineError::VoiceCapacityExceeded);
-        auto& v = voices_[freeIdx];
+        auto slotIdx = selectVoiceSlot(
+            std::span<const VoiceSlot>{voices_}, ev.identity, allocPolicy_,
+            [](const VoiceSlot& s) noexcept { return s.ampEnv.stage == EnvStage::Release; });
+        if (!slotIdx) return std::unexpected(slotIdx.error());
+        auto& v = voices_[*slotIdx];
         v = VoiceSlot{};
         v.active = true;
         v.identity = ev.identity;
@@ -269,25 +323,29 @@ std::expected<void, EngineError> SubtractiveVoiceEngine::applyEvent(const core::
             return {};
         }
     }
+    if (allocPolicy_ == VoiceAllocationPolicy::StealOldest) return {};
     return std::unexpected(EngineError::MissingVoiceIdentity);
 }
 
 float SubtractiveVoiceEngine::renderOsc1Unison(
     VoiceSlot& v, const SubtractivePatchSpec& spec, double semi1, double sr, float& outPanBias) noexcept {
-    if (spec.unisonNum <= 1u) return sampleWave(spec.osc1.waveform, v.osc1Phase, spec.osc1.pulseWidth);
-    const float invCount = 1.0f / static_cast<float>(spec.unisonNum);
-    const float denom = static_cast<float>(spec.unisonNum - 1u);
     const float maxHz = static_cast<float>(sr * 0.45);
     const float baseHz = midiSemitoneToHz(static_cast<float>(semi1), maxHz);
     const float invSr = 1.0f / static_cast<float>(sr);
+    if (spec.unisonNum <= 1u) {
+        return sampleWaveBlep(spec.osc1.waveform, v.osc1Phase, static_cast<double>(baseHz * invSr), spec.osc1.pulseWidth);
+    }
+    const float invCount = 1.0f / static_cast<float>(spec.unisonNum);
+    const float denom = static_cast<float>(spec.unisonNum - 1u);
     float acc = 0.0f;
     for (std::uint8_t u = 0; u < spec.unisonNum; ++u) {
         const float norm = (static_cast<float>(u) / denom) * 2.0f - 1.0f;
         const float uHz = std::clamp(baseHz * fastExp2f(norm * (spec.unisonDetuneCents / 1200.0f)), 1.0f, maxHz);
-        const float w = sampleWave(spec.osc1.waveform, v.unisonPhases[u], spec.osc1.pulseWidth);
+        const double dt = static_cast<double>(uHz * invSr);
+        const float w = sampleWaveBlep(spec.osc1.waveform, v.unisonPhases[u], dt, spec.osc1.pulseWidth);
         acc += w * invCount;
         outPanBias += w * (norm * invCount) * spec.unisonStereoSpread;
-        v.unisonPhases[u] = wrapPhase01d(v.unisonPhases[u] + static_cast<double>(uHz * invSr));
+        v.unisonPhases[u] = wrapPhase01d(v.unisonPhases[u] + dt);
     }
     return acc;
 }
@@ -295,12 +353,14 @@ float SubtractiveVoiceEngine::renderOsc1Unison(
 void SubtractiveVoiceEngine::renderVoiceSample(
     VoiceSlot& v, const SubtractivePatchSpec& spec,
     float lfo1Val, double lfo2Inc, double sr, float& mixL, float& mixR) noexcept {
-    const float env1 = stepAdsrEnvelope(v.ampEnv, spec.ampEnv);
+    const bool ampInAttack = (v.ampEnv.stage == EnvStage::Attack);
+    const float env1Raw = stepAdsrEnvelope(v.ampEnv, spec.ampEnv);
+    const float env1 = (spec.curvedAttack && ampInAttack) ? officialCurvedAttack(env1Raw) : env1Raw;
     const float env2 = stepAdsrEnvelope(v.modEnv, spec.modEnv);
     const float lfo2Val = sampleWave(spec.lfo2.waveform, v.lfo2Phase, 0.5f);
     v.lfo2Phase = wrapPhase01d(v.lfo2Phase + lfo2Inc);
 
-    const ModOffsets mod = evaluateModMatrix(spec, v, env2, lfo1Val, lfo2Val);
+    const ModOffsets mod = evaluateModMatrix(spec, v, env1, env2, lfo1Val, lfo2Val);
 
     const double targetSemi = static_cast<double>(v.pitch.value());
     if (spec.portamentoSeconds > 0.0005f) {
@@ -325,7 +385,7 @@ void SubtractiveVoiceEngine::renderVoiceSample(
 
     float unisonPanBias = 0.0f;
     const float o1 = renderOsc1Unison(v, spec, semi1, sr, unisonPanBias);
-    const float o2 = sampleWave(spec.osc2.waveform, v.osc2Phase, spec.osc2.pulseWidth);
+    const float o2 = sampleWaveBlep(spec.osc2.waveform, v.osc2Phase, hz2 * invSr, spec.osc2.pulseWidth);
     const float noise = (spec.noiseLevel > 0.0f) ? (nextNoiseFloat(rngState_) * spec.noiseLevel) : 0.0f;
 
     v.osc1Phase += hz1 * invSr;
@@ -345,7 +405,8 @@ void SubtractiveVoiceEngine::renderVoiceSample(
     const float lpfOut = stepFilter(spec, v, preFilter, mod.cutoff, mod.resonance, sr);
     const float filtered = stepHpf(spec, v, lpfOut, mod.hpfCutoff, mod.hpfResonance, sr);
 
-    const float outSample = filtered * std::clamp(env1 * v.velocityNorm * (1.0f + mod.volume), 0.0f, 2.0f);
+    const float velScale = spec.curvedAttack ? (0.40f + 0.85f * v.velocityNorm) : v.velocityNorm;
+    const float outSample = filtered * std::clamp(env1 * velScale * (1.0f + mod.volume), 0.0f, 2.0f);
     const float pan = std::clamp(spec.pan + mod.pan, -1.0f, 1.0f);
     mixL += (outSample - unisonPanBias * 0.15f * env1) * equalPowerPanL(pan);
     mixR += (outSample + unisonPanBias * 0.15f * env1) * equalPowerPanR(pan);
